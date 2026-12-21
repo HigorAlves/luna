@@ -77,6 +77,11 @@ Call `run_checks` to run the checks. The machine picks the checks that cover you
 A check whose name starts with `ci: ` failed in CI for this ticket. The tool always runs it. Correct what it reports.
 Run a check by hand only when the `run_checks` tool is missing. Run it from the directory that its line names.
 
+### How to run the tests
+{{context.testRun}}
+
+To run a few test files, put them where `{files}` is. The line holds the setup that the suite needs, such as a file that makes the test database. A test that fails because you left that setup out is not an environment problem: run it again with the line.
+
 {{context.delegation}}{{context.writer}}{{context.writer.locked}}
 
 ## Procedure

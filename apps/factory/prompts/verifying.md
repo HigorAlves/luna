@@ -45,6 +45,11 @@ The code graph says that these files depend on what changed. A change can break 
 
 The machine runs these after your review, on the whole worktree, and only when you found no blocker. The test checks run in your folder, with your commit. A test that you add runs through the same commands. The machine also measures the coverage of the added lines.
 
+### How to run the tests
+{{context.testRun}}
+
+To run a few test files, put them where `{files}` is. The line holds the setup that the suite needs, such as a file that makes the test database. A test that fails because you left that setup out is not an environment problem: run it again with the line.
+
 ### Scenario tests
 {{context.testsCommit}}
 
@@ -96,7 +101,7 @@ The machine runs these after your review, on the whole worktree, and only when y
 - If you disagree with a test, write a `should_fix` finding of category `tests`.
 - Test the behaviour, not the implementation.
 - Do not write a test with a fixed wait or an assertion that is always true.
-- Run the tests that prove each scenario: their test files, or the suite of their package. Do not run a whole-repository check or the full suite.
+- Run the tests that prove each scenario: their test files, or the suite of their package, with the line in "How to run the tests". Do not run a whole-repository check or the full suite.
 - The guard refuses the exact command of a repository check, so add a file or a test name to run one test.
 - The environment can stop a test. Examples: a script that the worktree does not have, `ENOSPC`, no memory, a missing service, missing build output. That is not a failure and not a reason to escalate.
 - The machine already ran the build step of the repository. Do not look for a build command. If a test still cannot run, prove the scenario from the code. Say in the `approach` of that result what the environment stopped.
