@@ -95,6 +95,66 @@ describe("a writable run starts from the latest default branch", () => {
     await runAgent({ ...deps(fakeSandbox(output())), git: git as never }, building(), "implementing");
     expect(moves).toEqual([]);
   });
+
+  describe("a stacked card whose parent merged", () => {
+    const parentTip = "f".repeat(40);
+    /** A stacked card: `unstack` replays its own commits onto the latest default branch and forgets the parent's branch, as the git adapter does. */
+    const stackedCard = (opts: { dirty?: string[]; unstack?: { ok: false; error: string; conflicts: string[] } } = {}) => {
+      const base = moving({ stacked: parentTip, ...(opts.dirty ? { dirty: opts.dirty } : {}) });
+      let head = old;
+      let recorded: { sha: string | null; branch: string | null } = { sha: parentTip, branch: "task/parent" };
+      const unstacked: string[] = [];
+      const git = {
+        ...base.git,
+        // A card past its first run: its workspace is a clone already, so the start of a new clone does not decide its stack.
+        isClone: () => true,
+        headCommit: async () => head,
+        stackOf: async () => recorded,
+        unstack: async (_run: unknown, path: string) => {
+          unstacked.push(path);
+          if (opts.unstack) return opts.unstack;
+          head = latest;
+          recorded = { sha: latest, branch: null };
+          return { ok: true as const, onto: "origin/main" };
+        },
+      };
+      return { git, unstacked, moves: base.moves };
+    };
+
+    it("leaves its stack at its next writable run, and the rest of the stage starts from the latest default branch", async () => {
+      const { git, unstacked, moves } = stackedCard();
+      const clearBase = vi.fn(async () => {});
+      const ctx = building({ testsCommit: "c".repeat(40) });
+      await runAgent({ ...deps(fakeSandbox(output())), git: git as never, baseFor: async () => ({ state: "merged" as const }), clearBase }, ctx, "verifying");
+      expect(unstacked).toHaveLength(1);
+      // The rebase onto the default branch is the unstack itself: nothing moves twice.
+      expect(moves).toEqual([]);
+      expect(ctx.firstInputCommit).toBe(latest);
+      expect(ctx.testsCommit).toBe(replayedTests);
+      expect(rows).toContainEqual(["card.on_latest_default", { from: old, to: latest, base: latest, testsFrom: "c".repeat(40), testsCommit: replayedTests }]);
+      // The card's base stays recorded: Deliver still pushes the moved branch with force and aims its PR at the default branch.
+      expect(clearBase).not.toHaveBeenCalled();
+    });
+
+    it("stays on its parent's branch while the parent is open", async () => {
+      const { git, unstacked } = stackedCard();
+      const ctx = building();
+      await runAgent({ ...deps(fakeSandbox(output())), git: git as never, baseFor: async () => ({ state: "open" as const, branch: "task/parent" }) }, ctx, "implementing");
+      expect(unstacked).toEqual([]);
+      expect(ctx.firstInputCommit).toBe(old);
+    });
+
+    it("stays where it is and says why when it has uncommitted work or its commits do not move cleanly", async () => {
+      for (const opts of [{ dirty: ["M  src/a.py"] }, { unstack: { ok: false as const, error: "rebase stopped", conflicts: ["src/a.py"] } }]) {
+        rows.length = 0;
+        const { git } = stackedCard(opts);
+        const ctx = building();
+        await runAgent({ ...deps(fakeSandbox(output())), git: git as never, baseFor: async () => ({ state: "merged" as const }) }, ctx, "implementing");
+        expect(ctx.firstInputCommit).toBe(old);
+        expect(rows).toContainEqual(["card.base_stays", { why: expect.stringMatching(/^the parent merged, but /) }]);
+      }
+    });
+  });
 });
 
 describe("the stage guard's journal", () => {
