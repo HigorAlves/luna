@@ -590,7 +590,8 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // Deliver and the ship watch do the same, but a card that Verify keeps sending back to Build never reaches them, and the merged parent's
   // branch lacks every fix merged since. The card's base stays recorded, so Deliver still pushes the moved branch with force and aims its PR
   // at the default branch.
-  if (movable && task.repoPath && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch && (await deps.baseFor(task).catch(() => null))?.state === "merged") {
+  const parent = movable && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch ? ((await deps.baseFor(task).catch(() => null))?.state ?? null) : null;
+  if (movable && task.repoPath && parent === "merged") {
     const from = await deps.git.headCommit(workspace.path);
     const dirty = (await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"])).length > 0;
     const moved: RebaseResult | null = dirty ? null : await deps.git.unstack(run, workspace.path, task.repoPath).catch((error: unknown) => ({ ok: false as const, error: (error as Error).message, conflicts: [] }));
@@ -605,14 +606,17 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   }
   // Every writable run of a card starts from the latest default branch, so a person never sees in the card changes it did not make (DISCOVER-299
   // and DISCOVER-300 ran on a develop from before a fix their tests needed). A card with no commits of its own is fast-forwarded; one with commits
-  // has them replayed, clean only. Uncommitted work or a conflict leaves it where it is and says why. A stacked card follows its parent instead.
+  // has them replayed, clean only. Uncommitted work or a conflict leaves it where it is and says why. A stacked card whose parent is open follows
+  // the parent's newest pushed commits the same way (the probe and the rebase read the parent's branch), so a fix the parent took reaches it
+  // before Deliver; Deliver then pushes the moved branch, leased on the machine's own last push.
   if (movable && task.repoPath && deps.git.probeBaseConflict) {
     const repoPath = task.repoPath;
-    const stacked = (await deps.git.stackOf(workspace.path).catch(() => ({ sha: "unknown" }))).sha;
-    if (!stacked) {
+    const stack = await deps.git.stackOf(workspace.path).catch(() => null);
+    const follows = Boolean(stack?.sha && stack.branch) && parent === "open";
+    if (stack && (!stack.sha || follows)) {
       const probe = deps.git.probeBaseConflict.bind(deps.git);
       const latest = await onLatestDefault(
-        { hasTestsCommit: Boolean(context.testsCommit) },
+        { hasTestsCommit: Boolean(context.testsCommit), ...(follows ? { onto: "its parent's branch" } : {}) },
         {
           probe: () => probe(run, workspace.path, repoPath),
           holds: async (tip) => {
@@ -625,7 +629,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
           firstAfter: async (base) => (await deps.git.commitFiles(workspace.path, base, "HEAD"))[0]?.sha ?? null,
         },
       );
-      if (latest && "moved" in latest) await startFrom(latest.moved, "the card moved to the latest default branch");
+      if (latest && "moved" in latest) await startFrom(latest.moved, follows ? "the card moved onto its parent's newest commits" : "the card moved to the latest default branch");
       else if (latest) await stays(latest.stays);
     }
   }

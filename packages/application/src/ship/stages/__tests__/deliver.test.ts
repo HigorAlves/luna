@@ -476,10 +476,12 @@ describe("delivering a stacked card", () => {
   const facts = (state: "open" | "merged" | "gone", head: string | null = SHA) => async () => ({ parent: { id: PARENT, branch: "task/parent", number: 7, state, head }, defaultBranch: "main" });
 
   const TIP = "c".repeat(40);
-  function wire(over: { facts?: () => Promise<unknown>; existing?: { url: string; number: number; isDraft: boolean } | null; current?: string; rebase?: unknown; unstack?: unknown; task?: Record<string, unknown>; resolve?: unknown } = {}) {
+  function wire(over: { facts?: () => Promise<unknown>; existing?: { url: string; number: number; isDraft: boolean } | null; current?: string; rebase?: unknown; unstack?: unknown; task?: Record<string, unknown>; resolve?: unknown; respond?: (args: string[]) => ExecResult | undefined } = {}) {
     const pushes: string[][] = [];
     const exec = vi.fn(async (command: string, args: string[]) => {
       if (args.includes("push")) pushes.push(args);
+      const answer = over.respond?.(args);
+      if (answer) return answer;
       // The base's tip the merge round starts from.
       if (args.includes("rev-parse") && args.some((a) => a.startsWith("refs/remotes/origin/"))) return ok(`${TIP}\n`);
       return ok();
@@ -522,6 +524,21 @@ describe("delivering a stacked card", () => {
     expect(await run(context)).toMatchObject({ outcome: "pass" });
     expect(rebase).toHaveBeenCalledTimes(1);
     expect(pushes[0]).toContain("--force-with-lease");
+  });
+
+  it("pushes with a lease on the machine's last push when Build already moved the branch onto the parent's new tip", async () => {
+    const PUSHED = "d".repeat(40);
+    for (const holds of [false, true]) {
+      const { run, context, rebase, pushes } = wire({
+        respond: (args) =>
+          args.includes("rev-parse") && args.some((a) => a.startsWith("refs/luna/pushed/task/child")) ? ok(`${PUSHED}\n`) : args.includes("--is-ancestor") ? (holds ? ok() : bad()) : undefined,
+      });
+      expect(await run(context)).toMatchObject({ outcome: "pass" });
+      expect(rebase).not.toHaveBeenCalled();
+      // A branch that still holds what the machine pushed is pushed plainly.
+      if (holds) expect(pushes[0]!.some((a) => a.startsWith("--force"))).toBe(false);
+      else expect(pushes[0]).toContain(`--force-with-lease=refs/heads/task/child:${PUSHED}`);
+    }
   });
 
   it("unstacks and drops the base when the parent merged, then opens against the default branch", async () => {
