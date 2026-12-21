@@ -98,6 +98,15 @@ describe("a writable run starts from the latest default branch", () => {
     expect(ctx.firstInputCommit).toBe(old);
   });
 
+  it("moves a card that left its stack (a base commit and no parent branch) to the latest default branch", async () => {
+    const { git, moves } = moving();
+    const left = { ...git, stackOf: async () => ({ sha: "f".repeat(40), branch: null }) };
+    const ctx = building();
+    await runAgent({ ...deps(fakeSandbox(output())), git: left as never }, ctx, "implementing");
+    expect(moves).toHaveLength(1);
+    expect(ctx.firstInputCommit).toBe(latest);
+  });
+
   it("leaves a stacked card on its parent's branch", async () => {
     const { git, moves } = moving({ stacked: "f".repeat(40) });
     await runAgent({ ...deps(fakeSandbox(output())), git: git as never }, building(), "implementing");

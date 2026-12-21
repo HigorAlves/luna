@@ -615,7 +615,8 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
     const repoPath = task.repoPath;
     const stack = await deps.git.stackOf(workspace.path).catch(() => null);
     const follows = Boolean(stack?.sha && stack.branch) && parent === "open";
-    if (stack && (!stack.sha || follows)) {
+    // A card that left its stack keeps its base commit and no parent branch: it moves onto the default branch like any other card.
+    if (stack && (!stack.branch || follows)) {
       const probe = deps.git.probeBaseConflict.bind(deps.git);
       const latest = await onLatestDefault(
         { hasTestsCommit: Boolean(context.testsCommit), ...(follows ? { onto: "its parent's branch" } : {}) },
