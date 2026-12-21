@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { failingTestFiles, narrowedArgv } from "../base-rerun.ts";
+import { isTestCheck, writerRunLine } from "../narrow-runners.ts";
 
 const sh = (line: string): string[] => ["sh", "-c", line];
 
@@ -151,5 +152,30 @@ describe("failingTestFiles: other runners", () => {
   it("is empty for an output no runner reads, and keeps the JS files first", () => {
     expect(failingTestFiles("Segmentation fault")).toEqual([]);
     expect(failingTestFiles(" FAIL  src/a.test.ts > x\nFAILED tests/test_a.py::t")).toEqual(["src/a.test.ts", "tests/test_a.py"]);
+  });
+});
+
+describe("writerRunLine", () => {
+  it("keeps the runner part of a narrow line, with its setup file and {files}", () => {
+    const narrow = "mkdir config && printf 'k: 1' > config/acme.yaml && ACME_ENV=test python3 -m pytest tests/test_1_setup_db.py {files} -q -p no:cacheprovider";
+    expect(writerRunLine({ run: "python3 -m pytest tests", narrow })).toBe("python3 -m pytest tests/test_1_setup_db.py {files} -q -p no:cacheprovider");
+  });
+
+  it("narrows the runner part of a run line with {files} in place of the paths", () => {
+    expect(writerRunLine({ run: "pytest -q" })).toBe("pytest -q {files}");
+    expect(writerRunLine({ run: "cd 'api' && CI=1 uv run pytest tests/ -q", cwd: "api" })).toBe("uv run pytest -q {files}");
+  });
+
+  it("answers null when the line cannot be read", () => {
+    expect(writerRunLine({ run: "make test" })).toBeNull();
+    expect(writerRunLine({ run: "pnpm test", narrow: "echo {files} | xargs ./run.sh" })).toBeNull();
+  });
+});
+
+describe("isTestCheck", () => {
+  it("takes a test check and leaves a lint or type check", () => {
+    expect(isTestCheck({ name: "pytest", run: "pytest -q" })).toBe(true);
+    expect(isTestCheck({ name: "ruff", run: "ruff check ." })).toBe(false);
+    expect(isTestCheck({ name: "typecheck", run: "tsc --noEmit" })).toBe(false);
   });
 });

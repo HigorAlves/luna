@@ -1813,6 +1813,8 @@ export const StageInput = z.object({
     browserScenarios: z.number().int().nonnegative().optional(),
     /** build_tests: the scenario ids the machine checks itself (a repo command that must pass, a browser scenario): the writer writes no test for them (FT-002). */
     machineChecks: z.array(z.string().max(40)).max(200).optional(),
+    /** build_tests: how the repository runs a few test files, one entry per test check: the runner part of its line, with `{files}` where the files go. Machine text. */
+    testRun: z.array(z.object({ check: z.string().max(200), line: z.string().max(2000), cwd: z.string().max(500).optional() })).max(5).optional(),
     /** implementing: locked test files a person approved changing, after the implementer's test-change request named them. */
     unlockedTests: z.array(z.string()).optional(),
     /** implementing: the commands the gate_resolve decision granted for this one run (CHECK_COMMANDS only). The runtime adds them to the run's shell allowlist. */

@@ -479,6 +479,18 @@ describe("buildStageInput", () => {
     expect(StageInput.safeParse(at("verifying")).success).toBe(true);
   });
 
+  it("hands the test writer the run line of each test check, and none of a lint check", () => {
+    const checks = [
+      { name: "pytest", run: "pytest -q", cwd: "api", narrow: "mkdir cfg && python3 -m pytest tests/test_1_setup_db.py {files} -q" },
+      { name: "ruff", run: "ruff check ." },
+    ];
+    const input = buildStageInput({ task, stage: "implementing", pack: "build_tests", attempt: 1, approvals: [], priorFindings: [], checks });
+    expect(input.context.testRun).toEqual([{ check: "pytest", line: "python3 -m pytest tests/test_1_setup_db.py {files} -q", cwd: "api" }]);
+    expect(StageInput.parse(input).context.testRun).toHaveLength(1);
+    expect(buildStageInput({ task, stage: "implementing", pack: "build_tests", attempt: 1, approvals: [], priorFindings: [] }).context.testRun).toBeUndefined();
+    expect(buildStageInput({ task, stage: "implementing", attempt: 1, approvals: [], priorFindings: [], checks }).context.testRun).toBeUndefined();
+  });
+
   it("hands implementing and verifying the repo's checks from luna.yaml, and no other pack", () => {
     const checks = [{ name: "board tests", run: "cargo test", cwd: "board", paths: ["board/**"] }];
     const build = (stage: Exclude<PackId, "escalation_reason" | "build_tests" | "plan" | "code_map" | "council_security" | "council_second" | "question_council" | "plan_fast" | "test_design_fast" | "risk_score" | "coverage_check" | "plan_check" | "red_check" | "scope_check" | "finding_classify" | "e2e_failure_cause" | "ci_failure_class" | "frame_privacy" | "evidence_format" | "size_estimate" | "split_check" | "decompose" | "event_class" | "comment_intent" | "fix_scope" | "evidence_valid" | "worth_learning" | "intake_dedup" | "ticket_validity" | "ticket_safety" | "ticket_assess" | "ticket_recommend" | "ticket_reply" | "pr_link" | "guard_judge" | "loop_judge" | "loop_redirect" | "fact_propose" | "pr_reply" | "video_script" | "recording" | "video_qa" | "video_fix" | "jira_intake" | "triage_signals" | "eval_judge" | "foreman" | "design_spec" | "design_parity" | "ui_design" | "a11y_audit" | "ticket_chat" | "change_exceptions" | "compliance_review" | "review_security" | "review_migration" | "review_iac" | "review_second" | "review_supply" | "review_privacy" | "review_patterns" | "finding_confirm" | "thread_settle" | "rereview_worth" | "pr_risk" | "criteria_met" | "description_met" | "already_raised" | "gate_resolve" | "vuln_triage" | "breach_assess" | "capacity_check" | "status_report" | "release_notes" | "access_review" | "postmortem" | "docs_drift" | "questionnaire">) => buildStageInput({ task, stage, attempt: 1, approvals: [], priorFindings: [], checks });

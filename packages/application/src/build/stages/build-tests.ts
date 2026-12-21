@@ -77,6 +77,8 @@ export interface BuildTestsDeps {
 }
 
 const MAX_NAMED = 10;
+/** The writer's next round, after it answered `env_broken` and the machine's own run reached the tests: machine text, no runner output. */
+const ENV_REFUTED_FIX = "The machine ran your tagged tests with the repository's test check, and they reached their assertions: the environment works. Run them as `How to run the tests` says.";
 /** Implementer runs a failed sweep may cause: the sweep is not a way to loop for ever. */
 const MAX_SWEEP_FIXES = 2;
 
@@ -296,6 +298,33 @@ export function buildTestsStep(deps: BuildTestsDeps): StageRunner {
     let lastFlagged = Number.POSITIVE_INFINITY;
     let review: SendBack | undefined;
     let holdsToday: { scenario: string; reason: string }[] = [];
+    // What the machine's own run said when the writer first answered `env_broken`; null while the writer has not.
+    let envRun: "reached" | "failed" | "none" | null = null;
+    const envProof = async (round: StageContext, written: StageResult): Promise<{ run: "reached" | "failed" | "none"; error?: string }> => {
+      const where = written.workspace?.worktreePath ?? worktree;
+      const base = written.run?.inputCommit;
+      if (!deps.runTagged || !deps.readSource || !where || !base) return { run: "none" };
+      try {
+        const pending = await deps.git.pending(where, base);
+        const required = scenarios.filter((s) => !holdsToday.some((h) => h.scenario === s.id));
+        const tagged = scenarioTags({ ...pending, scenarios: required, planned: touchpoints }).tagged;
+        const files = [...new Set(Object.values(tagged))];
+        const changed = files.length > 0 ? files : pending.nameStatus.split("\n").flatMap((l) => { const [kind, ...paths] = l.split("\t"); return kind && /^[AM]/.test(kind) && paths.length > 0 ? [paths.at(-1)!] : []; });
+        const ran = changed.length > 0 ? await deps.runTagged(round, where, changed) : null;
+        if (!ran) return { run: "none" };
+        const read = await Promise.all(required.flatMap((s) => (s.id && tagged[s.id] ? [s.id] : [])).map(async (id) => {
+          const file = tagged[id]!;
+          const source = await deps.readSource!(where, file).catch(() => null);
+          return source ? { id, file, source } : null;
+        }));
+        const found = read.flatMap((r) => (r ? [r] : []));
+        const shared = found.length === read.length ? commonModeFailure(ran.text, found) : null;
+        if (shared) return { run: "failed", error: safe(shared).slice(0, 200) };
+        return { run: found.some((r) => machineRedLines(ran.text, r.file, r.source, r.id) !== null || testPassedInRun(ran.text, r.file, r.source, r.id)) ? "reached" : "failed" };
+      } catch {
+        return { run: "none" };
+      }
+    };
     // A red judged right once keeps its verdict while its test and its output are the same: a round sends the writer back as a whole, and
     // re-asking every scenario every round gave a slightly noisy judge enough draws to flag one it had accepted twice before.
     const accepted = new Set<string>();
@@ -311,7 +340,17 @@ export function buildTestsStep(deps: BuildTestsDeps): StageRunner {
       writerUsage = addUsage(writerUsage, written.usage);
       // A writer that stops after an earlier round passed leaves that round's staged files in the folder, on purpose: the next run's writer adds to them, and a reset would lose a round that cost money.
       // The clean-up steps (install, prepare) read the folder's state before they run, so the staged files do not break them.
-      if (written.outcome !== "pass") return withUsage(written, writerUsage);
+      if (written.outcome !== "pass") {
+        if (written.outcome !== "escalated" || written.detail?.escalation !== "env_broken") return withUsage(written, writerUsage);
+        // The writer's word is not proof that the environment is broken: the machine ran the same tests with the repository's check. It checks once.
+        if (envRun !== null) return withUsage({ ...written, detail: { ...written.detail, machineRun: envRun } }, writerUsage);
+        const proof = await envProof(round, written);
+        envRun = proof.run;
+        if (proof.run !== "reached") return withUsage({ ...written, detail: { ...written.detail, machineRun: proof.run, ...(proof.error ? { machineError: proof.error } : {}) } }, writerUsage);
+        await context.emit?.("build.env_refuted", { scenarios: scenarios.length });
+        review = { fixes: [ENV_REFUTED_FIX], outcomes: [] };
+        continue;
+      }
       const where = written.workspace?.worktreePath ?? worktree;
       if (!where) return { outcome: "fail", detail: { error: "the tests step has no worktree to read" } };
       // The commit the run started from, read by the host before the container ran: the writer's changes are read against it, and a HEAD the container moved is refused.

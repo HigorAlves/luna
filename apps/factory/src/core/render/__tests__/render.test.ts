@@ -693,6 +693,14 @@ describe("renderPrompt", () => {
     expect(renderPrompt({ pack: PACKS.implementing, input, template })).toContain("checks:\n(none declared; detect the suite from the worktree)");
   });
 
+  it("tells the test writer how the repository runs a few test files, with a fallback", () => {
+    const template = "run:\n{{context.testRun}}";
+    const testRun = [{ check: "pytest", line: "python3 -m pytest tests/test_1_setup_db.py {files} -q", cwd: "api" }, { check: "unit", line: "pytest -q {files}" }];
+    const rich = { ...input, context: { ...input.context, testRun } };
+    expect(renderPrompt({ pack: PACKS.build_tests, input: rich, template })).toContain("run:\n- `pytest`: `python3 -m pytest tests/test_1_setup_db.py {files} -q` in folder api\n- `unit`: `pytest -q {files}`");
+    expect(renderPrompt({ pack: PACKS.build_tests, input, template })).toContain("run:\nNo test check is declared. Find how the suite builds its state (a setup file, a fixture) before you run a test.");
+  });
+
   it("names the repository's licence policy to a review pass that is given one, and says nothing with none", () => {
     const template = readFileSync(new URL("../../../../prompts/review_helper.md", import.meta.url), "utf8");
     const pr = { repo: "o/a", number: 12, url: "https://github.com/o/a/pull/12", title: "Add a dependency", body: "Adds it.", author: "them", baseRef: "main", headRef: "feat/dep" };

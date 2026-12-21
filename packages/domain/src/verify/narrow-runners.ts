@@ -172,3 +172,35 @@ export function failingFilesOfRunners(text: string): string[] {
   }
   return unique(found);
 }
+
+/** Lint, type and format checks run no tests. */
+const GATE_NAME = /lint|type-?check|tsc|format|fmt|prettier|eslint|biome/i;
+const TEST_CHECK = /test|spec|pytest|vitest|jest/i;
+
+/** Whether a check runs tests: its name is no lint, type or format gate, and its name or its line says test. */
+export function isTestCheck(check: { name: string; run: string }): boolean {
+  return !GATE_NAME.test(check.name) && (TEST_CHECK.test(check.name) || TEST_CHECK.test(check.run));
+}
+
+// A file name no real test has: the rules need real-looking files, and its place in the narrowed line is where `{files}` goes.
+const PLACEHOLDER = "zzfiles";
+const PLACEHOLDER_FILES = [`${PLACEHOLDER}.py`, `${PLACEHOLDER}/x_test.go`, `tests/${PLACEHOLDER}.rs`];
+
+/**
+ * The runner part of a check's line, as a test writer may run it: the check's `narrow` from its runner on (its setup file kept, `{files}` kept),
+ * or the runner part of `run` narrowed with `{files}` in place of the paths. The shell setup before the runner is left out: a writer's shell
+ * refuses it. The caller says the check's folder. Null when the line cannot be read.
+ */
+export function writerRunLine(check: { run: string; narrow?: string; cwd?: string }): string | null {
+  if (check.narrow) {
+    const run = runAtEnd(check.narrow)?.run.trim();
+    if (!run || run.split("{files}").length !== 2 || !run.replace("{files}", "").trim().split(/\s+/).every((w) => WORD.test(w))) return null;
+    return run;
+  }
+  for (const file of PLACEHOLDER_FILES) {
+    const narrowed = narrowedByRunner(["sh", "-c", check.run], [file]);
+    const run = narrowed ? runAtEnd(narrowed[2]!)?.run.trim() : null;
+    if (run) return run.split(/\s+/).map((w) => (w.includes(PLACEHOLDER) ? "{files}" : w)).join(" ");
+  }
+  return null;
+}

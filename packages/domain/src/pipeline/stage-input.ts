@@ -1,5 +1,6 @@
 // Builds the /in/stage.json a stage pack reads. The shape is the StageInput contract.
 import { type A11yContext, type CapturePlan, type ParityCapture, DesignSpec, type DesignContext, type AccessReviewContext, ReleaseNotesContext, type PostmortemContext, type BreachAssessContext, type BridgedTool, type CapacityContext, type StatusReportContext, QuestionnaireContext, VulnTriageContext, type ChangeExceptionsContext, type ComplianceReviewContext, type DocsDriftContext, type ForemanContext, type TicketChatContext, type QuestionsContext, type TicketContext, CodeMapAnswer, Plan, PlanRisk, type Scenario, criteriaOf, scenarioOf, type CheckContext, type CheckSpec, type DedupContext, type SizeContext, type SplitContext, type IntakeContext, type CiContext, type CoverageSummary, type Effort, type EconomyInput, type EngineId, type EvidenceContext, type Finding, type GraphContext, type IssueContext, type JiraIntakeContext, type Ledger, type PlanContext, type PrLinkContext, type ProposeContext, PACK_LIMITS, SIZE_SCALED_PACKS, sizeScale, type PackId, isReviewHelper, type QaTarget, type ReviewContext, type RunSummary, type ShipContext, type StageInput, TestCase, type TaskState, type ThreadsContext, type VideoContext } from "@hardness/contracts";
+import { isTestCheck, writerRunLine } from "@domain/verify/narrow-runners.ts";
 import { isDocsOnly } from "@domain/shared/docs-only.ts";
 import { FINDING_CONFIDENCE_BAR } from "@domain/verify/finding-bar.ts";
 import { RECIPE_PACKS } from "./recipe.ts";
@@ -15,6 +16,14 @@ import type { ApprovalRow, TaskRow } from "@domain/tasks/task.ts";
 
 /** The packs that read `context.video`. */
 const VIDEO_PACKS: ReadonlySet<PackId> = new Set<PackId>(["video_script", "recording", "video_qa", "video_fix"]);
+
+/** The test checks' run lines for the test writer: only the checks whose line can be read. */
+function testRunOf(checks: CheckSpec[] | null | undefined): Array<{ check: string; line: string; cwd?: string }> {
+  return (checks ?? []).filter(isTestCheck).flatMap((c) => {
+    const line = writerRunLine(c);
+    return line ? [{ check: safe(c.name).slice(0, 200), line: safe(line).slice(0, 2000), ...(c.cwd && c.cwd !== "." ? { cwd: safe(c.cwd).slice(0, 500) } : {}) }] : [];
+  }).slice(0, 5);
+}
 
 const MINUTE = 60_000;
 
@@ -455,6 +464,7 @@ export function buildStageInput(opts: {
       graph: opts.graph ?? null,
       ...(opts.plan ? { plan: { ...(reviewed ?? opts.plan), ...(approvedPlan(approvals) ? { approved: true as const } : {}) } } : {}),
       ...(pack === "a11y_audit" ? { a11y: { level: opts.a11yLevel ?? "AA" } } : {}),
+      ...(pack === "build_tests" && testRunOf(opts.checks).length ? { testRun: testRunOf(opts.checks) } : {}),
       ...(pack === "build_tests" && opts.machineChecks?.length ? { machineChecks: opts.machineChecks.slice(0, 200).map((id) => safe(id).slice(0, 40)) } : {}),
       ...(pack === "e2e" && opts.parityPlan ? { parityPlan: opts.parityPlan } : {}),
       ...(pack === "design_parity" && opts.parity ? { parity: opts.parity } : {}),

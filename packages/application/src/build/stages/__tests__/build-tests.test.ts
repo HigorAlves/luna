@@ -1109,6 +1109,88 @@ describe("the machine's own run of the tagged tests", () => {
   });
 });
 
+describe("a writer that answers env_broken after the machine's own run reached the tests", () => {
+  const taggedPy = (...ids: string[]) => ({ nameStatus: "A\ttests/test_cart.py", diff: ["diff --git a/tests/test_cart.py b/tests/test_cart.py", "--- /dev/null", "+++ b/tests/test_cart.py", "@@ -0,0 +1 @@", ...ids.map((id) => `+# @scenario:${id}`)].join("\n") });
+  const source = ["import pytest", "", "# @scenario:S1", "def test_export_lists_items(cart):", "    result = export(cart)", "    assert result == ['apple']", "", "# @scenario:S2", "def test_total_is_zero(cart):", "    assert total(cart) == 0"].join("\n");
+  const block = (name: string, line: number, error: string) => [`___ ${name} ___`, `    def ${name}(cart):`, `>       assert x`, `E       ${error}`, `tests/test_cart.py:${line}: ProgrammingError`].join("\n");
+  const reached = `${block("test_export_lists_items", 5, "NameError: name 'export' is not defined")}\nFAILED tests/test_cart.py::test_export_lists_items - NameError`;
+  const table = "pymysql.err.ProgrammingError: (1146, \"Table 'acme.cases' doesn't exist\")";
+  const same = `${block("test_export_lists_items", 5, table)}\n${block("test_total_is_zero", 9, table)}`;
+  const two = gate({
+    plan: { goal: "g", steps: [], acceptance_criteria: [{ id: "C1", text: "c1" }], out_of_scope: [], assumptions: [], rollback: "r", version: 3 },
+    cases: [{ id: "S1", title: "one", criterion: "c1", criterion_ref: "C1", approach: "a" }, { id: "S2", title: "two", criterion: "c1", criterion_ref: "C1", approach: "b" }],
+  });
+  const words = { S1: "FAIL: AssertionError in the writer's words", S2: "FAIL: AssertionError in the writer's words" };
+  const broken = (escalation: string): StageResult => ({ outcome: "escalated", workspace: { branch: "task/x", worktreePath: "/w" }, run: { inputCommit: "base0" }, detail: { escalation, reason: "Table 'acme.cases' doesn't exist", options: [] } }) as unknown as StageResult;
+  /** The writer's answers in order: the queued escalations first, then the fakes' own passing round. */
+  const withEscalations = (f: ReturnType<typeof fakes>, ...answers: StageResult[]) => {
+    const own = f.deps.runWriter;
+    const fixes: Array<string[] | undefined> = [];
+    f.deps.runWriter = async (c, extra) => {
+      fixes.push(extra.plan?.fixes);
+      const next = answers.shift();
+      if (!next) return own(c, extra);
+      f.calls.push("writer");
+      return next;
+    };
+    return fixes;
+  };
+
+  it("sends the writer back once, names the machine's run, and commits after the next pass", async () => {
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => ({ text: reached }) }, [words]);
+    const fixes = withEscalations(f, broken("env_broken"));
+    const e = { rows: [] as string[], emit: async (kind: string) => void e.rows.push(kind) };
+    const result = await buildTestsStep(f.deps)(context([v2], { emit: e.emit }));
+    expect(f.calls).toEqual(["writer", "writer", "commit", "checkpoint:red", "implement", "sweep"]);
+    expect(fixes[1]!.join(" ")).toMatch(/The machine ran your tagged tests with the repository's test check, and they reached their assertions/);
+    expect(fixes[1]!.join(" ")).toContain("How to run the tests");
+    expect(e.rows).toContain("build.env_refuted");
+    expect(result.outcome).toBe("pass");
+  });
+
+  it("lets the escalation stand, with the machine's evidence, when the machine has no run", async () => {
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => null }, [words]);
+    withEscalations(f, broken("env_broken"));
+    const result = await buildTestsStep(f.deps)(context([v2]));
+    expect(f.calls).toEqual(["writer"]);
+    expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "none" } });
+  });
+
+  it("lets the escalation stand when every scenario fails with the same error", async () => {
+    const f = fakes([taggedPy("S1", "S2")], { readSource: async () => source, runTagged: async () => ({ text: same }) }, [words]);
+    withEscalations(f, broken("env_broken"));
+    const result = await buildTestsStep(f.deps)(context([two]));
+    expect(f.calls).toEqual(["writer"]);
+    expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "failed", machineError: expect.stringContaining("doesn't exist") } });
+  });
+
+  it("lets a second env_broken stand", async () => {
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => ({ text: reached }) }, [words]);
+    withEscalations(f, broken("env_broken"), broken("env_broken"));
+    const result = await buildTestsStep(f.deps)(context([v2]));
+    expect(f.calls).toEqual(["writer", "writer"]);
+    expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "reached" } });
+  });
+
+  it("leaves any other escalation as it is, and runs nothing", async () => {
+    let ran = 0;
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => (ran++, { text: reached }) }, [words]);
+    withEscalations(f, broken("plan_wrong"));
+    const result = await buildTestsStep(f.deps)(context([v2]));
+    expect(ran).toBe(0);
+    expect(f.calls).toEqual(["writer"]);
+    expect(result.detail).not.toHaveProperty("machineRun");
+  });
+
+  it("still sends a scenario with no tag and no holdsToday back after the send-back", async () => {
+    const f = fakes([taggedPy("S1"), taggedPy("S1"), taggedPy("S1", "S2")], { readSource: async () => source, runTagged: async () => ({ text: reached }) }, [words, words]);
+    const fixes = withEscalations(f, broken("env_broken"));
+    await buildTestsStep(f.deps)(context([two]));
+    expect(f.calls.filter((c) => c === "writer")).toHaveLength(3);
+    expect(fixes[2]!.join(" ")).toMatch(/No test is tagged @scenario:<id> for S2/);
+  });
+});
+
 describe("truth from the implementer's green", () => {
   const learnedBy = () => {
     const facts: Learned[] = [];
