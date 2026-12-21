@@ -568,7 +568,9 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // After a restart, the container the last machine started may still be running: its name and
   // the commit it started from come from the run row, and the sandbox waits on it instead.
   const resume = context.resume;
-  const movable = (pack === "implementing" || pack === "build_tests" || pack === "verifying") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn;
+  // Never a verifying run: Verify reviews a clone of the card and brings the reviewer's commits back only as a fast-forward, so a clone the move
+  // rewrote could not come back, and the new base's files read as the reviewer's. Build moves the card before Verify runs.
+  const movable = (pack === "implementing" || pack === "build_tests") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn;
   const run = (command: string, args: string[], options?: Parameters<ProcessPort["exec"]>[2]) => deps.process.exec(command, args, options);
   /** The card now starts at `base`: the rest of this stage counts its changes from there, and later stages read it from the event (Pipeline.firstInputCommitOf). */
   const startFrom = async ({ from, to, base, testsCommit }: Moved, said: string): Promise<void> => {
