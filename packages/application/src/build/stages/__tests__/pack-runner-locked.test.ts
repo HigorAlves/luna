@@ -594,6 +594,29 @@ describe("agent stages through packs", () => {
     expect(existsSync(join(seen!.worktree, "junk.txt"))).toBe(false);
   });
 
+  describe("files the clone already had before verifying ran", () => {
+    // The first look at the worktree finds a report that an earlier check run left there.
+    const withReport = (act: (r: SandboxRun) => void) => {
+      const real = deps(fakeSandbox(output(), act));
+      let made = false;
+      return { ...real, git: { ...real.git, dirtyFiles: async (path: string) => {
+        if (!made) { made = true; writeFileSync(join(path, "coverage.xml"), "x"); }
+        return real.git.dirtyFiles(path);
+      } } };
+    };
+
+    it("does not blame the pack for them", async () => {
+      const result = await runAgent(withReport(() => undefined), context("verifying"), "verifying");
+      expect(result.outcome).toBe("pass");
+    });
+
+    it("blames the pack only for the files it left itself", async () => {
+      const result = await runAgent(withReport((r) => writeFileSync(join(r.worktree, "junk.txt"), "x")), context("verifying"), "verifying");
+      expect(result.outcome).toBe("fail");
+      expect(result.detail).toMatchObject({ error: "verifying left uncommitted changes: ?? junk.txt", runFailed: true });
+    });
+  });
+
   it("fails a pass that left uncommitted changes, and resets the worktree", async () => {
     const run = runners(
       fakeSandbox(output(), (r) => writeFileSync(join(r.worktree, "junk.txt"), "x")),

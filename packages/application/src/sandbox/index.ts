@@ -6,6 +6,7 @@ export * from "./install.ts";
 export * from "./kept-sandboxes.ts";
 export * from "./policy-notes.ts";
 export * from "./prepare.ts";
+export * from "./put-back.ts";
 export * from "./repo-health.ts";
 export * from "./repo-image-source.ts";
 export * from "./repo-images.ts";

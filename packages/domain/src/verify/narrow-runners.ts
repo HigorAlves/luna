@@ -140,6 +140,27 @@ export function narrowedByRunner(argv: string[], files: string[]): string[] | nu
   return null;
 }
 
+/** A pytest node id with no parameters or shell syntax: `tests/test_a.py::TestCase::test_one`. */
+const PYTEST_NODE = /^[\w][\w./-]*\.py(?:::\w+)+$/;
+
+/**
+ * The check's command narrowed to the failing tests themselves, not their files: pytest's node ids, which a run takes in place of paths. Null for any
+ * other runner, an id with parameters, and a line that cannot be narrowed to the ids' files.
+ */
+export function narrowedByIds(argv: string[], ids: string[]): string[] | null {
+  if (ids.length === 0 || !ids.every((id) => PYTEST_NODE.test(id))) return null;
+  const files = unique(ids.map((id) => id.split("::")[0]!));
+  const narrowed = narrowedByRunner(argv, files);
+  if (!narrowed) return null;
+  const nodes = unique(ids);
+  if (argv[0] === "sh" && argv[1] === "-c" && argv.length === 3) {
+    const line = narrowed[2]!;
+    const list = files.join(" ");
+    return line.endsWith(list) ? ["sh", "-c", `${line.slice(0, -list.length)}${nodes.join(" ")}`] : null;
+  }
+  return narrowed.slice(-files.length).join(" ") === files.join(" ") ? [...narrowed.slice(0, -files.length), ...nodes] : null;
+}
+
 const PYTEST_FAILED = /^(?:FAILED|ERROR)\s+([\w./-]+\.py)(?:::|\s|$)/;
 const GO_TEST_LINE = /^\s+([\w.-]+_test\.go):\d+/;
 const GO_PACKAGE = /^(?:ok|FAIL|\?)\s+(\S+)\s+(?:[\d.]+s\b|\(cached\)|\[)/;

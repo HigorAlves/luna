@@ -18,7 +18,7 @@ const DEFAULT_CAP = 200;
 const isAnswer = (value: unknown): value is BaseAnswer => {
   if (value === null || typeof value !== "object") return false;
   const a = value as Record<string, unknown>;
-  return typeof a.red === "boolean" && typeof a.at === "number" && (a.output === undefined || typeof a.output === "string") && (a.steady === undefined || typeof a.steady === "boolean");
+  return typeof a.red === "boolean" && typeof a.at === "number" && (a.output === undefined || typeof a.output === "string") && (a.steady === undefined || typeof a.steady === "boolean") && (a.failing === undefined || (Array.isArray(a.failing) && a.failing.every((id) => typeof id === "string")));
 };
 
 export function baseAnswerStore(stateDir: string, options: { cap?: number } = {}): BaseAnswerStore {

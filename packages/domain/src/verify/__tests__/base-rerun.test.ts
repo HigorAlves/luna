@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { failingTestFiles, failingTurboTasks, narrowedArgv, narrowedTurboTasks } from "../base-rerun.ts";
 
+describe("failingTestFiles: pytest ERROR", () => {
+  it("names the file of an ERROR test line, as of a FAILED one", () => {
+    expect(failingTestFiles("ERROR tests/a.py::t - RuntimeError\nFAILED tests/b.py::u - x")).toEqual(["tests/a.py", "tests/b.py"]);
+  });
+});
+
 describe("failingTestFiles", () => {
   it("names each test file of a FAIL line once, stripping colour and a project label", () => {
     const text = [

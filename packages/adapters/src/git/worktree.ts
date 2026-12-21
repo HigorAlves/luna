@@ -2,7 +2,7 @@
 // there through a bind mount, and the machine commits on the host.
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { branchLinkOf, jiraBranch, slug } from "@hardness/domain/jira";
 import { DEFAULT_JIRA_BRANCH } from "@hardness/domain/projects";
@@ -820,6 +820,24 @@ export async function restoreFiles(path: string, ref: string, files: string[]): 
   const present = (await execOrThrow("git", [...HOST_GIT, ...at(path), "ls-tree", "-r", "--name-only", "-z", ref, "--", ...files])).split("\0").filter(Boolean);
   if (present.length === 0) return;
   await execOrThrow("git", [...HOST_GIT, ...at(path), "checkout", ref, "--", ...present]);
+}
+
+/** Deletes untracked `files` (paths relative to `path`, as git printed them). A path outside the tree, or below a link, stays; a link itself is removed, never followed. */
+export async function removeFiles(path: string, files: string[]): Promise<void> {
+  assertNoNestedRepository(path);
+  const root = realpathSync(path);
+  for (const file of files) {
+    const target = resolve(root, file);
+    if (!target.startsWith(`${root}${sep}`)) continue;
+    let parent: string;
+    try {
+      parent = realpathSync(dirname(target));
+    } catch {
+      continue;
+    }
+    if (parent !== root && !parent.startsWith(`${root}${sep}`)) continue;
+    rmSync(target, { recursive: true, force: true });
+  }
 }
 
 /** What files nobody ignored may weigh together before the machine will stage them: 200 MiB. A package manager's store, a build's output or a download in a folder the repo does not ignore is

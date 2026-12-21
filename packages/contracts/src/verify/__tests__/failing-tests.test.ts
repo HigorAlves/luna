@@ -9,6 +9,10 @@ describe("failingTestsOf", () => {
   });
   it("reads jest", () => expect(failingTestsOf("  ● Cart › adds an item\n")).toEqual(["Cart › adds an item"]));
   it("reads pytest", () => expect(failingTestsOf("FAILED tests/test_a.py::test_one - AssertionError: x")).toEqual(["tests/test_a.py::test_one"]));
+  it("reads a pytest ERROR line as a failing test, and not a collection error with no test id", () => {
+    expect(failingTestsOf("ERROR tests/a.py::t - RuntimeError\nFAILED tests/a.py::u - x\nERROR tests/b.py - ImportError")).toEqual(["tests/a.py::t", "tests/a.py::u"]);
+    expect(isTestOutcomeLine("ERROR tests/a.py::t - RuntimeError")).toBe(true);
+  });
   it("reads go", () => expect(failingTestsOf("--- FAIL: TestOne (0.00s)\nFAIL\tpkg\t0.01s")).toEqual(["TestOne"]));
   it("reads cargo", () => expect(failingTestsOf("test parser::tests::one ... FAILED\ntest parser::tests::two ... ok")).toEqual(["parser::tests::one"]));
   it("reads unittest", () => expect(failingTestsOf("FAIL: test_one (mod.Case)")).toEqual(["test_one (mod.Case)"]));

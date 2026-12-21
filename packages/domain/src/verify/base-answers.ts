@@ -9,6 +9,8 @@ export interface BaseAnswer {
   at: number;
   /** What it printed when it failed (capped), so each card compares its own failing lines with it. */
   output?: string;
+  /** The failing test ids (FAILED and ERROR) of the whole output, read before it was cut to `BASE_OUTPUT_CAP`. Absent in an older answer: its text is read. */
+  failing?: string[];
   /** A check that reads only the code (lint, types, format): its answer lasts `STEADY_TTL_MS`. */
   steady?: boolean;
 }

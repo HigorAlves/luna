@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { failingTestFiles, narrowedArgv } from "../base-rerun.ts";
-import { isTestCheck, writerRunLine } from "../narrow-runners.ts";
+import { isTestCheck, narrowedByIds, writerRunLine } from "../narrow-runners.ts";
 
 const sh = (line: string): string[] => ["sh", "-c", line];
 
@@ -177,5 +177,21 @@ describe("isTestCheck", () => {
     expect(isTestCheck({ name: "pytest", run: "pytest -q" })).toBe(true);
     expect(isTestCheck({ name: "ruff", run: "ruff check ." })).toBe(false);
     expect(isTestCheck({ name: "typecheck", run: "tsc --noEmit" })).toBe(false);
+  });
+});
+
+describe("narrowedByIds: pytest node ids", () => {
+  const ids = ["tests/test_a.py::test_one", "tests/test_a.py::TestCase::test_two"];
+
+  it("runs the test ids alone, in place of the paths the line names, and keeps the flags", () => {
+    expect(narrowedByIds(["pytest", "-q", "tests/"], ids)).toEqual(["pytest", "-q", ...ids]);
+    expect(narrowedByIds(sh("cd 'api' && uv run pytest -k slow --cov=src"), ids)).toEqual(sh(`cd 'api' && uv run pytest -k slow --cov=src ${ids.join(" ")}`));
+  });
+
+  it("gives up for an id that is not a plain node id, for a runner that has no ids here, and for no id", () => {
+    expect(narrowedByIds(["pytest"], ["tests/test_a.py::test_one[a b]"])).toBeNull();
+    expect(narrowedByIds(["pytest"], ["tests/test_a.py::t;rm"])).toBeNull();
+    expect(narrowedByIds(["vitest", "run"], ["src/a.test.ts > x"])).toBeNull();
+    expect(narrowedByIds(["pytest"], [])).toBeNull();
   });
 });

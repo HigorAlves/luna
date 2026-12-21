@@ -128,6 +128,8 @@ export interface GitPort {
   commitAll(path: string, message: string, options?: { untrackedLimit?: number }): Promise<string | null>;
   resetWorktree(path: string, ref?: string): Promise<void>;
   restoreFiles(path: string, ref: string, files: string[]): Promise<void>;
+  /** Deletes untracked files (paths relative to `path`); a path outside the tree or below a link stays. */
+  removeFiles(path: string, files: string[]): Promise<void>;
   revertCommit(path: string, sha: string): Promise<void>;
 
   stackOf(path: string): Promise<{ sha: string | null; branch: string | null }>;

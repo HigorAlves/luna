@@ -177,6 +177,25 @@ describe("a fix round on the shipped PR", () => {
     expect(s.saved).toEqual([]);
   });
 
+  it("names the failing check and its change-only tests in the stop's reason, with no shell command and no escaped `>`, and offers a way on", async () => {
+    const failed = [{ name: "pytest", cmd: "mkdir -p config && printf x > config/local.cfg && pytest", only: ["FAILED tests/a.py::t - RuntimeError", "FAIL src/b.test.ts > suite > one"] }];
+    const s = setup({ checks: { outcome: "fail", detail: { error: "`mkdir -p config && printf x &gt; config/local.cfg && pytest` failed: boom", failed } } });
+    const out = await fixRound(s.deps, s.context, s.input());
+    const detail = (out as unknown as { result: { detail: { reason: string; failing: string; options: string[] } } }).result.detail;
+    expect(detail.reason).toContain("pytest: FAILED tests/a.py::t - RuntimeError");
+    expect(detail.reason).toContain("FAIL src/b.test.ts > suite > one");
+    expect(detail.reason).not.toMatch(/&gt;|mkdir/);
+    expect(detail.failing).toContain("pytest: FAILED tests/a.py::t");
+    expect(detail.options.length).toBeGreaterThan(0);
+    expect(out).toMatchObject({ ok: false, checksFailed: true });
+  });
+
+  it("still flattens a hostile test id", async () => {
+    const s = setup({ checks: { outcome: "fail", detail: { failed: [{ name: "pytest", cmd: "pytest", only: ["FAILED <!channel> @team #12 t.py::t"] }] } } });
+    const out = await fixRound(s.deps, s.context, s.input());
+    expect((out as unknown as { result: { detail: { reason: string } } }).result.detail.reason).not.toMatch(/<!channel>|@team|#12/);
+  });
+
   it("says no fix was attempted when the checks could not run for a reason that is not the change", async () => {
     const unrun = setup({ checks: { outcome: "fail", detail: { error: "the checks left uncommitted changes: .coverage", runFailed: true } } });
     expect(await fixRound(unrun.deps, unrun.context, unrun.input())).toMatchObject({ ok: false, result: { detail: { noFix: true, escalation: "env_broken" } } });

@@ -610,6 +610,8 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
     }
   }
   const inputCommit = resume?.inputCommit ?? (await (extra.checkout ? deps.git.repoHead(workspace.path) : deps.git.headCommit(workspace.path)));
+  // What an earlier check run left in the clone (a coverage report) is not the pack's: only new dirt is blamed on it.
+  const dirtyBefore = pack === "implementing" || pack === "verifying" ? new Set(await deps.git.dirtyFiles(workspace.path).catch(() => [])) : new Set<string>();
   // A card's workspace is a folder: its repository is the machine's and is never mounted. Only a checkout run reads the user's
   // repository directly, through its git dir, read-only.
   const gitDir = extra.checkout ? await deps.git.commonGitDir(task.repoPath) : null;
@@ -1425,7 +1427,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   }
   if (pack === "implementing" || pack === "verifying") {
     // Both commit inside the container; anything left over is not part of the answer.
-    const left = await deps.git.dirtyFiles(workspace.path);
+    const left = (await deps.git.dirtyFiles(workspace.path)).filter((line) => !dirtyBefore.has(line));
     if (left.length > 0) {
       const who = pack === "implementing" ? "implementer" : "verifying";
       const named = left.slice(0, 10).join(", ") + (left.length > 10 ? `, and ${left.length - 10} more` : "");

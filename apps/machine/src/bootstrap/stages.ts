@@ -92,7 +92,7 @@ import { hostBaselineWorkspace, hostFreshWorkspace, publishBranch } from "@hardn
 import { at } from "@hardness/adapters/git";
 import { repoPrivateOf } from "@hardness/application/e2e";
 import { commitFiles, rebaseOntoDefault } from "@hardness/adapters/git";
-import { probeBaseConflict, changedPaths, changedSince, diffSince, fileAtRev, diffNameStatus, originSlugOf, dirtyFiles, gitIdentity, blobsAtRepo, branchBase, sweepBaseOf, commitAll, currentBranch, headCommit, lockfilesAt, nestedLockfilesAt, restoreFiles, readCommitDiff, rebasedCopy, resetWorktree, stagePending } from "@hardness/adapters/git";
+import { probeBaseConflict, changedPaths, changedSince, diffSince, fileAtRev, diffNameStatus, originSlugOf, dirtyFiles, gitIdentity, blobsAtRepo, branchBase, sweepBaseOf, commitAll, currentBranch, headCommit, lockfilesAt, nestedLockfilesAt, removeFiles, restoreFiles, readCommitDiff, rebasedCopy, resetWorktree, stagePending } from "@hardness/adapters/git";
 import { checkpointPush } from "@hardness/application/pipeline";
 import { judgeRedCheck } from "@hardness/application/build";
 import { type SweepOutcome, runChecks, runSweep, sweepMemoriesOf } from "@hardness/application/verify";
@@ -101,7 +101,7 @@ import { baseAnswerStore } from "@hardness/adapters/fs";
 import { ensurePrepared, withPrepare } from "@hardness/application/sandbox";
 import { noIdentityDetail } from "@hardness/application/verify";
 import { rmSync } from "node:fs";
-import { appendFile, mkdir, rm } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { readRegularFile } from "@hardness/adapters/fs";
 import { testExcerpt } from "@hardness/domain/planning";
@@ -461,10 +461,13 @@ export async function buildRealStages(
       context.task,
       async (kind, payload) => void (await context.emit?.(kind, payload).catch(() => {})),
     );
+  /** What puts a card's worktree back after a check run: the run's own files go, tracked files it changed return to the commit. */
+  const putBackTree = { dirtyFiles, restoreFiles, head: headCommit, removeFiles };
   /** The project's checks over what changed since `since` (a commit the machine read): luna.yaml's list, no review pack. */
   const deltaChecks = (context: StageContext, since: string, base?: string, progress?: CheckProgress) =>
     verifyRunner({
       git: Container.get(GIT),
+      tree: putBackTree,
       fs: Container.get(FS),
       exec: checksExec,
       runPack: null,
@@ -577,17 +580,7 @@ export async function buildRealStages(
             exec: checksExec,
             policy: async (repoPath) => { const policy = await policies.for(repoPath); return { checks: policy.checks, services: policy.services }; },
             // What the run leaves in the worktree (a coverage report, say) must not reach the tests step's diff.
-            tree: {
-              dirtyFiles,
-              restoreFiles,
-              head: headCommit,
-              removeFiles: async (path, files) => {
-                for (const file of files) {
-                  const target = resolve(path, file);
-                  if (target !== path && target.startsWith(`${path}${sep}`)) await rm(target, { recursive: true, force: true });
-                }
-              },
-            },
+            tree: putBackTree,
           },
           { worktree, repoPath: task.repoPath, files, env: checkEnv(process.env), trust: trustOf(task), signal: context.signal, onBlocked },
         );
@@ -604,6 +597,7 @@ export async function buildRealStages(
           {
             exec: checksExec,
             host: hostCapacity,
+            tree: putBackTree,
             gitIdentity,
             base: branchBase,
             changedPaths: changedPaths,
