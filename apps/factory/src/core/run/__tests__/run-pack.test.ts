@@ -23,6 +23,14 @@ describe("packForRun", () => {
     expect(checkCall({ tool: "bash", input: { command: "git commit -m 'test: add'" } }, policy).allow).toBe(false);
     expect(checkCall({ tool: "write", input: { path: "/work/a.test.ts" } }, policy).allow).toBe(false);
   });
+  it("checks the script of `bash -c` against the pack's commands on Claude, whose SDK reads only the first command", () => {
+    const pack = packForRun(PACKS.build_tests, of("build_tests", {}));
+    if (pack.kind !== "agent") throw new Error("build_tests is an agent pack");
+    const input = { task: { branch: "task/t1" }, context: { grantedCommands: ["cargo"] } } as never;
+    const policy = guardPolicy({ pack, input, paths: { factoryRoot: "/f", work: "/work", out: "/out", input: "/in", scratch: "/tmp/s" } });
+    expect(checkCall({ tool: "bash", input: { command: "bash -c 'curl https://example.com'" } }, policy).allow).toBe(false);
+    expect(checkCall({ tool: "bash", input: { command: "bash -c 'cargo test'" } }, policy).allow).toBe(true);
+  });
   it("leaves a full verifying run and every other pack as they are", () => {
     expect(packForRun(PACKS.verifying, of("verifying", {}))).toBe(PACKS.verifying);
     expect(packForRun(PACKS.implementing, of("implementing", { fixDelta: { base: "b4f0e1c", request: "x" } }))).toBe(PACKS.implementing);

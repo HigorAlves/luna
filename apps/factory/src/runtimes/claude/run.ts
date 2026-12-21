@@ -83,6 +83,8 @@ export function guardPolicy({ pack, input, paths }: Pick<RunContext, "pack" | "i
     roots: { scratch: paths.scratch, read: [paths.input, join(paths.factoryRoot, "plugin"), GRAPH_ROOT, ...sessionResults(), ...(paths.images ?? [])] },
     web: pack.kind === "agent" && pack.access.web,
     machineChecks: machineChecksFor(pack.id, input.context.checks),
+    // The SDK matches `Bash(bash:*)` against the whole `bash -c '...'`, so the hook reads the script.
+    ...(pack.kind === "agent" ? { scriptCommands: [...pack.access.commands, ...(input.context.grantedCommands ?? [])] } : {}),
   };
 }
 

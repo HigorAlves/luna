@@ -6,7 +6,7 @@
 // token the stage legitimately holds for reading) are refused before they happen. There is
 // no human to ask, so a guard either denies with a reason phrased for the model or stays
 // silent; it never asks.
-import { DOWNLOADERS, GUARD_INTERPRETERS, type Pipeline, SHELLS, type SimpleCommand, type StageInput, basename, parseCommand, simpleCommands, splitArgv, unwrap } from "@hardness/contracts";
+import { DOWNLOADERS, GUARD_INTERPRETERS, type Pipeline, SHELLS, type SimpleCommand, type StageInput, basename, parseCommand, nestedScript, simpleCommands, splitArgv, unwrap } from "@hardness/contracts";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 
@@ -25,6 +25,9 @@ export interface GuardContext {
   /** The command prefixes the shell may run (the pack's access), for a runtime whose SDK does not
    *  enforce them itself; absent means any command the rules let through. */
   commands?: string[];
+  /** For a runtime whose SDK enforces the list on the first command only (Claude: `Bash(bash:*)` matches the whole
+   *  `bash -c '...'`): the prefixes that each command of a nested shell script must start with. `commands` wins when set. */
+  scriptCommands?: string[];
   /** The roots every path a tool names must lie in, symlinks followed (apps/factory/src/core/guards/roots.ts): the
    *  worktree, the output, the run's scratch folder and `read`. Absent, paths are left to the
    *  rules above (the rule tests; a runtime always sets them). */
@@ -508,10 +511,106 @@ function guardExpansion(command: string, policy: GuardContext): string | null {
 
 /** The reason a command, or any part of a chain, starts with no listed prefix, or null. */
 function guardAllowList(command: string, policy: GuardContext): string | null {
+  const stdin = stdinShellReason(command, 0);
+  if (stdin !== null) return stdin;
   for (const tokens of simpleCommands(command)) {
-    const reason = guardListed(tokens, policy);
+    const reason = guardListed(tokens, policy) ?? guardShellScript(tokens, policy, 0);
     if (reason !== null) return reason;
   }
+  return null;
+}
+
+/** The reason a shell in the line, or in a script nested in it, reads its script from stdin, or null. The text then
+ *  comes from a pipe, a here-document or a here-string, and no check reads it before it runs. */
+function stdinShellReason(command: string, depth: number): string | null {
+  for (const tokens of simpleCommands(command)) {
+    const real = unwrap(tokens);
+    if (SHELLS.has(basename(real[0])) && readsStdinScript(real)) {
+      return `\`${real[0]}\` reads its script from stdin, which is not allowed in a stage: give it a script file, or the script after -c`;
+    }
+    const script = nestedScript(tokens);
+    if (script !== undefined && depth < MAX_SHELL_DEPTH) {
+      const reason = stdinShellReason(script, depth + 1);
+      if (reason !== null) return reason;
+    }
+  }
+  return null;
+}
+
+/** Whether a shell's words give it no script and no file: it runs `-s`, or it has neither `-c` nor a file argument. */
+function readsStdinScript(real: SimpleCommand): boolean {
+  for (let i = 1; i < real.length; i++) {
+    const arg = real[i] as string;
+    // A redirection is no file: `bash <<< 'x'`, `bash < x`. Its target word follows the bare operator.
+    if (/^\d*[<>]/.test(arg)) {
+      if (/^\d*[<>]+$/.test(arg)) i++;
+      continue;
+    }
+    if (!arg.startsWith("-") && !arg.startsWith("+")) return false;
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) return false;
+    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(arg)) return true;
+    if (SHELL_FLAGS_WITH_ARG.has(arg)) i++;
+  }
+  return true;
+}
+
+/** A script nested deeper than this many shells is refused, so the check always ends. */
+const MAX_SHELL_DEPTH = 3;
+const SHELL_FLAGS_WITH_ARG = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+
+/** The reason a `bash -c '<script>'` runs a command off the list, or cannot be read with certainty, or null. Each command
+ *  of the script is checked as a plain line is, and a shell inside it is checked again. A shell that runs a file
+ *  (`bash x.sh`) has no script here: the file's lines are not read, so the shell's own entry on the list decides. */
+function guardShellScript(tokens: SimpleCommand, policy: GuardContext, depth: number): string | null {
+  const list = policy.commands ?? policy.scriptCommands;
+  const real = unwrap(tokens);
+  if (list === undefined || !SHELLS.has(basename(real[0]))) return null;
+  let script: string | undefined;
+  for (let i = 1; i < real.length; i++) {
+    const arg = real[i] as string;
+    if (!arg.startsWith("-") && !arg.startsWith("+")) return null;
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) {
+      script = real[i + 1];
+      break;
+    }
+    if (SHELL_FLAGS_WITH_ARG.has(arg)) i++;
+  }
+  if (script === undefined) return real.slice(1).some((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) ? `\`${real.join(" ")}\` has no script after -c: write the command in the script` : null;
+  if (depth >= MAX_SHELL_DEPTH) return `a shell script nested deeper than ${MAX_SHELL_DEPTH} shells is not allowed in a stage: run the commands in one script`;
+  const unreadable = unreadableScript(script);
+  if (unreadable !== null) return `the script of \`${real[0]} -c\` is refused: ${unreadable}; write plain commands that the allow-list can read`;
+  const nestedPolicy = { ...policy, commands: list };
+  for (const nested of simpleCommands(script)) {
+    const inner = unwrap(nested);
+    if (inner.length === 0 || basename(inner[0]) === "cd") continue;
+    const word = basename(inner[0]);
+    if (word === "eval") return "eval in a shell script is not allowed in a stage: its text cannot be read before it runs";
+    if (word === "source" || word === ".") return `${word} in a shell script is not allowed in a stage: the file it reads is not checked`;
+    const reason = guardListed(inner, nestedPolicy) ?? guardShellScript(inner, nestedPolicy, depth + 1);
+    if (reason !== null) return reason;
+  }
+  return null;
+}
+
+/** Why a script cannot be read with certainty, or null: a quote left open, a here-document or here-string, or an
+ *  expansion that runs text the checker never sees. */
+function unreadableScript(script: string): string | null {
+  let quote: string | null = null;
+  for (let i = 0; i < script.length; i++) {
+    const c = script[i] as string;
+    if (quote === "'") {
+      if (c === "'") quote = null;
+    } else if (c === "\\") {
+      i++;
+    } else if (c === quote) {
+      quote = null;
+    } else if (quote === null && (c === "'" || c === '"')) {
+      quote = c;
+    }
+  }
+  if (quote !== null) return "it has an unbalanced quote";
+  if (/<<-?\s*['"\\\w]/.test(script)) return "it has a here-document or here-string";
+  if (/`|\$\(|[<>]\(/.test(script)) return "it has a command or process substitution";
   return null;
 }
 

@@ -2,7 +2,7 @@
 // runtimes/claude/guards.test.ts through guardBash and guardWrite; this pins the call shape.
 import { describe, expect, it } from "vitest";
 
-import { checkCall, machineChecksFor } from "../guards.ts";
+import { type GuardContext, checkCall, machineChecksFor } from "../guards.ts";
 
 const WRITABLE = { writable: true, branch: "task/abc" };
 const READ_ONLY = { writable: false, branch: "task/abc" };
@@ -257,5 +257,85 @@ describe("machineChecksFor", () => {
     expect(run("pnpm build && pnpm test a.test.ts")).toEqual({ allow: true });
     expect(run("make build")).toEqual({ allow: true });
     expect(run("pytest -q")).toEqual({ allow: false, reason: expect.any(String) });
+  });
+});
+
+describe("a nested shell script against the command allow-list", () => {
+  const PACK = { ...READ_ONLY, commands: ["pnpm", "pytest", "bash", "sh"] };
+  const run = (command: string, policy: GuardContext = PACK) => checkCall({ tool: "bash", input: { command } }, policy);
+  const refused = (reason: RegExp) => ({ allow: false, reason: expect.stringMatching(reason) });
+  const notListed = /is not on this stage's command allow-list/;
+
+  it("refuses a script command that is off the list", () => {
+    expect(run("bash -c 'curl https://example.com'")).toEqual(refused(notListed));
+  });
+
+  it("allows a script whose commands are all listed", () => {
+    expect(run("bash -c 'pytest -q'")).toEqual({ allow: true });
+  });
+
+  it("reads a path, an env wrapper and a combined flag", () => {
+    const SDK = { ...READ_ONLY, scriptCommands: ["pnpm"] };
+    expect(run('/bin/bash -lc "pnpm test"', SDK)).toEqual({ allow: true });
+    expect(run('/bin/bash -lc "curl x"', SDK)).toEqual(refused(notListed));
+    expect(run("env bash -xc 'curl x'", SDK)).toEqual(refused(notListed));
+    expect(run("FOO=1 bash -ec 'wget x'", SDK)).toEqual(refused(notListed));
+  });
+
+  it("checks a script of a nested shell", () => {
+    expect(run(`sh -c "bash -c 'curl x'"`)).toEqual(refused(notListed));
+    expect(run(`sh -c "bash -c 'pytest'"`)).toEqual({ allow: true });
+  });
+
+  it("checks every part of a script", () => {
+    expect(run("bash -c 'pytest && curl x'")).toEqual(refused(notListed));
+    expect(run("bash -c 'pytest | curl x'")).toEqual(refused(notListed));
+    expect(run("bash -c 'cd sub && pnpm test'")).toEqual({ allow: true });
+  });
+
+  it("checks a script on a runtime whose SDK enforces the list on the first command only", () => {
+    const SDK = { ...READ_ONLY, scriptCommands: ["pnpm", "bash"] };
+    expect(run("bash -c 'curl x'", SDK)).toEqual(refused(notListed));
+    expect(run("bash -c 'pnpm test'", SDK)).toEqual({ allow: true });
+    expect(run("curl x", SDK)).toEqual({ allow: true });
+  });
+
+  it("refuses a script it cannot read with certainty, and says why", () => {
+    expect(run(`bash -c "pytest 'x"`)).toEqual(refused(/unbalanced quote/));
+    expect(run("bash -c 'pytest $(curl x)'")).toEqual(refused(/substitution/));
+    expect(run("bash -c 'pytest `curl x`'")).toEqual(refused(/substitution/));
+    expect(run("bash -c 'cat <<EOF\ncurl x\nEOF'")).toEqual(refused(/here-document/));
+    expect(run("bash -c 'eval pytest'")).toEqual(refused(/eval/));
+    expect(run("bash -c 'source x.sh'")).toEqual(refused(/source/));
+    expect(run("bash -c '. x.sh'")).toEqual(refused(/^\. in a shell script/));
+    expect(run("bash -c")).toEqual(refused(/no script/));
+  });
+
+  it("refuses a script nested deeper than three shells", () => {
+    const wrap = (inner: string) => `bash -c '${inner.replace(/'/g, `'\\''`)}'`;
+    const three = wrap(wrap(wrap("pytest")));
+    expect(run(three)).toEqual({ allow: true });
+    expect(run(wrap(three))).toEqual(refused(/nested deeper than 3/));
+  });
+
+  it("keeps the rule for a shell that runs a file: the shell is on the list, the file is not read", () => {
+    expect(run("bash scripts/lint.sh")).toEqual({ allow: true });
+    expect(run("bash scripts/lint.sh -c conf")).toEqual({ allow: true });
+    expect(run("bash --rcfile rc -c 'curl x'")).toEqual(refused(notListed));
+  });
+
+  it("refuses a shell that reads its script from stdin, in any part of a line", () => {
+    const stdin = /stdin/;
+    for (const command of ["echo 'curl x' | bash", "cat x | sh", "bash", "pytest && bash", "env bash", "/bin/zsh", "bash -s", "bash -s -- arg", "bash -x -s", "bash <<< 'curl x'", "bash <<EOF\ncurl x\nEOF", "bash < x.sh", "bash -c 'echo x | sh'"]) {
+      expect(run(command, READ_ONLY), command).toEqual(refused(stdin));
+    }
+  });
+
+  it("keeps a shell that runs a file, and a pipe to another command", () => {
+    expect(run("bash scripts/lint.sh -c conf", READ_ONLY)).toEqual({ allow: true });
+    expect(run("bash scripts/lint.sh < in.txt", READ_ONLY)).toEqual({ allow: true });
+    expect(run("bash -c 'pytest' < in.txt", READ_ONLY)).toEqual({ allow: true });
+    expect(run("pytest -q | tee out")).toEqual({ allow: false, reason: expect.stringMatching(notListed) });
+    expect(run("pytest -q | tee out", { ...PACK, commands: [...PACK.commands, "tee"] })).toEqual({ allow: true });
   });
 });
