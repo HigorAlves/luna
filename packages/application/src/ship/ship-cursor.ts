@@ -17,7 +17,13 @@ const ShipCursorSchema = z.object({
   pr: z.object({ slug: z.string(), number: z.number().int() }),
   since: z.string().nullable(),
   seen: z.array(z.string()),
-  threads: z.record(z.string(), z.object({ replies: z.number().int(), lastAt: z.string(), fixRounds: z.number().int().optional() })),
+  threads: z.record(z.string(), z.object({ replies: z.number().int(), lastAt: z.string(), fixRounds: z.number().int().optional(),
+      /** A fix of this thread was pushed, or it went back to the planner: only such a thread is owed an answer (`answerOwed`). */
+      acted: z.boolean().optional(),
+      /** The items whose fix round stopped the card without a push (the checks failed): a person's approval of that stop reads them again. */
+      stopped: z.array(z.object({ id: z.string(), at: z.string() })).optional(),
+    }),
+  ),
   fixRounds: z.number().int(),
   ciReruns: z.number().int(),
   rebases: z.number().int(),

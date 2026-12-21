@@ -177,6 +177,17 @@ describe("a fix round on the shipped PR", () => {
     expect(s.saved).toEqual([]);
   });
 
+  it("says no fix was attempted when the checks could not run for a reason that is not the change", async () => {
+    const unrun = setup({ checks: { outcome: "fail", detail: { error: "the checks left uncommitted changes: .coverage", runFailed: true } } });
+    expect(await fixRound(unrun.deps, unrun.context, unrun.input())).toMatchObject({ ok: false, result: { detail: { noFix: true, escalation: "env_broken" } } });
+    const broken = setup({ checks: { outcome: "escalated", detail: { escalation: "env_broken", envBroken: true, reason: "no sandbox is available" } } });
+    expect(await fixRound(broken.deps, broken.context, broken.input())).toMatchObject({ ok: false, result: { detail: { noFix: true, envBroken: true } } });
+    const red = setup({ checks: { outcome: "fail", detail: { error: "`pnpm test` failed: boom" } } });
+    const out = await fixRound(red.deps, red.context, red.input());
+    expect(out).toMatchObject({ ok: false, checksFailed: true });
+    expect((out as { result: StageResult }).result.detail?.noFix).toBeUndefined();
+  });
+
   it("re-verifies the delta on a re_verify_partial scope, with the head before the fix as the base, and resets when the review fails", async () => {
     const good = setup();
     expect((await fixRound(good.deps, good.context, good.input({ scope: "re_verify_partial" }))).ok).toBe(true);

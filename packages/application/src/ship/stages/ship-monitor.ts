@@ -361,6 +361,18 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
     const answered = context.approvals.findLast((a) => a.kind === "escalated" && a.decision === "approved" && a.response?.by !== "machine");
     if (answered && answered.id !== cursor.retryAnswer) {
       cursor = { ...cursor, merges: 0, conflictFails: 0, stackRebases: 0, retryAnswer: answered.id };
+      // A stop that was the checks' or the environment's says nothing about the reviewer's comment: the threads it left are fixed again, from the read.
+      const why = answered.requested ?? {};
+      if (why.fault === "environment" || why.envBroken === true || String(why.reason ?? "").startsWith("the checks failed after the fix")) {
+        const items = Object.values(cursor.threads).flatMap((t) => t.stopped ?? []);
+        const reset = new Set([...Object.keys(cursor.answerTries ?? {}), ...(cursor.forPerson ?? []), ...Object.entries(cursor.threads).filter(([, t]) => t.stopped).map(([id]) => id)]);
+        cursor.seen = cursor.seen.filter((id) => !items.some((i) => i.id === id));
+        const earliest = items.map((i) => i.at).sort()[0];
+        if (earliest && cursor.since && earliest < cursor.since) cursor.since = earliest;
+        for (const id of reset) if (cursor.threads[id]) cursor.threads[id] = { ...cursor.threads[id]!, fixRounds: 0, stopped: undefined };
+        cursor.answerTries = {};
+        cursor.forPerson = [];
+      }
       await saveCursor(deps.stateDir, task.id, cursor);
     }
     cursor.startedAt ??= now().toISOString();
@@ -425,9 +437,11 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
     const runOf = () => loop?.exec ?? deps.process.exec;
     const plain = (text: string, cap: number) => postable(text, cap);
     const slugId = (id: string) => id.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40);
-    const bump = async (id: string, change: { replies?: number; fixRounds?: number }) => {
+    const bump = async (id: string, change: { replies?: number; fixRounds?: number; acted?: true; stopped?: { id: string; at: string } }) => {
       const t = cursor.threads[id] ?? { replies: 0, lastAt: now().toISOString() };
-      cursor.threads[id] = { ...t, replies: t.replies + (change.replies ?? 0), fixRounds: (t.fixRounds ?? 0) + (change.fixRounds ?? 0), lastAt: now().toISOString() };
+      const { stopped: earlier, ...kept } = t;
+      const stopped = change.acted ? [] : [...(earlier ?? []), ...(change.stopped ? [change.stopped] : [])];
+      cursor.threads[id] = { ...kept, replies: t.replies + (change.replies ?? 0), fixRounds: (t.fixRounds ?? 0) + (change.fixRounds ?? 0), ...(change.acted ? { acted: true } : {}), ...(stopped.length > 0 ? { stopped } : {}), lastAt: now().toISOString() };
       await saveCursor(deps.stateDir, context.task.id, cursor);
     };
     type Thread = NonNullable<ShipContext["comment"]>["thread"];
@@ -620,6 +634,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       // The round ended as answered: the PR's merge, with no reopened thread, is what confirms it.
       for (const r of round.scopeRecords ?? []) cursor.decisions = [...(cursor.decisions ?? []), { pack: "fix_scope", recordId: r.recordId, choice: r.scope, threadId: r.threadId, ...(r.doubt ? { doubt: true as const } : {}) }];
       if (out.resolvedTo.length > 0) cursor.resolvedByMachine = [...new Set([...(cursor.resolvedByMachine ?? []), ...out.resolvedTo])];
+      for (const id of round.ids) await bump(id, { acted: true });
       for (const id of out.repliedTo.slice(0, out.replied)) await bump(id, { replies: 1 });
       if (out.note) await note(`a reply could not be posted: ${out.note}`);
       if (out.textNote) await note(out.textNote);
@@ -639,7 +654,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       if (changes.some((c) => c.scope === "re_plan")) {
         // The planner answers nobody: each comment is owed a reply once the card is at its PR again (`answerOwed`).
         for (const c of changes) {
-          if (!c.topLevel) await bump(c.thread.id, {});
+          if (!c.topLevel) await bump(c.thread.id, { acted: true });
           else cursor.owedComments = [...(cursor.owedComments ?? []).filter((o) => o.id !== c.item.id), { id: c.item.id, author: c.item.actor ?? "ghost", body: c.item.body.slice(0, 4000), at: c.item.at }].slice(-20);
         }
         await saveCursor(deps.stateDir, task.id, cursor);
@@ -665,6 +680,8 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
         },
         pack,
       );
+      // The round stopped the card with nothing pushed and its items are settled: a person's approval of that stop reads them again.
+      if (fixed.result && !fixed.unread && !fixed.moved) for (const c of changes) await bump(c.thread.id, { stopped: { id: c.item.id, at: c.item.at } });
       if (fixed.moved) for (const c of changes) if (c.intentRecord) cursor.decisions = [...(cursor.decisions ?? []), { pack: "comment_intent", recordId: c.intentRecord, choice: "change_request", threadId: c.thread.id }];
       return fixed;
     };
@@ -672,10 +689,10 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
     /**
      * A comment that was acted on is always answered: a review that went back to the planner, or a fix whose reply was left out or could not be posted, has
      * its threads here. They are answered in one round of the addressing pack, which reads what the branch does now; a thread it still leaves out is a
-     * person's, said once. A thread someone answered or resolved meanwhile is left, and so is one the watch never acted on.
+     * person's, said once. A thread someone answered or resolved meanwhile is left, and so is one the watch never acted on. A fix that stopped with nothing pushed is no such thread: it is a fix item, read again at its judged scope.
      */
     const answerOwed = async (pack: EvidencePack | null): Promise<Outcome> => {
-      const candidates = Object.entries(cursor.threads).filter(([id, t]) => t.replies === 0 && !(cursor.forPerson ?? []).includes(id)).map(([id]) => id);
+      const candidates = Object.entries(cursor.threads).filter(([id, t]) => t.replies === 0 && t.acted === true && !(cursor.forPerson ?? []).includes(id)).map(([id]) => id);
       const comments = cursor.owedComments ?? [];
       if (candidates.length === 0 && comments.length === 0) return {};
       const open = candidates.length > 0 ? await deps.github.prThreads(slug, number) : [];
@@ -756,6 +773,8 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       if (klass !== "review_comment" && klass !== "noise") return { result: escalated(`a review event needs a person: ${label}`, "other", { fault: "unknown", options: [BY_HAND] }) };
       // A review that requests changes is never noise, whatever a model says: its words are read and answered (and the machine's own readiness blocks the merge).
       if (a.kind === "review" && a.state === "CHANGES_REQUESTED" && klass === "noise") klass = "review_comment";
+      // A trusted bot's inline comment is its review: the person who trusted the bot let it drive fixes, and a model that calls a bot "noise" would drop it unread.
+      if (a.kind === "review_comment" && klass === "noise" && isTrustedBot(a.actor ?? "", await trustedBots())) klass = "review_comment";
       if (cls.ok && cls.recordId) cursor.decisions = [...(cursor.decisions ?? []), { pack: "event_class", recordId: cls.recordId, choice: klass }];
       // One row per classified item, by its kind and class (enum values, never the reviewer's words).
       cursor.lastEvent = { class: klass, at: now().toISOString() };

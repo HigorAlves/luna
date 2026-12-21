@@ -224,6 +224,7 @@ export function packBroken(reason: string, about: string): StageResult {
     envBroken: true,
     fault: "environment",
     step: noImage ? "runtime" : "pack",
+    noFix: true,
     watchRetry: true,
     about,
     ...(failing ? { failing: failing.slice(0, 200) } : {}),
@@ -473,6 +474,9 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   const checked = deps.loop.checks ? await deps.loop.checks(subContext(ctxWork, `checks-${input.label}`), before) : null;
   if (!checked) return stop(escalated("no checks runner is wired to prove the fix", "other", { fault: "harness" }));
   if (checked.outcome !== "pass") {
+    // Checks that never ran (the sandbox, a file the run left behind) say nothing about the fix: no fix round is spent.
+    const unrun = checked.detail?.runFailed === true ? packBroken(reasonOf(checked), "the checks of the fix") : notAttempted(checked);
+    if (unrun) return stop(unrun);
     // `checksFailed` is a fact the caller may teach fix_scope with: the fix was not as local as it was judged.
     const stopped = await stop(escalated(`the checks failed after the fix: ${reasonOf(checked)}`, "other", { fault: "change", failing: reasonOf(checked).slice(0, 200), findings: (checked.detail?.findings as Finding[] | undefined) ?? checked.findings ?? [] }));
     return stopped.ok ? stopped : { ...stopped, checksFailed: true };
