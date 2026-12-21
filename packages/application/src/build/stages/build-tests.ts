@@ -14,6 +14,7 @@ import { type ScenarioTagFacts, numberedExcerpt, scenarioTags } from "@hardness/
 import type { TruthSink } from "@application/agents/decision-truth.ts";
 import type { StageContext, StageResult, StageRunner } from "@application/shared/ports.ts";
 import { type RedAnswer, voteRed } from "./red-vote.ts";
+import { type EnvProof, proveEnv } from "./env-proof.ts";
 import { addUsage } from "./usage.ts";
 import { type SweepOutcome, environmentDetail } from "@application/verify/stages/sweep.ts";
 
@@ -79,6 +80,8 @@ export interface BuildTestsDeps {
 const MAX_NAMED = 10;
 /** The writer's next round, after it answered `env_broken` and the machine's own run reached the tests: machine text, no runner output. */
 const ENV_REFUTED_FIX = "The machine ran your tagged tests with the repository's test check, and they reached their assertions: the environment works. Run them as `How to run the tests` says.";
+/** The same, for the implementer: the files are the scenario tests the tests step committed. */
+const ENV_REFUTED_IMPLEMENT = "The machine ran the scenario test files with the repository's test line, and they reached their tests: the environment works. Run them as `How to run the tests` says.";
 /** Implementer runs a failed sweep may cause: the sweep is not a way to loop for ever. */
 const MAX_SWEEP_FIXES = 2;
 
@@ -139,7 +142,22 @@ export function buildTestsStep(deps: BuildTestsDeps): StageRunner {
       const implement = async (ctx: StageContext, more: Parameters<BuildTestsDeps["implement"]>[1]): Promise<StageResult> => {
         let ran = await deps.implement(ctx, more);
         usage = addUsage(usage, ran.usage);
+        let envChecked: EnvProof | null = null;
         for (;;) {
+          // The agent's word is not proof that the environment is broken: the machine runs the scenario files with the repository's test line. It checks once.
+          if (ran.outcome === "escalated" && ran.detail?.escalation === "env_broken") {
+            if (envChecked) return { ...ran, detail: { ...ran.detail, machineRun: envChecked.run } };
+            const tests = (more.scenarioTests ?? []).map((t) => ({ id: t.scenario, file: t.file }));
+            const where = ctx.task.worktreePath;
+            const proof = where ? await proveEnv(deps, ctx, where, [...new Set(tests.map((t) => t.file))], tests) : ({ run: "none" } as EnvProof);
+            envChecked = proof;
+            const again = proof.run === "reached" ? await budgeted() : null;
+            if (!again) return { ...ran, detail: { ...ran.detail, machineRun: proof.run, ...(proof.error ? { machineError: proof.error } : {}) } };
+            await context.emit?.("build.env_refuted", { scenarios: tests.length });
+            ran = await deps.implement({ ...again, priorFindings: [{ path: "", line: 0, start_line: null, severity: "test" as const, category: "tests" as const, title: "the environment works", body: ENV_REFUTED_IMPLEMENT, suggestion_code: null, confidence: 1 }] }, more);
+            usage = addUsage(usage, ran.usage);
+            continue;
+          }
           const kind = ran.outcome !== "fail" ? null : ran.detail?.scopeRed === true ? "scope" : Array.isArray(ran.detail?.uncommitted) ? "uncommitted" : null;
           if (!kind || mended.has(kind) || !(ran.findings?.length)) return ran;
           const again = await budgeted();
@@ -300,7 +318,7 @@ export function buildTestsStep(deps: BuildTestsDeps): StageRunner {
     let holdsToday: { scenario: string; reason: string }[] = [];
     // What the machine's own run said when the writer first answered `env_broken`; null while the writer has not.
     let envRun: "reached" | "failed" | "none" | null = null;
-    const envProof = async (round: StageContext, written: StageResult): Promise<{ run: "reached" | "failed" | "none"; error?: string }> => {
+    const envProof = async (round: StageContext, written: StageResult): Promise<EnvProof> => {
       const where = written.workspace?.worktreePath ?? worktree;
       const base = written.run?.inputCommit;
       if (!deps.runTagged || !deps.readSource || !where || !base) return { run: "none" };
@@ -310,17 +328,7 @@ export function buildTestsStep(deps: BuildTestsDeps): StageRunner {
         const tagged = scenarioTags({ ...pending, scenarios: required, planned: touchpoints }).tagged;
         const files = [...new Set(Object.values(tagged))];
         const changed = files.length > 0 ? files : pending.nameStatus.split("\n").flatMap((l) => { const [kind, ...paths] = l.split("\t"); return kind && /^[AM]/.test(kind) && paths.length > 0 ? [paths.at(-1)!] : []; });
-        const ran = changed.length > 0 ? await deps.runTagged(round, where, changed) : null;
-        if (!ran) return { run: "none" };
-        const read = await Promise.all(required.flatMap((s) => (s.id && tagged[s.id] ? [s.id] : [])).map(async (id) => {
-          const file = tagged[id]!;
-          const source = await deps.readSource!(where, file).catch(() => null);
-          return source ? { id, file, source } : null;
-        }));
-        const found = read.flatMap((r) => (r ? [r] : []));
-        const shared = found.length === read.length ? commonModeFailure(ran.text, found) : null;
-        if (shared) return { run: "failed", error: safe(shared).slice(0, 200) };
-        return { run: found.some((r) => machineRedLines(ran.text, r.file, r.source, r.id) !== null || testPassedInRun(ran.text, r.file, r.source, r.id)) ? "reached" : "failed" };
+        return await proveEnv(deps, round, where, changed, required.flatMap((s) => (s.id && tagged[s.id] ? [{ id: s.id, file: tagged[s.id]! }] : [])));
       } catch {
         return { run: "none" };
       }

@@ -28,7 +28,7 @@ export const githubWatchOf = (m: Pick<Machine, "githubFence" | "settings">) => (
 
 export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReason" | "real" | "checksExec" | "proofRig" | "agentDeps" | "shipGateProbe" | "runnerFor" | "retroFactsFor">> {
   const { config, policies, decisionTruth, github, stubs, economy, graph, engineSpend, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, stackDeps } = m;
-  const { stubReason, real, resolveConflicts, verifyPack, reproduceChecks, checksExec, proofRig, agentDeps, shipGateProbe, compliance: complianceReview, docsDrift: docsDriftReview } = await buildRealStages(
+  const { stubReason, real, resolveConflicts, verifyPack, reproduceChecks, runTagged, readSource, checksExec, proofRig, agentDeps, shipGateProbe, compliance: complianceReview, docsDrift: docsDriftReview } = await buildRealStages(
     config,
     (taskId) => m.pipeline.latestStageFinish(taskId, "e2e"),
     policies,
@@ -120,6 +120,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     fs: Container.get(FS),
     exec: checksExec,
     runPack: verifyPack,
+    ...(runTagged && readSource ? { runTagged, readSource } : {}),
     // The compliance lead reads Verify's change too, when the repo declares regimes; its wiki is the repo's own, by its origin's slug.
     ...(complianceReview ? { compliance: { ...complianceReview, slugOf: originSlugOf } } : {}),
     // The docs-keeper reads Verify's change too and names the docs it made stale, as nits.
