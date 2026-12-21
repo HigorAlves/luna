@@ -24,4 +24,9 @@ describe("the threads waiting for an answer", () => {
   it("are named in a stop, each with where it is and its first words", () => {
     expect(noReplyReason([thread("a", [c("bo", "MEMBER", "rename   x\nplease")])])).toBe('1 review comment has no reply: src/a.ts:3: "rename x please"');
   });
+
+  it("are named in a stop with the comment's words, not its HTML", () => {
+    const html = '<!-- review-bot generated --> <img src="x.png" alt="warning"> **Major**\n\nguard the empty cart';
+    expect(noReplyReason([thread("a", [c("review-bot[bot]", "NONE", html)])])).toBe('1 review comment has no reply: src/a.ts:3: "**Major** guard the empty cart"');
+  });
 });

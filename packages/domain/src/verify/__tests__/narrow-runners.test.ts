@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { failingTestFiles, narrowedArgv } from "../base-rerun.ts";
+import { isTestCheck, narrowedByIds, writerRunLine } from "../narrow-runners.ts";
 
 const sh = (line: string): string[] => ["sh", "-c", line];
 
@@ -32,6 +33,21 @@ describe("narrowedArgv: pytest", () => {
 
   it("keeps an option's value out of the paths", () => {
     expect(narrowedArgv(["pytest", "-k", "slow", "-m", "unit", "tests"], ["tests/test_a.py"])).toEqual(["pytest", "-k", "slow", "-m", "unit", "tests/test_a.py"]);
+  });
+
+  it("narrows the runner at the end of a line whose setup has shell syntax, and keeps that setup as it is", () => {
+    // A repository's check writes a config file and makes a secret before the run: the setup is its own, from its settings, and stays word for word.
+    const setup = `mkdir -p config && printf "MODE = 1\\n" > config/local.cfg && TOKEN=$(python3 -c 'print(1)') ORIGINS='*' ENV=testing `;
+    const run = "python3 -m pytest tests/ --ignore=tests/test_s3.py --deselect tests/test_a.py::test_b --cov=acme --cov-report=xml";
+    expect(narrowedArgv(sh(setup + run), ["tests/test_x.py"])).toEqual(sh(`${setup}python3 -m pytest --ignore=tests/test_s3.py --deselect tests/test_a.py::test_b --cov=acme --cov-report=xml tests/test_x.py`));
+  });
+
+  it("gives up when the runner is not at the end of the line, or its own words have shell syntax", () => {
+    expect(narrowedArgv(sh(`mkdir -p x && pytest -q && echo 'done'`), ["tests/test_a.py"])).toBeNull();
+    expect(narrowedArgv(sh(`mkdir -p x && pytest -q | tee 'out'`), ["tests/test_a.py"])).toBeNull();
+    expect(narrowedArgv(sh(`mkdir -p x && pytest -k "slow"`), ["tests/test_a.py"])).toBeNull();
+    expect(narrowedArgv(sh(`echo 'pytest' && make test`), ["tests/test_a.py"])).toBeNull();
+    expect(narrowedArgv(sh(`mkdir -p 'x' && echo pytest -q`), ["tests/test_a.py"])).toBeNull();
   });
 });
 
@@ -136,5 +152,46 @@ describe("failingTestFiles: other runners", () => {
   it("is empty for an output no runner reads, and keeps the JS files first", () => {
     expect(failingTestFiles("Segmentation fault")).toEqual([]);
     expect(failingTestFiles(" FAIL  src/a.test.ts > x\nFAILED tests/test_a.py::t")).toEqual(["src/a.test.ts", "tests/test_a.py"]);
+  });
+});
+
+describe("writerRunLine", () => {
+  it("keeps the runner part of a narrow line, with its setup file and {files}", () => {
+    const narrow = "mkdir config && printf 'k: 1' > config/acme.yaml && ACME_ENV=test python3 -m pytest tests/test_1_setup_db.py {files} -q -p no:cacheprovider";
+    expect(writerRunLine({ run: "python3 -m pytest tests", narrow })).toBe("python3 -m pytest tests/test_1_setup_db.py {files} -q -p no:cacheprovider");
+  });
+
+  it("narrows the runner part of a run line with {files} in place of the paths", () => {
+    expect(writerRunLine({ run: "pytest -q" })).toBe("pytest -q {files}");
+    expect(writerRunLine({ run: "cd 'api' && CI=1 uv run pytest tests/ -q", cwd: "api" })).toBe("uv run pytest -q {files}");
+  });
+
+  it("answers null when the line cannot be read", () => {
+    expect(writerRunLine({ run: "make test" })).toBeNull();
+    expect(writerRunLine({ run: "pnpm test", narrow: "echo {files} | xargs ./run.sh" })).toBeNull();
+  });
+});
+
+describe("isTestCheck", () => {
+  it("takes a test check and leaves a lint or type check", () => {
+    expect(isTestCheck({ name: "pytest", run: "pytest -q" })).toBe(true);
+    expect(isTestCheck({ name: "ruff", run: "ruff check ." })).toBe(false);
+    expect(isTestCheck({ name: "typecheck", run: "tsc --noEmit" })).toBe(false);
+  });
+});
+
+describe("narrowedByIds: pytest node ids", () => {
+  const ids = ["tests/test_a.py::test_one", "tests/test_a.py::TestCase::test_two"];
+
+  it("runs the test ids alone, in place of the paths the line names, and keeps the flags", () => {
+    expect(narrowedByIds(["pytest", "-q", "tests/"], ids)).toEqual(["pytest", "-q", ...ids]);
+    expect(narrowedByIds(sh("cd 'api' && uv run pytest -k slow --cov=src"), ids)).toEqual(sh(`cd 'api' && uv run pytest -k slow --cov=src ${ids.join(" ")}`));
+  });
+
+  it("gives up for an id that is not a plain node id, for a runner that has no ids here, and for no id", () => {
+    expect(narrowedByIds(["pytest"], ["tests/test_a.py::test_one[a b]"])).toBeNull();
+    expect(narrowedByIds(["pytest"], ["tests/test_a.py::t;rm"])).toBeNull();
+    expect(narrowedByIds(["vitest", "run"], ["src/a.test.ts > x"])).toBeNull();
+    expect(narrowedByIds(["pytest"], [])).toBeNull();
   });
 });

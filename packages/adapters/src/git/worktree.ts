@@ -2,7 +2,7 @@
 // there through a bind mount, and the machine commits on the host.
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { branchLinkOf, jiraBranch, slug } from "@hardness/domain/jira";
 import { DEFAULT_JIRA_BRANCH } from "@hardness/domain/projects";
@@ -419,6 +419,36 @@ export async function defaultBranchFile(repoPath: string, paths: string[], maxBy
   return null;
 }
 
+/** The default branch's commit as the repo last saw it: `origin/HEAD`, else `main`, else `master`; null when none exists. It never answers HEAD,
+ *  because HEAD is the branch the user has checked out, which is not the repo's own. No fetch. */
+export async function defaultBranchCommit(repoPath: string): Promise<{ ref: string; commit: string } | null> {
+  const refs: string[] = [];
+  const head = await exec("git", [...HOST_GIT, "-C", repoPath, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+  if (head.code === 0 && head.stdout.trim()) refs.push(head.stdout.trim());
+  refs.push("refs/heads/main", "refs/heads/master");
+  for (const ref of refs) {
+    const out = await exec("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (out.code === 0 && out.stdout.trim()) return { ref, commit: out.stdout.trim() };
+  }
+  return null;
+}
+
+/** What `path` is at `commit`, read from the object database and never the checkout. A link, a submodule and a file over `maxBytes` are `other`. */
+export async function blobAt(repoPath: string, commit: string, path: string, maxBytes: number): Promise<{ kind: "file"; text: string } | { kind: "absent" } | { kind: "tree" } | { kind: "other" }> {
+  const listed = await exec("git", [...HOST_GIT, "-C", repoPath, "ls-tree", "-l", commit, "--", path]);
+  if (listed.code !== 0) throw new Error(`git ls-tree failed for ${commit}`);
+  const line = listed.stdout.split("\n")[0];
+  if (!line) return { kind: "absent" };
+  const match = /^(\d+) (\w+) ([0-9a-f]+) +(-|\d+)\t/.exec(line);
+  if (!match) return { kind: "other" };
+  if (match[1] === "040000") return { kind: "tree" };
+  if (match[1] !== "100644" && match[1] !== "100755") return { kind: "other" };
+  if (Number(match[4]) > maxBytes) return { kind: "other" };
+  const blob = await exec("git", [...HOST_GIT, "-C", repoPath, "cat-file", "blob", match[3]!]);
+  if (blob.code !== 0) throw new Error(`git cat-file failed for ${match[3]}`);
+  return { kind: "file", text: blob.stdout };
+}
+
 /**
  * A clean, detached checkout of the default branch at `path`, fresh for every run: created from
  * `origin/<default>` after a fetch (the repo's own HEAD without an origin) when missing, else
@@ -790,6 +820,24 @@ export async function restoreFiles(path: string, ref: string, files: string[]): 
   const present = (await execOrThrow("git", [...HOST_GIT, ...at(path), "ls-tree", "-r", "--name-only", "-z", ref, "--", ...files])).split("\0").filter(Boolean);
   if (present.length === 0) return;
   await execOrThrow("git", [...HOST_GIT, ...at(path), "checkout", ref, "--", ...present]);
+}
+
+/** Deletes untracked `files` (paths relative to `path`, as git printed them). A path outside the tree, or below a link, stays; a link itself is removed, never followed. */
+export async function removeFiles(path: string, files: string[]): Promise<void> {
+  assertNoNestedRepository(path);
+  const root = realpathSync(path);
+  for (const file of files) {
+    const target = resolve(root, file);
+    if (!target.startsWith(`${root}${sep}`)) continue;
+    let parent: string;
+    try {
+      parent = realpathSync(dirname(target));
+    } catch {
+      continue;
+    }
+    if (parent !== root && !parent.startsWith(`${root}${sep}`)) continue;
+    rmSync(target, { recursive: true, force: true });
+  }
 }
 
 /** What files nobody ignored may weigh together before the machine will stage them: 200 MiB. A package manager's store, a build's output or a download in a folder the repo does not ignore is

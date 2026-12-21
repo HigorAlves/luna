@@ -64,6 +64,8 @@ function setup(opts: {
   reformatted?: string[];
   /** The commit the card's change starts from, as the git port names it; absent, it is unknown. */
   base?: string | null;
+  /** What puts the clone back after the checks. */
+  tree?: Parameters<typeof verifyRunner>[0]["tree"];
 }) {
   const stateDir = mkdtempSync(join(tmpdir(), "verify-"));
   const calls: string[][] = [];
@@ -86,6 +88,7 @@ function setup(opts: {
     ...("decide" in opts ? { decide: opts.decide } : {}),
     changedPaths: async () => ("changed" in opts ? opts.changed! : null),
     ...(opts.diffSince ? { diffSince: opts.diffSince } : {}),
+    ...(opts.tree ? { tree: opts.tree } : {}),
     ...(opts.reformatted ? { reformattedTests: async () => opts.reformatted! } : {}),
   });
   const controller = opts.controller ?? new AbortController();
@@ -447,6 +450,19 @@ describe("verifying stage", () => {
       // 3 of 4 added lines are covered: above the default bar (1 - 0.5), so the numbers ride on the report and no finding is raised.
       expect(result.findings).toEqual([]);
       expect(runPack).toHaveBeenCalledWith(context, {}); // the review runs before the suite, so it is not given the coverage
+    });
+
+    it("puts back the files the checks made after the coverage report is read, and what was dirty before stays", async () => {
+      let lines = ["?? tests/test_new.py"];
+      const removed: string[][] = [];
+      const restored: string[][] = [];
+      const tree = { dirtyFiles: async () => lines, head: async () => "abc", restoreFiles: async (_w: string, _r: string, f: string[]) => void restored.push(f), removeFiles: async (_w: string, f: string[]) => void removed.push(f) };
+      const { run, context, exec } = setup({ worktree: worktree(), lunaChecks, diffSince: async () => diff, tree });
+      exec.mockImplementationOnce(async () => ((lines = ["?? tests/test_new.py", "?? coverage.xml", " M src/a.py"]), { code: 0, stdout: "ok\n", stderr: "" }));
+      const result = await run(context);
+      expect(result.detail).toMatchObject({ coverage: { total: { added: 4, covered: 3 } } });
+      expect(removed).toEqual([["coverage.xml"]]);
+      expect(restored).toEqual([["src/a.py"]]);
     });
 
     it("raises one should_fix finding of category tests naming the files when patch coverage is under 1 - verify.coverage_drop_max", async () => {

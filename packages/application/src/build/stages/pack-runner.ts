@@ -20,7 +20,7 @@ import { webRoots } from "@application/e2e/stages/e2e.ts";
 import type { TaskRow } from "@hardness/domain/tasks";
 import type { StageOutcome } from "@hardness/domain/tasks";
 import { cardBaseOf } from "@application/shared/card-base.ts";
-import { type GitPort, type Workspace } from "@application/shared/ports/git.ts";
+import { type GitPort, type RebaseResult, type Workspace } from "@application/shared/ports/git.ts";
 import type { FsPort } from "@application/shared/ports/fs.ts";
 import type { ProcessPort } from "@application/shared/ports/process.ts";
 import { CredentialWaitError, type CredentialMount, type Credentials, NoCredentialError } from "@application/shared/ports/credentials.ts";
@@ -38,10 +38,10 @@ import { writingSizeOf } from "@hardness/domain/build";
 import type { RunSlots } from "../run-slots.ts";
 import { SLOT_LEASE_MS, slotMailbox } from "./run-slot-mailbox.ts";
 import { safetyReleasedOf, type Trust, trustOf, untrustedNote, untrustedOriginOf } from "@hardness/domain/shared";
-import { envBrokenDetail } from "@application/verify/env-broken.ts";
+import { envBrokenDetail, toolchainDetail, type ToolchainStop } from "@application/verify/env-broken.ts";
 import { type DetectedChecks } from "@hardness/domain/build";
 import { detectChecksOnDisk } from "@application/shared/detect-disk.ts";
-import { onLatestDefault } from "@application/shared/latest-default.ts";
+import { type Moved, onLatestDefault } from "@application/shared/latest-default.ts";
 import { PROTECTED_BRANCHES, branchLinkOf } from "@hardness/domain/jira";
 import { lockedFilesRemoved, lockedFilesTouched } from "@hardness/domain/shared";
 import { type ScopeIssue, scopeIssues } from "@hardness/domain/build";
@@ -92,7 +92,11 @@ export interface AgentDeps {
   /** The machine's own stage guard image (`RUNNER_GUARD_IMAGE`). Absent, no run is guarded (tests). */
   guardImage?: string;
   /** Resolves the image a repository's stages run in (its own, built from its base, or `image`); absent, every repository runs in `image`. */
-  repoImages?: { ensure(repoPath: string, signal?: AbortSignal, taskId?: string): Promise<{ image: string }> };
+  repoImages?: {
+    ensure(repoPath: string, signal?: AbortSignal, taskId?: string): Promise<{ image: string }>;
+    /** What the image lacks of the project's `toolchains`; a stop line ends the stage before an agent runs. */
+    toolchainCheck?(repoPath: string, signal?: AbortSignal): Promise<ToolchainStop>;
+  };
   /** The image with browsers, used by the e2e pack. */
   qaImage: string;
   /** The image with the video tools, used by the recording pack; absent falls back to the QA image. */
@@ -493,6 +497,11 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
       return { outcome: "escalated", detail: { escalation: "env_broken", envBroken: true, step: "image", reason: `the repository's image could not be built: ${error.reason}`, options: ["fix sandbox.image.base in luna.yaml, or remove it to use the machine's image, then resume"] } };
     }
   }
+  // A tool the image lacks would fail the card late (Build, after ten minutes of test design); stop it here, once, with the way out.
+  if (deps.repoImages?.toolchainCheck && !extra.checkout && !extra.image) {
+    const check = await deps.repoImages.toolchainCheck(task.repoPath, context.signal);
+    if (check.stop.length > 0) return { outcome: "escalated", detail: toolchainDetail(check) };
+  }
   chosen.image = stageImage;
   if (pack === "triage" && deps.graphReady) {
     const ready = await deps.graphReady({ repoPath: task.repoPath, signal: context.signal, skip: graphSkipped(context.approvals), ...(context.note ? { note: context.note } : {}) });
@@ -559,14 +568,48 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // After a restart, the container the last machine started may still be running: its name and
   // the commit it started from come from the run row, and the sandbox waits on it instead.
   const resume = context.resume;
+  const movable = (pack === "implementing" || pack === "build_tests" || pack === "verifying") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn;
+  const run = (command: string, args: string[], options?: Parameters<ProcessPort["exec"]>[2]) => deps.process.exec(command, args, options);
+  /** The card now starts at `base`: the rest of this stage counts its changes from there, and later stages read it from the event (Pipeline.firstInputCommitOf). */
+  const startFrom = async ({ from, to, base, testsCommit }: Moved, said: string): Promise<void> => {
+    context.firstInputCommit = base;
+    const testsFrom = context.testsCommit;
+    if (context.testsCommit && testsCommit) context.testsCommit = testsCommit;
+    // The branch decides after the move too: the card's start is its tests commit's parent, never a stale record (DISCOVER-300).
+    const anchor = context.testsCommit ? await deps.git.cardAnchor?.(workspace.path, task.id.slice(0, 8), context.testsCommit).catch(() => null) : null;
+    if (anchor) [context.testsCommit, context.firstInputCommit] = [anchor.testsCommit, anchor.start];
+    // The rename of the tests commit is logged: a finish row of this run may still name the old sha, and the next run reads it (DISCOVER-301).
+    await Promise.resolve(context.emit?.("card.on_latest_default", { from, to, base, ...(testsFrom && testsCommit ? { testsFrom, testsCommit } : {}) })).catch(() => {});
+    await context.note?.(`${said}: ${from.slice(0, 8)} → ${to.slice(0, 8)}`).catch(() => {});
+  };
+  const stays = async (why: string): Promise<void> => {
+    await Promise.resolve(context.emit?.("card.base_stays", { why })).catch(() => {});
+    await context.note?.(`the card stays on its base: ${why}`).catch(() => {});
+  };
+  // A stacked card whose parent merged leaves its stack at its next writable run, and its own commits move onto the latest default branch.
+  // Deliver and the ship watch do the same, but a card that Verify keeps sending back to Build never reaches them, and the merged parent's
+  // branch lacks every fix merged since. The card's base stays recorded, so Deliver still pushes the moved branch with force and aims its PR
+  // at the default branch.
+  if (movable && task.repoPath && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch && (await deps.baseFor(task).catch(() => null))?.state === "merged") {
+    const from = await deps.git.headCommit(workspace.path);
+    const dirty = (await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"])).length > 0;
+    const moved: RebaseResult | null = dirty ? null : await deps.git.unstack(run, workspace.path, task.repoPath).catch((error: unknown) => ({ ok: false as const, error: (error as Error).message, conflicts: [] }));
+    if (moved?.ok) {
+      const base = (await deps.git.stackOf(workspace.path).catch(() => null))?.sha;
+      const testsCommit = base && context.testsCommit ? (await deps.git.commitFiles(workspace.path, base, "HEAD").catch(() => []))[0]?.sha : undefined;
+      if (base) await startFrom({ from, to: await deps.git.headCommit(workspace.path), base, ...(testsCommit ? { testsCommit } : {}) }, "the parent merged: the card left its stack for the latest default branch");
+      else await context.note?.("the parent merged: the card left its stack, but its new base could not be read").catch(() => {});
+    } else {
+      await stays(`the parent merged, but ${dirty ? "it has uncommitted work" : moved && moved.conflicts.length > 0 ? `its commits stop on ${moved.conflicts.join(", ")}` : `its commits could not be moved: ${moved?.error ?? "unknown"}`}`);
+    }
+  }
   // Every writable run of a card starts from the latest default branch, so a person never sees in the card changes it did not make (DISCOVER-299
   // and DISCOVER-300 ran on a develop from before a fix their tests needed). A card with no commits of its own is fast-forwarded; one with commits
   // has them replayed, clean only. Uncommitted work or a conflict leaves it where it is and says why. A stacked card follows its parent instead.
-  if ((pack === "implementing" || pack === "build_tests" || pack === "verifying") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn && task.repoPath && deps.git.probeBaseConflict) {
+  if (movable && task.repoPath && deps.git.probeBaseConflict) {
     const repoPath = task.repoPath;
     const stacked = (await deps.git.stackOf(workspace.path).catch(() => ({ sha: "unknown" }))).sha;
     if (!stacked) {
-      const run = (command: string, args: string[], options?: Parameters<ProcessPort["exec"]>[2]) => deps.process.exec(command, args, options);
       const probe = deps.git.probeBaseConflict.bind(deps.git);
       const latest = await onLatestDefault(
         { hasTestsCommit: Boolean(context.testsCommit) },
@@ -582,25 +625,13 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
           firstAfter: async (base) => (await deps.git.commitFiles(workspace.path, base, "HEAD"))[0]?.sha ?? null,
         },
       );
-      if (latest && "moved" in latest) {
-        // The rest of this stage counts the card's changes from the new base; later stages read it from the event (Pipeline.firstInputCommitOf).
-        const { from, to, base, testsCommit } = latest.moved;
-        context.firstInputCommit = base;
-        const testsFrom = context.testsCommit;
-        if (context.testsCommit && testsCommit) context.testsCommit = testsCommit;
-        // The branch decides after the move too: the card's start is its tests commit's parent, never a stale record (DISCOVER-300).
-        const anchor = context.testsCommit ? await deps.git.cardAnchor?.(workspace.path, task.id.slice(0, 8), context.testsCommit).catch(() => null) : null;
-        if (anchor) [context.testsCommit, context.firstInputCommit] = [anchor.testsCommit, anchor.start];
-        // The rename of the tests commit is logged: a finish row of this run may still name the old sha, and the next run reads it (DISCOVER-301).
-        await Promise.resolve(context.emit?.("card.on_latest_default", { from, to, base, ...(testsFrom && testsCommit ? { testsFrom, testsCommit } : {}) })).catch(() => {});
-        await context.note?.(`the card moved to the latest default branch: ${from.slice(0, 8)} → ${to.slice(0, 8)}`).catch(() => {});
-      } else if (latest) {
-        await Promise.resolve(context.emit?.("card.base_stays", { why: latest.stays })).catch(() => {});
-        await context.note?.(`the card stays on its base: ${latest.stays}`).catch(() => {});
-      }
+      if (latest && "moved" in latest) await startFrom(latest.moved, "the card moved to the latest default branch");
+      else if (latest) await stays(latest.stays);
     }
   }
   const inputCommit = resume?.inputCommit ?? (await (extra.checkout ? deps.git.repoHead(workspace.path) : deps.git.headCommit(workspace.path)));
+  // What an earlier check run left in the clone (a coverage report) is not the pack's: only new dirt is blamed on it.
+  const dirtyBefore = pack === "implementing" || pack === "verifying" ? new Set(await deps.git.dirtyFiles(workspace.path).catch(() => [])) : new Set<string>();
   // A card's workspace is a folder: its repository is the machine's and is never mounted. Only a checkout run reads the user's
   // repository directly, through its git dir, read-only.
   const gitDir = extra.checkout ? await deps.git.commonGitDir(task.repoPath) : null;
@@ -1416,7 +1447,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   }
   if (pack === "implementing" || pack === "verifying") {
     // Both commit inside the container; anything left over is not part of the answer.
-    const left = await deps.git.dirtyFiles(workspace.path);
+    const left = (await deps.git.dirtyFiles(workspace.path)).filter((line) => !dirtyBefore.has(line));
     if (left.length > 0) {
       const who = pack === "implementing" ? "implementer" : "verifying";
       const named = left.slice(0, 10).join(", ") + (left.length > 10 ? `, and ${left.length - 10} more` : "");

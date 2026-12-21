@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 const make = (checks: unknown, extra: Record<string, unknown> = {}) =>
-  lunaHandlers({ ledgerPath: join(work, "..", `ledger-${Date.now()}-${Math.random()}.json`), decisions: [], emit: () => {}, work, checks: checks as never, baseCommit: base, commands: ["sh", "echo", "exit", "node"], ...extra } as never);
+  lunaHandlers({ ledgerPath: join(work, "..", `ledger-${Date.now()}-${Math.random()}.json`), decisions: [], emit: () => {}, work, checks: checks as never, baseCommit: base, ...extra } as never);
 
 const web = { name: "web", run: "echo web ok", paths: ["web/**"] };
 const docs = { name: "docs", run: "echo docs ok", paths: ["docs/**"] };
@@ -57,16 +57,22 @@ describe("run_checks", () => {
   });
 
   it("runs in the directory of the check and stops at the time limit", async () => {
-    const r = (await make([{ name: "cwd", run: "ls a.ts", cwd: "web" }, { name: "slow", run: "sleep 5" }], { checkTimeoutMs: 200, commands: ["ls", "sleep"] }).call("run_checks", {})) as { ran: { name: string; passed: boolean; timedOut?: boolean }[] };
+    const r = (await make([{ name: "cwd", run: "ls a.ts", cwd: "web" }, { name: "slow", run: "sleep 5" }], { checkTimeoutMs: 200 }).call("run_checks", {})) as { ran: { name: string; passed: boolean; timedOut?: boolean }[] };
     expect(r.ran[0]).toMatchObject({ name: "cwd", passed: true });
     expect(r.ran[1]).toMatchObject({ name: "slow", passed: false, timedOut: true });
   });
 
-  it("skips a check that the pack's shell would refuse, and one that the machine runs", async () => {
-    const r = (await make([{ name: "bad", run: "curl http://x" }, { name: "sec", run: "echo s", secrets: ["TOKEN"] }, { name: "off", run: "rm -rf x" }]).call("run_checks", {})) as { ran: unknown[]; skipped: { name: string; reason: string }[] };
+  it("runs a check line that the pack's shell would refuse: only a person sets it, in the project settings", async () => {
+    const setup = { name: "setup", run: "mkdir -p config && printf 'ok\\n' > config/local.cfg && cat config/local.cfg" };
+    const r = (await make([setup]).call("run_checks", {})) as { ran: { name: string; passed: boolean }[]; skipped: unknown[] };
+    expect(r.ran.map((c) => [c.name, c.passed])).toEqual([["setup", true]]);
+    expect(r.skipped).toEqual([]);
+  });
+
+  it("skips a check that the machine runs with its own secrets", async () => {
+    const r = (await make([{ name: "sec", run: "echo s", secrets: ["TOKEN"] }]).call("run_checks", {})) as { ran: unknown[]; skipped: { name: string; reason: string }[] };
     expect(r.ran).toEqual([]);
-    expect(r.skipped.map((s) => s.name)).toEqual(["bad", "sec", "off"]);
-    expect(r.skipped[1]!.reason).toContain("machine");
+    expect(r.skipped).toEqual([{ name: "sec", reason: expect.stringContaining("machine") }]);
   });
 
   it("answers an error when no checks are declared", async () => {

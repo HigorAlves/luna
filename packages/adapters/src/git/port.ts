@@ -6,9 +6,9 @@ import { dropHelperRefs, helperWorkspace, isAncestor, landInWorktree, landPicked
 import { at, configureMachineRepos, machineGitDir, removeNestedRepositories } from "./machine-repo.ts";
 import { pushRemote } from "./push-remote.ts";
 import {
-  branchBase, branchDiffStat, cardAnchor, changedPaths, commitAll, commitFiles, commonGitDir, defaultBranch, defaultBranchFile, defaultHead, diffNameStatus, diffText, dirtyFiles, ensureCleanCheckout,
+  branchBase, branchDiffStat, cardAnchor, changedPaths, commitAll, commitFiles, commonGitDir, blobAt, defaultBranch, defaultBranchCommit, defaultBranchFile, defaultHead, diffNameStatus, diffText, dirtyFiles, ensureCleanCheckout,
   adoptParent, ensureWorktree, forgetBase, gitIdentity, headCommit, intakeCheckoutPath, leaveStack, lockfilesAt, onDefaultBranch, originSlugOf, ownedWorkspace, prWorktreePath, probeBaseConflict, readCommitDiff, rebaseOntoBase,
-  rebaseOntoDefault, removeWorktree, replayAfter, repoHead, resetWorktree, restoreFiles, revertCommit, scopeStartOf, stackOf, unstack, workspaceFor,
+  rebaseOntoDefault, removeWorktree, replayAfter, repoHead, removeFiles, resetWorktree, restoreFiles, revertCommit, scopeStartOf, stackOf, unstack, workspaceFor,
 } from "./worktree.ts";
 
 /** The host's git, as the port the use cases are given. */
@@ -40,6 +40,8 @@ export const gitPort: GitPort = {
   defaultHead,
   defaultBranch,
   defaultBranchFile,
+  defaultBranchCommit,
+  blobAt,
   onDefaultBranch,
   commonGitDir,
   gitIdentity,
@@ -58,6 +60,7 @@ export const gitPort: GitPort = {
   commitAll,
   resetWorktree,
   restoreFiles,
+  removeFiles,
   revertCommit,
   stackOf,
   rebaseOntoBase,

@@ -6,7 +6,7 @@ import { imageId } from "@hardness/adapters/docker";
 import { hostBaselineWorkspace, hostFreshWorkspace } from "@hardness/adapters/git";
 import { originSlugOf, lockfilesAt, reformattedSince } from "@hardness/adapters/git";
 import { designPairsPublished } from "@hardness/application/e2e";
-import { keepFolder } from "@hardness/application/sandbox";
+import { keepFolder, putBackTreeOf } from "@hardness/application/sandbox";
 import { ownCalls } from "@hardness/application/agents";
 import type { StageRunner } from "@hardness/application/shared";
 import { withReproduce } from "@hardness/application/verify";
@@ -116,6 +116,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
   /** Verify's runner for one run, with the card's CI-reproduce checks added to the repository's list. They are read from the machine's stored ci_watch result, never from anything Build wrote. */
   const verifyWith = (reproduced: CheckSpec[]) => verifyRunner({
     git: Container.get(GIT),
+    tree: putBackTreeOf(Container.get(GIT)),
     fs: Container.get(FS),
     exec: checksExec,
     runPack: verifyPack,

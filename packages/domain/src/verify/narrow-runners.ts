@@ -15,7 +15,7 @@ interface Rule {
 const startsWith = (words: string[], head: readonly string[]): string[] | null => (head.every((w, i) => words[i] === w) ? words.slice(head.length) : null);
 const unique = (items: string[]): string[] => [...new Set(items)];
 /** A relative path of plain segments: no option look-alike, no climbing out, no space. */
-const plainPath = (path: string): boolean => /^[\w][\w.-]*(?:\/[\w.-]+)*$/.test(path) && !path.split("/").some((s) => s === "..");
+export const plainPath = (path: string): boolean => /^[\w][\w.-]*(?:\/[\w.-]+)*$/.test(path) && !path.split("/").some((s) => s === "..");
 
 const PYTEST_HEADS: readonly (readonly string[])[] = [["pytest"], ["python", "-m", "pytest"], ["python3", "-m", "pytest"], ["uv", "run", "pytest"], ["poetry", "run", "pytest"]];
 /** Options that take the next word as their value. Any other long option with no `=` followed by a word is too ambiguous to place. */
@@ -97,15 +97,40 @@ const cargo: Rule = {
 /** One rule per runner; the first that narrows wins. `make` and the commands not listed here are not narrowed. */
 export const RUNNER_RULES: readonly Rule[] = [pytest, go, cargo];
 
+// A runner's first words, where a command starts.
+const RUN_HEAD = /(?:^|\s)(?=(?:pytest|python3? -m pytest|uv run pytest|poetry run pytest|go test|cargo test)(?:\s|$))/g;
+// The setup ends where a command can start: after `&&` or `;`, or after a variable the command sets.
+const SETUP_END = /(?:&&|;)\s*$|(?:^|\s)[A-Za-z_]\w*=\S*\s+$/;
+
+/**
+ * A line that sets things up with shell syntax (a config file, a secret) and ends with the runner: the setup, kept word for word, and the
+ * run. The setup is the check's own, from the repository's settings; only the run is narrowed, and its words are checked as any line's are.
+ */
+function runAtEnd(line: string): { setup: string; run: string } | null {
+  const starts = [...line.matchAll(RUN_HEAD)].map((m) => m.index! + (m[0].length > 0 ? 1 : 0)).reverse();
+  for (const at of starts) {
+    const setup = line.slice(0, at);
+    const run = line.slice(at);
+    if (setup === "" || SETUP_END.test(setup)) return { setup, run };
+  }
+  return null;
+}
+
 /** A check's command narrowed to `files` by the runner it starts, in the form it came in (argv, or one `sh -c` line); null when no rule can. */
 export function narrowedByRunner(argv: string[], files: string[]): string[] | null {
   let words = argv;
   let wrap = (w: string[]): string[] => w;
   if (argv[0] === "sh" && argv[1] === "-c" && argv.length === 3) {
     const line = LINE.exec(argv[2]!);
-    if (!line) return null;
-    words = line[3]!.trim().split(/\s+/);
-    wrap = (w) => ["sh", "-c", `${line[1]}${line[2]}${w.join(" ")}`];
+    if (line) {
+      words = line[3]!.trim().split(/\s+/);
+      wrap = (w) => ["sh", "-c", `${line[1]}${line[2]}${w.join(" ")}`];
+    } else {
+      const split = runAtEnd(argv[2]!);
+      if (!split) return null;
+      words = split.run.trim().split(/\s+/);
+      wrap = (w) => ["sh", "-c", `${split.setup}${w.join(" ")}`];
+    }
   }
   if (!words.every((w) => WORD.test(w))) return null;
   for (const rule of RUNNER_RULES) {
@@ -113,6 +138,27 @@ export function narrowedByRunner(argv: string[], files: string[]): string[] | nu
     if (narrowed) return wrap(narrowed);
   }
   return null;
+}
+
+/** A pytest node id with no parameters or shell syntax: `tests/test_a.py::TestCase::test_one`. */
+const PYTEST_NODE = /^[\w][\w./-]*\.py(?:::\w+)+$/;
+
+/**
+ * The check's command narrowed to the failing tests themselves, not their files: pytest's node ids, which a run takes in place of paths. Null for any
+ * other runner, an id with parameters, and a line that cannot be narrowed to the ids' files.
+ */
+export function narrowedByIds(argv: string[], ids: string[]): string[] | null {
+  if (ids.length === 0 || !ids.every((id) => PYTEST_NODE.test(id))) return null;
+  const files = unique(ids.map((id) => id.split("::")[0]!));
+  const narrowed = narrowedByRunner(argv, files);
+  if (!narrowed) return null;
+  const nodes = unique(ids);
+  if (argv[0] === "sh" && argv[1] === "-c" && argv.length === 3) {
+    const line = narrowed[2]!;
+    const list = files.join(" ");
+    return line.endsWith(list) ? ["sh", "-c", `${line.slice(0, -list.length)}${nodes.join(" ")}`] : null;
+  }
+  return narrowed.slice(-files.length).join(" ") === files.join(" ") ? [...narrowed.slice(0, -files.length), ...nodes] : null;
 }
 
 const PYTEST_FAILED = /^(?:FAILED|ERROR)\s+([\w./-]+\.py)(?:::|\s|$)/;
@@ -146,4 +192,36 @@ export function failingFilesOfRunners(text: string): string[] {
     else if (/^test result: FAILED\b/.test(line) && target) found.push(target);
   }
   return unique(found);
+}
+
+/** Lint, type and format checks run no tests. */
+const GATE_NAME = /lint|type-?check|tsc|format|fmt|prettier|eslint|biome/i;
+const TEST_CHECK = /test|spec|pytest|vitest|jest/i;
+
+/** Whether a check runs tests: its name is no lint, type or format gate, and its name or its line says test. */
+export function isTestCheck(check: { name: string; run: string }): boolean {
+  return !GATE_NAME.test(check.name) && (TEST_CHECK.test(check.name) || TEST_CHECK.test(check.run));
+}
+
+// A file name no real test has: the rules need real-looking files, and its place in the narrowed line is where `{files}` goes.
+const PLACEHOLDER = "zzfiles";
+const PLACEHOLDER_FILES = [`${PLACEHOLDER}.py`, `${PLACEHOLDER}/x_test.go`, `tests/${PLACEHOLDER}.rs`];
+
+/**
+ * The runner part of a check's line, as a test writer may run it: the check's `narrow` from its runner on (its setup file kept, `{files}` kept),
+ * or the runner part of `run` narrowed with `{files}` in place of the paths. The shell setup before the runner is left out: a writer's shell
+ * refuses it. The caller says the check's folder. Null when the line cannot be read.
+ */
+export function writerRunLine(check: { run: string; narrow?: string; cwd?: string }): string | null {
+  if (check.narrow) {
+    const run = runAtEnd(check.narrow)?.run.trim();
+    if (!run || run.split("{files}").length !== 2 || !run.replace("{files}", "").trim().split(/\s+/).every((w) => WORD.test(w))) return null;
+    return run;
+  }
+  for (const file of PLACEHOLDER_FILES) {
+    const narrowed = narrowedByRunner(["sh", "-c", check.run], [file]);
+    const run = narrowed ? runAtEnd(narrowed[2]!)?.run.trim() : null;
+    if (run) return run.split(/\s+/).map((w) => (w.includes(PLACEHOLDER) ? "{files}" : w)).join(" ");
+  }
+  return null;
 }

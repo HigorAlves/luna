@@ -210,6 +210,50 @@ describe("agent stages through packs", () => {
     expect(sandbox).not.toHaveBeenCalled();
   });
 
+  describe("the toolchain check", () => {
+    const stopLine = "toolchains python: the image has 3.11.2, the settings want 3.11.15";
+    const images = (check: { why: "no_base" | "pending" | "refused" | "own_base"; base?: string; reason?: string }) => ({ ensure: async () => ({ image: "hardness-runner:dev" }), toolchainCheck: async () => ({ stop: [stopLine], note: [], ...check }) });
+
+    it("escalates triage as an environment problem, before the graph wait, when the image lacks a toolchain the settings want", async () => {
+      const sandbox = vi.fn();
+      const graphReady = vi.fn(async () => ({ state: "ready" as const }));
+      const d = { ...deps(sandbox), graphReady, repoImages: images({ why: "no_base" }) };
+      const result = await agentRunners(d).triage!(context("triage"));
+      expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", envBroken: true, step: "toolchain" } });
+      const detail = result.detail as { reason: string; options: string[] };
+      expect(detail.reason).toContain("the repository runs on the machine's image");
+      expect(detail.reason).toContain(stopLine);
+      expect(detail.options.join(" ")).toContain("Machine");
+      expect(detail.options.join(" ")).not.toContain("luna.yaml");
+      expect(graphReady).not.toHaveBeenCalled();
+      expect(sandbox).not.toHaveBeenCalled();
+    });
+
+    it("names the base and the way out for a base that waits, is refused, or is the repository's own", async () => {
+      const reasonFor = async (check: Parameters<typeof images>[0]) => {
+        const result = await agentRunners({ ...deps(vi.fn()), repoImages: images(check) }).triage!(context("triage"));
+        return result.detail as { reason: string; options: string[] };
+      };
+      const pending = await reasonFor({ why: "pending", base: "python:3.11.15" });
+      expect(pending.reason).toContain("the base python:3.11.15 waits for approval");
+      expect(pending.options.join(" ")).toContain("approve the base");
+      expect((await reasonFor({ why: "refused", base: "alpine:3", reason: "alpine is musl" })).reason).toContain("the base alpine:3 could not be used (alpine is musl)");
+      expect((await reasonFor({ why: "own_base", base: "python:3.12" })).reason).toContain("the base python:3.12 does not have the toolchains the settings want");
+      expect((await reasonFor({ why: "no_base" })).options.join(" ")).not.toContain("approve the base");
+    });
+
+    it("runs the stage as before when there is no stop line", async () => {
+      const sandbox = fakeSandbox(output());
+      const check = vi.fn(async () => ({ stop: [], note: ["a note"], why: "no_base" as const }));
+      const graphReady = vi.fn(async () => ({ state: "ready" as const }));
+      const d = { ...deps(sandbox), graphReady, repoImages: { ensure: async () => ({ image: "hardness-runner:dev" }), toolchainCheck: check } };
+      const result = await agentRunners(d).triage!(context("triage"));
+      expect(result.outcome).not.toBe("escalated");
+      expect(graphReady).toHaveBeenCalled();
+      expect(check).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("records the environment a passing Build ran in: the image id, the lockfiles at the head, the head, and their hash", async () => {
     let made = "";
     const d = { ...deps(fakeSandbox(() => output({ commit: made }), (r) => {
@@ -548,6 +592,29 @@ describe("agent stages through packs", () => {
     expect(result.detail).toMatchObject({ error: "verifying left uncommitted changes: ?? junk.txt", runFailed: true });
     expect(result.findings ?? []).toEqual([]);
     expect(existsSync(join(seen!.worktree, "junk.txt"))).toBe(false);
+  });
+
+  describe("files the clone already had before verifying ran", () => {
+    // The first look at the worktree finds a report that an earlier check run left there.
+    const withReport = (act: (r: SandboxRun) => void) => {
+      const real = deps(fakeSandbox(output(), act));
+      let made = false;
+      return { ...real, git: { ...real.git, dirtyFiles: async (path: string) => {
+        if (!made) { made = true; writeFileSync(join(path, "coverage.xml"), "x"); }
+        return real.git.dirtyFiles(path);
+      } } };
+    };
+
+    it("does not blame the pack for them", async () => {
+      const result = await runAgent(withReport(() => undefined), context("verifying"), "verifying");
+      expect(result.outcome).toBe("pass");
+    });
+
+    it("blames the pack only for the files it left itself", async () => {
+      const result = await runAgent(withReport((r) => writeFileSync(join(r.worktree, "junk.txt"), "x")), context("verifying"), "verifying");
+      expect(result.outcome).toBe("fail");
+      expect(result.detail).toMatchObject({ error: "verifying left uncommitted changes: ?? junk.txt", runFailed: true });
+    });
   });
 
   it("fails a pass that left uncommitted changes, and resets the worktree", async () => {

@@ -16,8 +16,8 @@ export const RUNNERS: readonly Runner[] = [
   { name: "vitest", line: /\bFAIL\s+(?:\|[^|\s]*\|\s+)?(\S+\.\w+ > .+?)\s*$/ },
   // jest: `● suite › name`
   { name: "jest", line: /^\s*● (.+ › .+?)\s*$/ },
-  // pytest: `FAILED tests/test_a.py::test_one - AssertionError`
-  { name: "pytest", line: /\bFAILED\s+(\S+::\S+?)(?:\s+-\s.*)?\s*$/ },
+  // pytest: `FAILED tests/test_a.py::test_one - AssertionError`; a test that errors in setup prints `ERROR` the same way
+  { name: "pytest", line: /\b(?:FAILED|ERROR)\s+(\S+::\S+?)(?:\s+-\s.*)?\s*$/ },
   // unittest: `FAIL: test_one (module.Class)`
   { name: "unittest", line: /^(?:FAIL|ERROR): (\w+ \([\w.]+\))\s*$/ },
   // go: `--- FAIL: TestName (0.00s)`
@@ -56,10 +56,11 @@ export function failingTestsOf(output: string): string[] {
   return [...found];
 }
 
-/** The card's failing tests against the base's: those on both are quarantined, those on the card alone are its own. Null when either output names no test. */
-export function testsAgainstBase(card: string, base: string): { quarantined: string[]; own: string[] } | null {
+/** The card's failing tests against the base's: those on both are quarantined, those on the card alone are its own. Null when either output names no test.
+ *  `baseTests` are the base's failing tests read from its whole output, which a kept answer holds when its text was cut; without them the text is read. */
+export function testsAgainstBase(card: string, base: string, baseTests?: readonly string[]): { quarantined: string[]; own: string[] } | null {
   const mine = failingTestsOf(card);
-  const theirs = new Set(failingTestsOf(base));
+  const theirs = new Set(baseTests ?? failingTestsOf(base));
   if (mine.length === 0 || theirs.size === 0) return null;
   return { quarantined: mine.filter((t) => theirs.has(t)), own: mine.filter((t) => !theirs.has(t)) };
 }

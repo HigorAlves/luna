@@ -1,10 +1,9 @@
 // The `run_checks` tool and the commit line count, in no runtime's words. The checks come only from the stage input
-// (the repository's luna.yaml), never from the model, and each command passes the same guard that a shell call of
-// the pack passes: no pack can run through this tool what its shell would refuse.
+// (the project settings, which only a person sets), never from the model. So a check line runs as written, even when
+// the pack's shell would refuse a part of it: a pytest check that first writes its config file needs `mkdir`, and
+// without it the agents ran the tests by hand, with no database setup.
 import { type CheckSpec, selectChecks, skippedReason, failingTestsOf } from "@hardness/contracts";
 import { execFileSync, spawn } from "node:child_process";
-
-import { checkCall } from "../guards/guards.ts";
 
 export interface RunChecksOptions {
   /** The repository's worktree. */
@@ -12,8 +11,6 @@ export interface RunChecksOptions {
   checks: CheckSpec[] | undefined;
   /** The stage's base commit: the files changed are those against it, plus the uncommitted ones. */
   baseCommit?: string | null | undefined;
-  /** The command prefixes the pack's shell may run. */
-  commands: string[];
   /** The time limit of one check, in ms. */
   timeoutMs?: number;
 }
@@ -102,10 +99,7 @@ export async function runChecks(options: RunChecksOptions, args: { files?: strin
   const toRun: CheckSpec[] = [];
   for (const check of declared) {
     if (picked.includes(check) || check.name.startsWith("ci: ")) {
-      const secrets = check.secrets && check.secrets.length > 0;
-      const guard = checkCall({ tool: "bash", input: { command: check.run } }, { writable: true, commands: options.commands, workRoot: options.work });
-      if (secrets) skipped.push({ name: check.name, reason: "the machine runs this check with its own secrets" });
-      else if (!guard.allow) skipped.push({ name: check.name, reason: `this pack's shell refuses its command: ${guard.reason}` });
+      if (check.secrets && check.secrets.length > 0) skipped.push({ name: check.name, reason: "the machine runs this check with its own secrets" });
       else toRun.push(check);
     } else skipped.push({ name: check.name, reason: skippedReason(check) });
   }

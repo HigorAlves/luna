@@ -224,6 +224,7 @@ export function packBroken(reason: string, about: string): StageResult {
     envBroken: true,
     fault: "environment",
     step: noImage ? "runtime" : "pack",
+    noFix: true,
     watchRetry: true,
     about,
     ...(failing ? { failing: failing.slice(0, 200) } : {}),
@@ -337,6 +338,19 @@ const reasonOf = (result: StageResult): string => {
   const d = result.detail ?? {};
   const text = d.error ?? d.reason ?? d.summary;
   return typeof text === "string" && text ? postable(text, 400) : result.outcome;
+};
+
+/** What failed in a red run of the checks, as a person reads it: each check's name and the tests only the change fails, never the shell command. Null when the run names no check. */
+const failedChecksOf = (result: StageResult): string | null => {
+  const list = result.detail?.failed;
+  if (!Array.isArray(list)) return null;
+  const parts = list.flatMap((entry: { name?: unknown; only?: unknown }) => {
+    if (typeof entry?.name !== "string" || !entry.name) return [];
+    const only = Array.isArray(entry.only) ? entry.only.filter((line): line is string => typeof line === "string").slice(0, 3) : [];
+    return [only.length > 0 ? `${entry.name}: ${only.join("; ")}` : `${entry.name} failed`];
+  });
+  // A test id may hold `>` (vitest's `file > suite > name`); a lone `>` opens no tag once the text is one line, and `<` stays escaped.
+  return parts.length > 0 ? postable(parts.join(" | "), 400).replaceAll("&gt;", ">") : null;
 };
 
 /** The line of an install's or a tool's output that says what went wrong: the first that names an error, else the last. */
@@ -473,8 +487,13 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   const checked = deps.loop.checks ? await deps.loop.checks(subContext(ctxWork, `checks-${input.label}`), before) : null;
   if (!checked) return stop(escalated("no checks runner is wired to prove the fix", "other", { fault: "harness" }));
   if (checked.outcome !== "pass") {
+    // Checks that never ran (the sandbox, a file the run left behind) say nothing about the fix: no fix round is spent.
+    const unrun = checked.detail?.runFailed === true ? packBroken(reasonOf(checked), "the checks of the fix") : notAttempted(checked);
+    if (unrun) return stop(unrun);
     // `checksFailed` is a fact the caller may teach fix_scope with: the fix was not as local as it was judged.
-    const stopped = await stop(escalated(`the checks failed after the fix: ${reasonOf(checked)}`, "other", { fault: "change", failing: reasonOf(checked).slice(0, 200), findings: (checked.detail?.findings as Finding[] | undefined) ?? checked.findings ?? [] }));
+    const named = failedChecksOf(checked);
+    const options = ["fix the failing tests named here, then approve", "approve to run the checks again if they are flaky"];
+    const stopped = await stop(escalated(`the checks failed after the fix: ${named ?? reasonOf(checked)}`, "other", { fault: "change", failing: (named ?? reasonOf(checked)).slice(0, 200), options, findings: (checked.detail?.findings as Finding[] | undefined) ?? checked.findings ?? [] }));
     return stopped.ok ? stopped : { ...stopped, checksFailed: true };
   }
   let reviewedFindings: unknown[] | undefined;

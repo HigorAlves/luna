@@ -15,6 +15,7 @@ import type { GitPort } from "@application/shared/ports/git.ts";
 import { BASE_OUTPUT_CAP, type BaseAnswer, type BaseAnswerCache, FINDING_CONFIDENCE_BAR, baseAnswerKey, holdBackUnsure, isSteadyCheck, sourceFilesChanged, stillFresh } from "@hardness/domain/verify";
 
 import { BESIDE_TEST_SHARE, type Early, STEADY_GRACE_MS, type SteadyRun, startSteady } from "./verify-steady.ts";
+import { type PutBackTree, beginPutBack } from "@application/sandbox/put-back.ts";
 import { RepoImageError } from "@application/sandbox/repo-images.ts";
 import { EgressUnsupportedError } from "@application/shared/ports/sandbox.ts";
 import { SeccompUnavailableError } from "@application/shared/ports/sandbox.ts";
@@ -25,7 +26,7 @@ import { InstallFailedError } from "@application/sandbox/install.ts";
 import { SecretsMissingError } from "@application/shared/ports/sandbox.ts";
 import type { ExecResult } from "@application/shared/ports/process.ts";
 import { type GraphJson, blastRadius } from "@hardness/domain/graph";
-import { failingTestFiles, narrowedArgv, reusedCheck, reviewerTestFiles, touchesChange } from "@hardness/domain/verify";
+import { failingTestFiles, failingTestsOf, narrowedArgv, narrowedByIds, reusedCheck, reviewerTestFiles, touchesChange } from "@hardness/domain/verify";
 import { type CheckResults, fileCheckResults } from "./check-results.ts";
 import { checkCommand, reachOf, selectChecks, skippedReason } from "@hardness/domain/verify";
 import { type Trust, trustOf } from "@hardness/domain/shared";
@@ -66,6 +67,8 @@ export interface VerifyDeps {
   /** The commit a clone is at now; default: git's. Read after the review, to tell whether the reviewer committed. */
   headOf?: (path: string) => Promise<string>;
   /** Runs the verifying review pack; null when agents are off, which skips the review. */
+  /** Puts the clone back after the checks, once the coverage report is read: a check's report or cache must not look like the stage's own edit. */
+  tree?: PutBackTree;
   runPack: ((context: StageContext, extra?: { blastRadius?: string[]; coverage?: CoverageSummary; image?: string; detectedChecks?: CheckSpec[] }) => Promise<StageResult>) | null;
   /** The compliance review beside the review pack, when the repo declares regimes (`slugOf` names the repo's GitHub slug for its wiki); its findings join the review's. */
   compliance?: ComplianceDeps & { slugOf: (repoPath: string) => Promise<string | null> };
@@ -163,6 +166,8 @@ export type { BaseAnswer };
 const SHA = /^[0-9a-f]{40,64}$/;
 const BASE_CHECK_TIMEOUT_MS = 15 * MINUTE;
 /** A test file without the turbo package `failingTestFiles` put before it. */
+/** The test file of a failing test id: `tests/a.py::t` and `src/a.test.ts > suite > name` both name their file first. */
+const fileOfId = (id: string): string => id.split(/::| > /)[0]!;
 const unqualified = (file: string): string => file.replace(/^@?[\w.-]+(?:\/[\w.-]+)?:/, "");
 /** How much code finding_classify gets around each finding. */
 const EXCERPT_RADIUS = 8;
@@ -280,7 +285,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
       return [];
     }
   };
-  const verify = async (context: StageContext, state: { radius: string[]; image?: string; /** The commit the review's clone was made at. */ freshCommit?: string; /** The card's own folder, when the stage runs in a clone of it. */ card?: string; /** Set when steady checks run beside the review: removes their clone and stops them, whatever way the stage ends. */ cleanup?: () => Promise<void> }): Promise<StageResult> => {
+  const verify = async (context: StageContext, state: { radius: string[]; image?: string; /** The commit the review's clone was made at. */ freshCommit?: string; /** The card's own folder, when the stage runs in a clone of it. */ card?: string; /** Set when steady checks run beside the review: removes their clone and stops them, whatever way the stage ends. */ cleanup?: () => Promise<void>; /** Set when the checks start: puts back what they leave in the clone. */ putBack?: () => Promise<void> }): Promise<StageResult> => {
     const { task, signal } = context;
     // No worktree means implementing was stubbed (agents off): behave like the stub, not an escalation.
     if (!task.worktreePath) return { outcome: "pass", detail: { note: "no worktree; implementer was stubbed" } };
@@ -519,6 +524,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
       }
     }
 
+    state.putBack = await beginPutBack(deps.tree, cwd);
     const log: string[] = [];
     /** What each check ran and printed, for asking the base about the ones that fail. */
     const attempts = new Map<string, { argv: string[]; secrets: string[]; text: string; timedOut: boolean; ms: number; silenced?: boolean }>();
@@ -717,6 +723,9 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
     // A failing check is asked again on the base. What fails there too is not the change's: it is the environment's (a service the container
     // lacks, the user it runs as) or the base's own. Only what passes on the base and fails here goes back to Build.
     const redOnBase: Array<{ name: string; tests: string[] }> = [];
+    /** What only the change fails, for each check the base was asked about: the lines that no test id of the base covers, and the test ids the base does not fail. */
+    const onlyOf = new Map<string, string[]>();
+    const ownIdsOf = new Map<string, string[]>();
     /** What each base answer was, for the checks log: a check blamed on the change says why (DISC-53: no one could tell). */
     const baseLog: string[] = [];
     const baseline = deps.baseline;
@@ -788,6 +797,8 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
               // (with no test file to name: a lint, a typecheck) every failing line it shows is in that output too, so a lint error only the change
               // has never hides behind a base whose lint is red (DISC-53's develop had 24 lint errors of its own).
               const seen: string[] = [];
+              /** The failing test ids of every answer, read from each one's whole output (an older answer has only its text). */
+              const seenIds: string[] = [];
               for (const commit of commits) {
                 // A whole check's answer is the same whatever files the change failed on; a narrowed one is the answer for those files.
                 const key = baseAnswerKey({ commit, ...(state.image ? { image: state.image } : {}), name: r.name ?? "", command: attempt.argv.join(" "), files: narrowed ? files : [] });
@@ -840,7 +851,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
                     await said("miss");
                     continue;
                   }
-                  answer = { red: ran.code !== 0, at: Date.now(), ...(isSteadyCheck(r.name ?? "", attempt.argv) ? { steady: true } : {}), ...(ran.code !== 0 ? { output: `${ran.stdout}\n${ran.stderr}`.slice(-BASE_OUTPUT_CAP) } : {}) };
+                  answer = { red: ran.code !== 0, at: Date.now(), ...(isSteadyCheck(r.name ?? "", attempt.argv) ? { steady: true } : {}), ...(ran.code !== 0 ? { output: `${ran.stdout}\n${ran.stderr}`.slice(-BASE_OUTPUT_CAP), failing: failingTestsOf(`${ran.stdout}\n${ran.stderr}`) } : {}) };
                   await cache.set(key, answer);
                 }
                 await said(kept ? "hit" : "miss", answer.red);
@@ -849,18 +860,24 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
                   continue;
                 }
                 seen.push(answer.output);
+                seenIds.push(...(answer.failing ?? failingTestsOf(answer.output)));
                 const together = seen.join("\n");
+                const ids = seenIds.length > 0 ? seenIds : undefined;
                 // A narrowed turbo run prints its files without the package the change's output named: compared by path, the package being the same one.
-                const named = failingTestFiles(together).map(unqualified);
-                const sameLines = files.length > 0 || alsoOnBase(attempt.text, together);
+                // The files of the base's test ids count too: the text may be the end of the output only.
+                const named = [...failingTestFiles(together), ...seenIds.map(fileOfId)].map(unqualified);
+                const sameLines = files.length > 0 || alsoOnBase(attempt.text, together, ids);
                 if (files.every((f) => named.includes(unqualified(f))) && sameLines) {
                   baseLog.push(`base ${commit.slice(0, 8)}: ${r.name} failed there too, the same way, so it is not the change's`);
                   redOnBase.push({ name: r.name ?? "", tests: files });
                   break;
                 }
                 // What Build must look at first: on a base with many failing lines, the one that is new can be outside the kept end of the output.
-                const mine = files.length === 0 ? failingLinesOnlyIn(attempt.text, seen) : [];
-                if (mine.length > 0) r.tail = `Only on this change, not on the base:\n${mine.slice(0, 20).join("\n")}\n\n${tailOf(attempt.text)}`;
+                const mine = failingLinesOnlyIn(attempt.text, seen, ids);
+                onlyOf.set(r.name ?? "", mine);
+                const theirs = new Set(seenIds);
+                ownIdsOf.set(r.name ?? "", failingTestsOf(attempt.text).filter((id) => !theirs.has(id)));
+                if (mine.length > 0) r.tail = `Only on this change, not on the base:\n${mine.slice(0, 20).join("\n")}\n\nThe end of the output:\n${tailOf(attempt.text)}`;
                 baseLog.push(`base ${commit.slice(0, 8)}: ${r.name} failed there too, but not on every line or test file the change failed on, so it stays the change's`);
               }
             }
@@ -869,6 +886,22 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
           }
         }
         failed = failed.filter((r) => !redOnBase.some((red) => red.name === r.name));
+        // Too many files failed to name them, so the check was asked whole: the tests only the change fails run again on the change, by test id (pytest).
+        for (const r of failed) {
+          const attempt = attempts.get(r.name ?? "");
+          const own = ownIdsOf.get(r.name ?? "") ?? [];
+          if (!attempt || attempt.timedOut || own.length === 0 || failingTestFiles(attempt.text).length > 0) continue;
+          const narrowed = narrowedByIds(attempt.argv, own);
+          if (!narrowed) continue;
+          const again = await checkExec(narrowed[0]!, narrowed.slice(1), { cwd, signal, timeoutMs: Math.max(BASE_CHECK_TIMEOUT_MS, Math.round(attempt.ms * 1.5)), env: changeEnv, services, ...(task.repoPath ? { repoPath: task.repoPath } : {}), trust: trustOf(task), ...(attempt.secrets.length > 0 ? { secrets: attempt.secrets } : {}), ...(state.image ? { image: state.image } : {}) }).catch(() => null);
+          if (signal.aborted) return aborted();
+          if (!again) continue;
+          baseLog.push(`${r.name}: ${own.length} test${own.length === 1 ? "" : "s"} only the change fails ran again on the change by id, and ${again.code === 0 ? "passed, so it is a flake, not the change's" : "failed again"}`);
+          if (again.code === 0) {
+            flaky.push({ name: r.name ?? "", tests: own, reruns: 1, outsideChange: false });
+            failed = failed.filter((f) => f !== r);
+          }
+        }
 
       }
     }
@@ -945,7 +978,8 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
         confidence: 1,
       }));
       const findings = [...reviewed, ...checkFindings, ...(tie?.findings ?? [])];
-      const list = failed.map((r) => ({ name: r.name, cmd: r.cmd, tail: r.tail }));
+      // What only the change fails, for the stop's reason: the lines the base does not have, or every failing line when the base was not asked.
+      const list = failed.map((r) => ({ name: r.name, cmd: r.cmd, tail: r.tail, only: (onlyOf.get(r.name ?? "") ?? failingLinesOnlyIn(attempts.get(r.name ?? "")?.text ?? "", [])).slice(0, 20).map((line) => line.slice(0, 300)) }));
       return {
         outcome: "fail",
         detail: {
@@ -1035,7 +1069,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
   };
   return async (context) => {
     const { task } = context;
-    const state: { radius: string[]; image?: string; card?: string; cleanup?: () => Promise<void>; freshCommit?: string } = { radius: [], ...(task.worktreePath ? { card: task.worktreePath } : {}) };
+    const state: { radius: string[]; image?: string; card?: string; cleanup?: () => Promise<void>; putBack?: () => Promise<void>; freshCommit?: string } = { radius: [], ...(task.worktreePath ? { card: task.worktreePath } : {}) };
     // The repository's image is chosen once here: the environment compared below, the checks and the review run in this one, so what is recorded
     // is what ran even when a floating base moves meanwhile. One that cannot be built is an environment problem with the reason.
     if (deps.imageOf && task.repoPath) {
@@ -1076,6 +1110,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
     } finally {
       // Steady checks beside the review, if any: stopped and their clone removed however the stage ended.
       await state.cleanup?.().catch(() => {});
+      await state.putBack?.();
     }
     if (fresh) {
       // The fresh folder is never the task's workspace.

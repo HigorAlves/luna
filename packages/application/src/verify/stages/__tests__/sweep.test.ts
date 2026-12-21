@@ -146,6 +146,16 @@ describe("runSweep", () => {
     expect(await runSweep(base(), input)).toMatchObject({ status: "passed", ran: ["unit-web", "lint"], failed: [] });
   });
 
+  it("puts back the files the checks made, and what was dirty before stays", async () => {
+    let lines = ["?? tests/test_new.py"];
+    const calls = { restored: [] as string[][], removed: [] as string[][] };
+    const exec = async () => ((lines = ["?? tests/test_new.py", "?? coverage.xml", " M src/a.py"]), ok);
+    const tree = { dirtyFiles: async () => lines, head: async () => "abc", restoreFiles: async (_w: string, ref: string, f: string[]) => void calls.restored.push([ref, ...f]), removeFiles: async (_w: string, f: string[]) => void calls.removed.push(f) };
+    await runSweep(base({ exec, tree }), input);
+    expect(calls.removed.flat()).toEqual(["coverage.xml"]);
+    expect(calls.restored.flat()).toEqual(["abc", "src/a.py"]);
+  });
+
   it("fails with the failing check's name and the tail of its output", async () => {
     const exec = async (_c: string, args: string[]) => (args[1]!.includes("lint") ? { code: 1, stdout: "", stderr: "lint: unexpected var" } : ok);
     expect(await runSweep(base({ exec }), input)).toMatchObject({ status: "failed", failed: [{ name: "lint", tail: "lint: unexpected var" }] });

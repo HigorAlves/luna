@@ -11,6 +11,7 @@ import { envBrokenDetail, noIdentityDetail } from "../env-broken.ts";
 import type { Trust } from "@hardness/domain/shared";
 import { type SessionExec, openChecksSession } from "./checks-session.ts";
 import { rerunFailingFiles } from "./flaky-rerun.ts";
+import { type PutBackTree, withPutBack } from "@application/sandbox/put-back.ts";
 
 const TAIL_LINES = 60;
 const GATE_NAME = /lint|type-?check|tsc|format|fmt|prettier|eslint|biome/i;
@@ -18,7 +19,7 @@ const GATE_NAME = /lint|type-?check|tsc|format|fmt|prettier|eslint|biome/i;
 /** A line that says what failed, in the common runners (vitest, jest, mocha, pytest, cargo, go, turbo, biome/eslint, tsc), and a run that failed
  *  with no failing test: vitest's unhandled errors and pool timeouts, a worker that died, a heap out of memory (DISC-53: Build was handed only
  *  turbo's "Failed: @discover/api#test:unit"). */
-export const FAILING_LINE = /\bFAIL\b|\bFAILED\b|✗|×|✖|AssertionError|error TS\d+|\bpanicked\b|--- FAIL|exited \(\d+\)|\bFailed: \S+#|Tests? +\d+ failed|Test Files +\d+ failed|\(\d+ tests? \| \d+ failed\)|❯ \S+:\d+:\d+|⎯+ (?:Unhandled (?:Errors?|Rejections?)|Uncaught (?:Exceptions?|Errors?)) ⎯|Vitest caught \d+ unhandled|\[vitest-(?:pool|worker)\]|\bErrors +\d+ errors?\b|JavaScript heap out of memory|FATAL ERROR:|Worker exited unexpectedly|Worker terminated due to reaching memory limit|\bdoes not meet\b.{0,80}\bthreshold|\bthresholds? (?:not met|exceeded)\b|\bbelow (?:the )?(?:minimum|threshold)\b/;
+export const FAILING_LINE = /\bFAIL\b|\bFAILED\b|\bERROR\s+\S+::\S+|✗|×|✖|AssertionError|error TS\d+|\bpanicked\b|--- FAIL|exited \(\d+\)|\bFailed: \S+#|Tests? +\d+ failed|Test Files +\d+ failed|\(\d+ tests? \| \d+ failed\)|❯ \S+:\d+:\d+|⎯+ (?:Unhandled (?:Errors?|Rejections?)|Uncaught (?:Exceptions?|Errors?)) ⎯|Vitest caught \d+ unhandled|\[vitest-(?:pool|worker)\]|\bErrors +\d+ errors?\b|JavaScript heap out of memory|FATAL ERROR:|Worker exited unexpectedly|Worker terminated due to reaching memory limit|\bdoes not meet\b.{0,80}\bthreshold|\bthresholds? (?:not met|exceeded)\b|\bbelow (?:the )?(?:minimum|threshold)\b/;
 /** A line a passing test logs on purpose (vitest's `stderr |` header, a caught error it prints): not a failure, however it reads. */
 export const LOGGED_LINE = /\bstderr \|/;
 /** A file and a line: `src/a.ts:8:1`, `packages/x/y.tsx:12`. */
@@ -292,6 +293,8 @@ export interface SweepDeps {
   base?: (worktree: string, repoPath: string) => Promise<string | null>;
   /** What the Docker host has; a retry after a memory death gets more memory only when it is known. */
   host?: () => { cpus: number; memoryGb: number } | null;
+  /** Puts the worktree back after each pass: a check's report or cache (`coverage.xml`) must not make the clone dirty. */
+  tree?: PutBackTree;
 }
 
 export interface SweepOutcome {
@@ -349,7 +352,7 @@ export async function runSweep(deps: SweepDeps, input: { worktree: string; repoP
   const withBase = { ...input.env, ...baseShaEnv(deps.base ? await deps.base(input.worktree, input.repoPath).catch(() => null) : null) };
   const env = identity ? { ...withBase, GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email } : withBase;
   const commands = selected.map(checkCommand);
-  const pass = (list: typeof commands, moreMemory?: ReadonlySet<string>) => runChecks({ ...(moreMemory?.size ? { moreMemory } : {}), commands: list, exec: deps.exec, cwd: input.worktree, ...(input.signal ? { signal: input.signal } : {}), env, services, repoPath: input.repoPath, ...(input.trust ? { trust: input.trust } : {}), stage: "implementing", timeoutMs: deps.timeoutMs ?? sweepBudgetMs(selected), idleTimeoutMs: deps.silenceMs ?? SWEEP_SILENCE_MS, ...(input.onBlocked ? { onBlocked: input.onBlocked } : {}) });
+  const pass = (list: typeof commands, moreMemory?: ReadonlySet<string>) => withPutBack(deps.tree, input.worktree, () => runChecks({ ...(moreMemory?.size ? { moreMemory } : {}), commands: list, exec: deps.exec, cwd: input.worktree, ...(input.signal ? { signal: input.signal } : {}), env, services, repoPath: input.repoPath, ...(input.trust ? { trust: input.trust } : {}), stage: "implementing", timeoutMs: deps.timeoutMs ?? sweepBudgetMs(selected), idleTimeoutMs: deps.silenceMs ?? SWEEP_SILENCE_MS, ...(input.onBlocked ? { onBlocked: input.onBlocked } : {}) }));
   const signatureOf = (run: CheckRun, name: string): string | null => {
     const end = run.ended?.[name];
     return end ? environmentalSignature(end.code, end.text, end.timedOut) : null;

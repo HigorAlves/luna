@@ -1126,6 +1126,9 @@ export function renderPromptReport({ pack, input, template: raw, projectContext,
           }),
         )
       : "(none declared; detect the suite from the worktree)",
+    "{{context.testRun}}": input.context.testRun?.length
+      ? bullets(input.context.testRun.map((t) => `\`${t.check}\`: \`${t.line}\`${t.cwd && t.cwd !== "." ? ` in folder ${t.cwd.replace(/\/$/, "")}` : ""}`))
+      : "No test check is declared. Find how the suite builds its state (a setup file, a fixture) before you run a test.",
     "{{context.qaTargets}}": bullets((input.context.qaTargets ?? []).map((t) => `${t.name}: ${t.baseUrl}${t.credential ? ` (credential: ${t.credential})` : ""}`)),
     "{{context.video.scenarios}}": video.scenarios,
     "{{context.video.steps}}": video.steps,

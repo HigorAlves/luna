@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { alsoOnBase, confirmOnBase, failingLinesOf, rebaseWhenBaseRed } from "../sweep-baseline.ts";
+import { alsoOnBase, confirmOnBase, failingLinesOf, failingLinesOnlyIn, rebaseWhenBaseRed } from "../sweep-baseline.ts";
+import { BASE_OUTPUT_CAP } from "@hardness/domain/verify";
 import { tailOf } from "../sweep.ts";
 
 // DISC-53: develop's own lint has 24 errors in files the card never touched; its unit tests fail in the sandbox on lambdas it does not touch.
 const baseLint = ["packages/domain/src/Task/index.ts:8:1 assist/source/organizeImports FIXABLE", "  × The imports and exports are not sorted.", "apps/admin/src/a.ts:3:1 format", "  × Formatter would have printed the following content:", "Checked 900 files in 2.1s. Found 24 errors."].join("\n");
+
+describe("failingLinesOf: pytest ERROR", () => {
+  it("reads an ERROR test line as a failing line", () => {
+    expect(failingLinesOf("ERROR tests/a.py::t - RuntimeError")).toEqual(["ERROR tests/a.py::t - RuntimeError"]);
+  });
+});
 
 describe("alsoOnBase: a failing check counts as already failing only when the base fails the same way", () => {
   it("is true when every failing line on the card is also in the base's output, timings aside", () => {
@@ -203,5 +210,46 @@ describe("confirmOnBase names the checks red on the base, excused or not", () =>
     });
     expect(result.failed.map((f) => f.name)).toEqual(["integration"]);
     expect(result.baseRed).toEqual(["integration"]);
+  });
+});
+
+// The base answer keeps the last 200,000 characters. A failing test whose line was cut must not read as the change's.
+describe("the base compare by test id, over a base output that was cut", () => {
+  const ids = Array.from({ length: 3 }, (_, i) => `tests/test_${i}.py::t`);
+  const lines = (list: string[]) => list.map((id) => `FAILED ${id} - AssertionError: x`).join("\n");
+  const whole = `${lines(ids)}\n${"x".repeat(BASE_OUTPUT_CAP)}\n=== 3 failed ===`;
+  const cut = whole.slice(-BASE_OUTPUT_CAP);
+
+  it("is also on the base when every test the change fails is in the ids of the whole base output, though its line was cut", () => {
+    expect(cut).not.toContain("test_0.py");
+    expect(alsoOnBase(lines(ids), cut)).toBe(false);
+    expect(alsoOnBase(lines(ids), cut, ids)).toBe(true);
+  });
+
+  it("is the change's when it fails a test that the base does not", () => {
+    expect(alsoOnBase(lines([...ids, "tests/test_new.py::t"]), cut, ids)).toBe(false);
+  });
+
+  it("names the change-only lines by test id, and compares only the lines that no test covers as text", () => {
+    const card = `${lines([ids[0]!, "tests/test_new.py::t"])}\nerror TS2322: bad type`;
+    expect(failingLinesOnlyIn(card, [cut], ids)).toEqual(["FAILED tests/test_new.py::t - AssertionError: x", "error TS2322: bad type"]);
+  });
+
+  it("keeps the failing ids of the whole output in the answer it stores, before the output is cut", async () => {
+    const kept = new Map<string, { output?: string; failing?: string[] }>();
+    await confirmOnBase(
+      { status: "failed", ran: ["unit"], failed: [{ name: "unit", tail: "" }], outputs: { unit: lines(ids) } },
+      {
+        checks: [{ name: "unit", run: "pytest" }],
+        base: async () => "a".repeat(40),
+        clone: async () => ({ path: "/c" }),
+        remove: async () => {},
+        run: async () => ({ reports: [{ name: "unit", ok: false, tail: "" }], ended: { unit: { text: whole } } }),
+        answers: { cache: { get: (k) => kept.get(k) as never, set: (k, a) => void kept.set(k, a) } },
+      },
+    );
+    const answer = [...kept.values()][0]!;
+    expect(answer.failing).toEqual(ids);
+    expect(answer.output).toHaveLength(BASE_OUTPUT_CAP);
   });
 });

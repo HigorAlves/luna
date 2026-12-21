@@ -99,8 +99,6 @@ export interface LunaToolsOptions {
   checks?: CheckSpec[] | undefined;
   /** The stage's base commit (`context.baseCommit`). */
   baseCommit?: string | null | undefined;
-  /** The command prefixes the pack's shell may run, with the grants of this run: `run_checks` refuses what the shell would. */
-  commands?: string[] | undefined;
   /** The time limit of one check, in ms. */
   checkTimeoutMs?: number | undefined;
   /** Called once a slice is recorded as committed: the run hands its commits to the machine here (apps/factory/src/core/run/bundles.ts). */
@@ -254,7 +252,7 @@ export function lunaHandlers(options: LunaToolsOptions) {
     },
     slice_list: () => picked(() => state.ledger),
     run_checks: ({ files }) =>
-      options.work ? runChecks({ work: options.work, checks: options.checks, baseCommit: options.baseCommit, commands: options.commands ?? [], timeoutMs: options.checkTimeoutMs }, { files }) : { error: "run_checks is not available in this run; run the checks by hand" },
+      options.work ? runChecks({ work: options.work, checks: options.checks, baseCommit: options.baseCommit, timeoutMs: options.checkTimeoutMs }, { files }) : { error: "run_checks is not available in this run; run the checks by hand" },
     slice_delegate: (args) => (refusal ?? (helper ? helper.delegate(args) : { error: "not available in this run" })),
     slice_wait: (args) => (refusal ?? (helper ? helper.wait(args) : { error: "not available in this run" })),
     decision_get: ({ key }) => {

@@ -2,7 +2,7 @@
 // waits when one of the repository's own people wrote in it after our last reply. Only their comments instruct; anyone else's never reach the fix pack.
 import type { ThreadsContext } from "@hardness/contracts";
 
-import { type Self, isSelf } from "@hardness/domain/shared";
+import { type Self, isSelf, readableComment } from "@hardness/domain/shared";
 import { TRUSTED_ASSOCIATIONS, isTrustedBot } from "@hardness/domain/shared";
 
 /** What a stop that only a person can clear asks of them. */
@@ -30,6 +30,6 @@ export function awaitingAnswer<T extends Thread>(threads: readonly T[], me: Self
 
 /** What a stop says about threads an answering round still left without a reply. */
 export function noReplyReason(threads: readonly Thread[]): string {
-  const each = threads.map((t) => `${t.path ?? "the PR"}${t.line ? `:${t.line}` : ""}: "${t.comments[0]?.body.replace(/\s+/g, " ").slice(0, 120) ?? ""}"`);
+  const each = threads.map((t) => `${t.path ?? "the PR"}${t.line ? `:${t.line}` : ""}: "${readableComment(t.comments[0]?.body ?? "").replace(/\s+/g, " ").slice(0, 120)}"`);
   return `${threads.length} review comment${threads.length === 1 ? " has" : "s have"} no reply: ${each.join("; ")}`.slice(0, 2000);
 }

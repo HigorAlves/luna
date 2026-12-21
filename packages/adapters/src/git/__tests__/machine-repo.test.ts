@@ -10,7 +10,7 @@ import { pushBranch } from "@hardness/application/ship";
 import { exec } from "@adapters/process/exec.ts";
 import { ensureClone } from "../clone.ts";
 import { at, machineGitDir } from "../machine-repo.ts";
-import { commitAll, diffSince, fileAtRev, diffText, dirtyFiles, headCommit, resetWorktree, restoreFiles, stagePending, workspaceFor } from "../worktree.ts";
+import { commitAll, diffSince, fileAtRev, diffText, dirtyFiles, headCommit, removeFiles, resetWorktree, restoreFiles, stagePending, workspaceFor } from "../worktree.ts";
 import { HOST_GIT } from "@hardness/domain/shared";
 import { gitTemplate, remotedRepo } from "./git-template.ts";
 
@@ -213,5 +213,21 @@ describe("restoreFiles", () => {
     expect(readFileSync(join(workspace.path, "new.test.sh"), "utf8")).toBe("echo hi\n");
     expect((await dirtyFiles(workspace.path)).join("\n")).toContain("A  new.test.sh");
     await expect(restoreFiles(workspace.path, base, ["new.test.sh"])).resolves.toBeUndefined();
+  });
+});
+
+describe("removeFiles", () => {
+  it("removes untracked files and folders inside the tree, and nothing outside it", async () => {
+    const { workspace, root } = await card();
+    const outside = join(root, "outside.txt");
+    writeFileSync(outside, "keep\n");
+    writeFileSync(join(workspace.path, "coverage.xml"), "x\n");
+    mkdirSync(join(workspace.path, "htmlcov"));
+    writeFileSync(join(workspace.path, "htmlcov", "i.html"), "x\n");
+    execFileSync("ln", ["-s", root, join(workspace.path, "link")]);
+    await removeFiles(workspace.path, ["coverage.xml", "htmlcov", "../outside.txt", "link/outside.txt", ".", "a.txt/../../outside.txt"]);
+    expect(existsSync(join(workspace.path, "coverage.xml"))).toBe(false);
+    expect(existsSync(join(workspace.path, "htmlcov"))).toBe(false);
+    expect(readFileSync(outside, "utf8")).toBe("keep\n");
   });
 });
