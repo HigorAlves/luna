@@ -106,6 +106,45 @@ describe("a merge at the end of Build, before Verify", () => {
     expect(await probe(c)).toMatchObject({ tip: moved!.tip, conflicts: false });
   });
 
+  describe("for a stacked card whose parent's branch was rewritten (moved onto a newer default branch)", () => {
+    /** A card stacked on `parent` with one commit of its own; then the parent is rebased onto a newer main and gets one more commit. */
+    const rewrittenParent = async (own: { file: string; text: string }, later: string) => {
+      const c = await card();
+      git(c.repo, "checkout", "-q", "-b", "parent", "main");
+      writeFileSync(join(c.repo, "p.txt"), "p1\n");
+      git(c.repo, "add", "-A");
+      git(c.repo, "commit", "-q", "-m", "parent: p");
+      git(c.repo, "push", "-q", "origin", "parent");
+      wgit(c.workspace.path, "fetch", "-q", "origin", "+refs/heads/parent:refs/remotes/origin/parent");
+      const parentTip = wgit(c.workspace.path, "rev-parse", "refs/remotes/origin/parent");
+      wgit(c.workspace.path, "reset", "-q", "--hard", parentTip);
+      wgit(c.workspace.path, "update-ref", BASE_REF, parentTip);
+      wgit(c.workspace.path, "config", "--local", "luna.baseBranch", "parent");
+      writeFileSync(join(c.workspace.path, own.file), own.text);
+      wgit(c.workspace.path, "add", "-A");
+      wgit(c.workspace.path, "commit", "-q", "-m", "card: own");
+      git(c.repo, "checkout", "-q", "main");
+      moveMain(c, "m2.txt", "m2\n");
+      git(c.repo, "checkout", "-q", "parent");
+      git(c.repo, "rebase", "-q", "main");
+      writeFileSync(join(c.repo, "p.txt"), later);
+      git(c.repo, "commit", "-q", "-am", "parent: fix");
+      git(c.repo, "push", "-q", "-f", "origin", "parent");
+      git(c.repo, "checkout", "-q", "main");
+      return c;
+    };
+
+    it("finds no conflict when only the parent's own commits changed: the move replays the card's commits alone", async () => {
+      const c = await rewrittenParent({ file: "c.txt", text: "card\n" }, "p1\np2\n");
+      expect(await probe(c)).toMatchObject({ name: "parent", conflicts: false });
+    });
+
+    it("still finds a conflict when the card's own commit and the parent's new commit change the same line", async () => {
+      const c = await rewrittenParent({ file: "p.txt", text: "the card's line\n" }, "the parent's line\n");
+      expect(await probe(c)).toMatchObject({ name: "parent", conflicts: true });
+    });
+  });
+
   it("finds a conflict with the base's tip without touching the card's folder or branch", async () => {
     const c = await card();
     writeFileSync(join(c.workspace.path, "a.txt"), "the card's line\n");
