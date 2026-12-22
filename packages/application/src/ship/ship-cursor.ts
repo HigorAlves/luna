@@ -51,6 +51,11 @@ const ShipCursorSchema = z.object({
   /** How often an answer was tried for a thread that was acted on and has no reply, by thread id; and the threads left to a person after it. */
   answerTries: z.record(z.string(), z.number().int()).optional(),
   forPerson: z.array(z.string()).optional(),
+  /** Comments that need a person, set aside while the watch works on the rest, each with the stop it would have made (`detail`). They are asked together
+   *  when the watch has nothing else to do. An unread one (its id is not in `seen`) is skipped until an answer to that ask names it (`heldFor`). */
+  held: z.array(z.object({ id: z.string(), detail: z.record(z.string(), z.unknown()) })).optional(),
+  /** The answer that last released held comments: each answer releases them once. */
+  heldAnswer: z.string().optional(),
   /** Comments with no thread (a conversation comment, a review's summary) that went back to the planner and are not answered yet. */
   owedComments: z.array(z.object({ id: z.string(), author: z.string(), body: z.string(), at: z.string() })).optional(),
   /** The blockers last noted, so a poll that finds the same ones says nothing. */

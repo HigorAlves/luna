@@ -375,6 +375,14 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       }
       await saveCursor(deps.stateDir, task.id, cursor);
     }
+    // An answer to the ask about held comments, a person's or the machine's (the machine may answer unsure readings): the unread ones it names are read again.
+    const release = context.approvals.findLast((a) => a.kind === "escalated" && a.decision === "approved");
+    const heldFor = release?.requested?.heldFor;
+    if (release && release.id !== cursor.heldAnswer && Array.isArray(heldFor)) {
+      cursor.held = (cursor.held ?? []).filter((h) => !heldFor.includes(h.id));
+      cursor.heldAnswer = release.id;
+      await saveCursor(deps.stateDir, task.id, cursor);
+    }
     cursor.startedAt ??= now().toISOString();
     cursor.lastActivityAt ??= now().toISOString();
     await saveCursor(deps.stateDir, task.id, cursor);
@@ -385,7 +393,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
     const undecided = (judged: Extract<Judged, { ok: false }>, what: string, about: string): Outcome =>
       judged.broken
         ? { result: packBroken(judged.reason, about), unread: true }
-        : { result: escalated(`${what} needs a person: the decision gave no usable answer (${judged.reason}): ${about}`, "other", { fault: "unknown", options: [BY_HAND] }), unread: true };
+        : personStop(escalated(`${what} needs a person: the decision gave no usable answer (${judged.reason}): ${about}`, "other", { fault: "unknown", options: [BY_HAND] }), true);
     /** What the machine does with an unsure answer, by the choice it leaned to: how the stop says it, and what the approve does. Absent where the machine has nothing to do (a disagreement is a person's). */
     const READINGS: Record<"comment_intent" | "fix_scope", Record<string, { says: string; does: string }>> = {
       comment_intent: {
@@ -420,14 +428,14 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       held[pack] = { choice: lean.choice, ...(lean.recordId ? { recordId: lean.recordId } : {}) };
       cursor.memos = { ...(cursor.memos ?? {}), [id]: held };
       await saveCursor(deps.stateDir, task.id, cursor);
-      return {
-        result: escalated(`${what}: the machine is not sure how to read it and leans to ${reading.says}: ${quote}`, "other", {
+      return personStop(
+        escalated(`${what}: the machine is not sure how to read it and leans to ${reading.says}: ${quote}`, "other", {
           unsureDecision: true,
           fault: "change",
           options: [`go on as the machine read it: ${reading.does}`, "or answer or resolve the thread yourself on GitHub first: a thread that is closed is left alone"],
         }),
-        unread: true,
-      };
+        true,
+      );
     };
     type Facts = ReturnType<typeof fromGraphQl>;
     /** Asked once a poll and never kept for the watch, which may last for days: an account added or removed meanwhile counts. */
@@ -468,7 +476,32 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       /** The machine's own login: its earlier replies in the thread are not the reviewer's words. */
       mine?: Self;
     };
-    type Outcome = { result?: StageResult; moved?: boolean; unread?: boolean; change?: Change };
+    /** `held`: the stop is about this one comment and needs a person: the comment is set aside (`hold`) and the watch goes on with the rest. */
+    type Outcome = { result?: StageResult; moved?: boolean; unread?: boolean; change?: Change; held?: true };
+    const personStop = (result: StageResult, unread = false): Outcome => ({ result, held: true, ...(unread ? { unread: true } : {}) });
+    /** Sets a comment aside for a person with the stop it would have made. It is asked with the others once nothing else is left (`askHeld`). */
+    const hold = async (id: string, stop: StageResult) => {
+      const detail = stop.detail ?? {};
+      cursor.held = [...(cursor.held ?? []).filter((h) => h.id !== id), { id, detail }];
+      await saveCursor(deps.stateDir, task.id, cursor);
+      await note(`set aside for a person, the watch goes on with the rest: ${plain(String(detail.reason ?? ""), 200)}`);
+    };
+    /** The ask about the held comments. One keeps the words and options of its own stop. Several are named one by one, and the machine may answer
+     *  the ask only when each is an unsure reading. The answer names them (`heldFor`), so the unread ones are read again. */
+    const askHeld = (held: NonNullable<ShipCursor["held"]>): StageResult => {
+      const heldFor = held.map((h) => h.id);
+      if (held.length === 1) return { outcome: "escalated", detail: { ...held[0]!.detail, heldFor } };
+      const details = held.map((h) => h.detail);
+      const options = [...new Set(details.flatMap((d) => (Array.isArray(d.options) ? d.options.filter((o): o is string => typeof o === "string") : [])))];
+      const faults = new Set(details.map((d) => d.fault));
+      const each = details.map((d, i) => `(${i + 1}) ${String(d.reason ?? "")}`).join(" ");
+      return escalated(`${held.length} review comments need you; the watch worked on the rest: ${each}`.slice(0, 2000), "other", {
+        fault: faults.size === 1 ? [...faults][0] : "unknown",
+        options,
+        ...(details.every((d) => d.unsureDecision === true) ? { unsureDecision: true } : {}),
+        heldFor,
+      });
+    };
 
     /** The review says the plan is wrong: back to the planner, with every request of the piece of work and what the reader said each asks (flattened by `replanOf`). */
     const replan = (changes: Array<Pick<Change, "thread" | "quote" | "mine"> & { asks?: string }>, ci?: string): StageResult => {
@@ -522,7 +555,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       const answered = Object.values(cursor.threads).reduce((sum, t) => sum + t.replies, 0);
       if (answered >= caps.max_replies) return capped(`${caps.max_replies} questions answered on this PR: ${quoted(thread)}`, "max_replies");
       const myReplies = Math.max(found.comments.filter((c) => isSelf(mine, c.author)).length, cursor.threads[thread.id]?.replies ?? 0);
-      if (myReplies >= 2) return { result: escalated(`third round trip on ${thread.path ?? "the PR"}: ${quoted(thread)}`, "other", { fault: "change", options: [BY_HAND] }), unread: true };
+      if (myReplies >= 2) return personStop(escalated(`third round trip on ${thread.path ?? "the PR"}: ${quoted(thread)}`, "other", { fault: "change", options: [BY_HAND] }), true);
       const reads = cursor.reads ?? 0;
       // An item that comes back with a memo was read once already: its second reading is not another read of the PR.
       const resumed = cursor.memos?.[a.id] !== undefined;
@@ -543,10 +576,10 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       if (!intent.ok) return unsureGate("comment_intent", a.id, intent, "a review comment", quoted(thread));
       if (intent.choice === "question") {
         const drafted = read;
-        if (!drafted?.success) return { result: escalated(`a question needs a person: no usable answer was drafted: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }) };
-        if (carriesSecret(drafted.data.reply)) return { result: escalated(SECRET_REASON, "other", { fault: "unknown", options: [BY_HAND] }) };
+        if (!drafted?.success) return personStop(escalated(`a question needs a person: no usable answer was drafted: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }));
+        if (carriesSecret(drafted.data.reply)) return personStop(escalated(SECRET_REASON, "other", { fault: "unknown", options: [BY_HAND] }));
         const text = postable(withoutCategory(drafted.data.reply));
-        if (drafted.data.confidence < REPLY_MIN_CONFIDENCE || !text) return { result: escalated(`a question needs a person: the drafted answer is not confident enough: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }) };
+        if (drafted.data.confidence < REPLY_MIN_CONFIDENCE || !text) return personStop(escalated(`a question needs a person: the drafted answer is not confident enough: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }));
         try {
           // A reply never resolves the thread: the reviewer does.
           if (topLevel) await gh.commentOnIssue(slug, number, text);
@@ -563,8 +596,8 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       }
       // A reviewer who only agrees ("good catch", "ok") has asked for nothing: there is nothing to answer or fix.
       if (intent.choice === "acknowledgement") return {};
-      if (intent.choice === "disagreement") return { result: escalated(`a reviewer disagrees: ${quoted(thread)}`, "other", { fault: "unknown", options: [] }) };
-      if (intent.choice !== "change_request" && intent.choice !== "nit") return { result: escalated(`a review comment needs a person: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }) };
+      if (intent.choice === "disagreement") return personStop(escalated(`a reviewer disagrees: ${quoted(thread)}`, "other", { fault: "unknown", options: [] }));
+      if (intent.choice !== "change_request" && intent.choice !== "nit") return personStop(escalated(`a review comment needs a person: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }));
       // A nit is sized like any other change request: it can still need a new plan.
       let sized: { choice: string; recordId?: string; doubt?: true };
       const rememberedScope = await takeMemo(a.id, "fix_scope");
@@ -578,7 +611,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
           await note(`fix_scope was not sure (it leaned to ${judged.leaned.choice}): the scope was taken under doubt as re_verify_partial`);
         } else return unsureGate("fix_scope", a.id, judged, "a change request", quoted(thread), [["comment_intent", { choice: intent.choice, ...(intent.recordId ? { recordId: intent.recordId } : {}) }]]);
       }
-      if (sized.choice !== "in_place" && sized.choice !== "re_verify_partial" && sized.choice !== "re_plan") return { result: escalated(`a change request needs a person: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }) };
+      if (sized.choice !== "in_place" && sized.choice !== "re_verify_partial" && sized.choice !== "re_plan") return personStop(escalated(`a change request needs a person: ${quoted(thread)}`, "other", { fault: "unknown", options: [BY_HAND] }));
       return {
         change: {
           item: a,
@@ -707,21 +740,22 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       const tries = cursor.answerTries ?? {};
       const left = owed.filter((t) => (tries[t.id] ?? 0) > 0);
       if (left.length > 0) {
+        // Left to a person once: those threads are not tried again, and the other answers owed still go out.
         cursor.forPerson = [...new Set([...(cursor.forPerson ?? []), ...left.map((t) => t.id)])];
-        await saveCursor(deps.stateDir, task.id, cursor);
-        return { result: escalated(noReplyReason(left), "other", { fault: "change", options: [BY_HAND] }) };
+        await hold(`no-reply:${left.map((t) => t.id).join(",")}`, escalated(noReplyReason(left), "other", { fault: "change", options: [BY_HAND] }));
       }
-      if (owed.length === 0 && comments.length === 0) return {};
-      cursor.answerTries = { ...tries, ...Object.fromEntries(owed.map((t) => [t.id, 1])) };
+      const due = owed.filter((t) => !left.includes(t));
+      if (due.length === 0 && comments.length === 0) return {};
+      cursor.answerTries = { ...tries, ...Object.fromEntries(due.map((t) => [t.id, 1])) };
       await saveCursor(deps.stateDir, task.id, cursor);
       const conversation = comments.map((c) => ({ id: c.id, path: null, line: null, comments: [{ author: c.author, body: c.body, at: c.at }] }));
-      const count = owed.length + comments.length;
+      const count = due.length + comments.length;
       await line.say(`Answering ${count} review comment${count === 1 ? "" : "s"}`);
       const out = await fix(
         {
-          ids: owed.map((t) => t.id),
-          threads: [...owed, ...conversation],
-          replyable: owed.map((t) => t.id),
+          ids: due.map((t) => t.id),
+          threads: [...due, ...conversation],
+          replyable: due.map((t) => t.id),
           scope: "in_place",
           summary: `answering ${count} review comment${count === 1 ? "" : "s"} that had no reply`,
           // A conversation comment is answered with the reply the pack wrote for it (conversationReply), and needs no change either.
@@ -770,7 +804,7 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       if (!cls.ok) await note(`event_class was not sure about ${label}: read as a review comment`);
       // Only two answers are accepted for an activity item; a label read through `eventClassOf` (an old stored one included).
       let klass = cls.ok ? eventClassOf(cls.choice) : "review_comment";
-      if (klass !== "review_comment" && klass !== "noise") return { result: escalated(`a review event needs a person: ${label}`, "other", { fault: "unknown", options: [BY_HAND] }) };
+      if (klass !== "review_comment" && klass !== "noise") return personStop(escalated(`a review event needs a person: ${label}`, "other", { fault: "unknown", options: [BY_HAND] }));
       // A review that requests changes is never noise, whatever a model says: its words are read and answered (and the machine's own readiness blocks the merge).
       if (a.kind === "review" && a.state === "CHANGES_REQUESTED" && klass === "noise") klass = "review_comment";
       // A trusted bot's inline comment is its review: the person who trusted the bot let it drive fixes, and a model that calls a bot "noise" would drop it unread.
@@ -787,7 +821,8 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
 
     /**
      * One piece of work: every item is read and judged (questions are answered as they come), then the change requests are fixed together in one round.
-     * What is settled is returned, to be marked seen: an item that must stay unread (a decision that stopped the card, a ceiling, a failure that was not about it) is not,
+     * An item that needs a person is set aside (`hold`), and the rest of the piece goes on.
+     * What is settled is returned, to be marked seen: an item that must stay unread (a held one that is read again after the answer, a ceiling, a failure that was not about it) is not,
      * and neither are the change requests collected before a stop, nor the items after it: they are read again when the card goes on.
      */
     const handleBatch = async (items: PrActivity[], pack: EvidencePack | null): Promise<{ result?: StageResult; moved?: boolean; settled: string[]; fenced?: true; failed?: unknown }> => {
@@ -819,13 +854,21 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
           continue;
         }
         if (!out.unread) settled.push(a.id);
+        if (out.result && out.held) {
+          await hold(a.id, out.result);
+          continue;
+        }
         if (out.result) return { result: out.result, settled };
       }
-      if (changes.length === 0) return { settled };
+      // A thread on its third round trip is a person's: it is set aside, and the rest of the review is fixed. A review that goes back to the planner takes it along.
+      const worn = changes.some((c) => c.scope === "re_plan") ? [] : changes.filter((c) => (cursor.threads[c.thread.id]?.fixRounds ?? 0) >= MAX_THREAD_FIX_ROUNDS);
+      for (const c of worn) await hold(c.item.id, escalated(`third round trip on ${c.quote}`, "other", { fault: "change", options: [BY_HAND] }));
+      const fixing = changes.filter((c) => !worn.includes(c));
+      if (fixing.length === 0) return { settled };
       const was = before();
-      const fixed = await fixChanges(changes, pack);
+      const fixed = await fixChanges(fixing, pack);
       if (cutShort(was)) return { settled, fenced: true };
-      if (!fixed.unread) settled.push(...changes.map((c) => c.item.id));
+      if (!fixed.unread) settled.push(...fixing.map((c) => c.item.id));
       return { ...(fixed.result ? { result: fixed.result } : {}), ...(fixed.moved ? { moved: true } : {}), settled };
     };
 
@@ -1280,10 +1323,12 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
         if (loop) {
           // A failure here ends the poll (and the merge with it): nothing is merged past activity that was not read.
           const fresh = (await gh.prActivity(slug, number, cursor.since)).filter((a) => !cursor.seen.includes(a.id));
-          handled = fresh.length > 0;
+          // A held comment stays in `fresh`, so `since` never moves past it, but it is read again only after an answer to its ask names it.
+          const aside = new Set((cursor.held ?? []).map((h) => h.id));
+          const work = fresh.filter((a) => !aside.has(a.id));
           const seenNow = new Set<string>();
           const pieces = new Map<string, PrActivity[]>();
-          for (const a of fresh) pieces.set(pieceOf(a), [...(pieces.get(pieceOf(a)) ?? []), a]);
+          for (const a of work) pieces.set(pieceOf(a), [...(pieces.get(pieceOf(a)) ?? []), a]);
           for (const piece of pieces.values()) {
             const out = await handleBatch(piece, pack);
             if (out.settled.length > 0) {
@@ -1306,6 +1351,9 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
               break;
             }
           }
+          // An item read this poll is handled; one set aside for a person changed nothing on the PR.
+          const asideNow = new Set((cursor.held ?? []).map((h) => h.id));
+          handled = work.some((a) => !asideNow.has(a.id));
           // Only once everything new was read: a thread with a new comment is that comment's to answer.
           if (!moved && !handled && head) {
             const out = await answerOwed(pack);
@@ -1331,6 +1379,8 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
             if (out.result) return out.result;
             moved = out.moved ?? false;
           }
+          // Nothing else is left to do now: the comments set aside are asked about together.
+          if (!moved && !handled && (cursor.held ?? []).length > 0) return askHeld(cursor.held!);
         } else {
           const activity = (await gh.prActivity(slug, number, cursor.since).catch(() => [])).filter((a) => !cursor.seen.includes(a.id));
           if (activity.length > 0) {
