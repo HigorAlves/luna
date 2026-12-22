@@ -60,7 +60,7 @@ struct TaskPanelHeightTests {
         if longTitle { rig.store.edit(id) { $0.title = String(repeating: "Keep the cart across every browser session and device ", count: 3) } }
         let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
         let store = rig.store
-        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, drawsJourney: !compact)
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, reads: TicketHost.reads(compact: compact))
         return TicketPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: compact, onOpenPage: compact ? { _ in } : nil).environment(store)
             .keyRoot(KeyRouter())
     }

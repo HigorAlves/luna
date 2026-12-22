@@ -36,7 +36,7 @@ struct TaskClickTests {
         try await rig.live()
         let box = Box()
         let task = try #require(rig.store.task(id))
-        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { rig.store }), drawsJourney: false)
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { rig.store }), reads: TicketHost.reads(compact: true))
         let view = TicketPage(workspace: ws, task: task, order: [id], onOpenSession: { _ in }, onBack: { box.closed += 1 }, onOpen: { _ in }, compact: true, onOpenPage: { box.opened += 1; box.section = $0 }).environment(rig.store).keyRoot(KeyRouter())
         AXWords.on(true)
         defer { AXWords.on(false) }

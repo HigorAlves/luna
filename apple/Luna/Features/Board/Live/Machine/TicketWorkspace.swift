@@ -29,10 +29,11 @@ final class TicketWorkspace {
     private(set) var problem: String?
     /// The section picked; nil: the one the ticket's state opens on.
     var picked: TicketSection?
-    /// Everything on the page, Stages in the narrow inspector.
+    /// Everything on the page; Stages folds it.
     var timelineMode: TaskTimelineMode { didSet { if oldValue != timelineMode { loadTimeline() } } }
-    /// The page draws the journey strip, so it reads the stages with the ticket; the inspector doesn't.
-    @ObservationIgnored let drawsJourney: Bool
+    /// What it reads: the page reads all it shows; a glance only the detail and the journey.
+    enum Reads { case page, glance }
+    @ObservationIgnored let reads: Reads
     var row = 0
     /// Triage's questions answered here, by question.
     var answers: [String: String] = [:]
@@ -52,13 +53,13 @@ final class TicketWorkspace {
     @ObservationIgnored private let artifacts: TicketArtifacts
 
     init(id: UUID, source: any MachineTicketsSource, verbs: TicketVerbs, detail: TicketDetail? = nil, diff: TicketDiff? = nil, packs: [TicketPack] = [], engines: [TicketEngine] = [],
-         drawsJourney: Bool = true, stages: TaskTimeline? = nil, everything: TaskTimeline? = nil, pr: TaskPrRead? = nil,
+         reads: Reads = .page, stages: TaskTimeline? = nil, everything: TaskTimeline? = nil, pr: TaskPrRead? = nil,
          artifacts: TicketArtifacts = .shared, picked: TicketSection? = nil) {
         self.artifacts = artifacts
         self.picked = picked
         self.id = id
-        self.drawsJourney = drawsJourney
-        timelineMode = drawsJourney ? .everything : .stages
+        self.reads = reads
+        timelineMode = .everything
         self.stages = stages
         self.everything = everything
         self.pr = pr
@@ -130,8 +131,8 @@ final class TicketWorkspace {
 
     /// What a tab reads when it opens, and again each time the ticket changes while it shows.
     private func loadLazy() {
+        guard reads == .page else { return }
         if section == .timeline { loadTimeline() }
-        if section == .activity { loadActivity() }
         if section == .pr { loadPR() }
     }
 
@@ -139,24 +140,12 @@ final class TicketWorkspace {
         guard let ticket, source.refusal == nil else { return }
         let id = ticket.id, mode = timelineMode
         // The page already holds the whole journey: Stages only is a fold of it.
-        if drawsJourney, everything != nil, !isClosed, readSeq == ticket.seq { return }
+        if everything != nil, !isClosed, readSeq == ticket.seq { return }
         Task { [weak self] in
             do {
                 guard let read = try await self?.source.ask({ try await $0.timeline(ticket: id, view: mode == .stages ? .stages : .everything, limit: 200) }), let self, !isClosed else { return }
                 if mode == .stages { stages = read } else { everything = read }
                 timelineProblem = nil
-            } catch { self?.timelineProblem = MachineBacking.words(error) }
-        }
-    }
-
-    /// The inspector reads the whole journey when Activity shows, and again as the ticket changes; the page has it with the ticket.
-    private func loadActivity() {
-        guard !drawsJourney, let ticket, source.refusal == nil else { return }
-        let id = ticket.id
-        Task { [weak self] in
-            do {
-                guard let read = try await self?.source.ask({ try await $0.timeline(ticket: id, view: .everything, limit: 200) }), let self, !isClosed else { return }
-                everything = read
             } catch { self?.timelineProblem = MachineBacking.words(error) }
         }
     }
@@ -191,22 +180,27 @@ final class TicketWorkspace {
                 self?.readSeq = seq
                 self?.problem = nil
             } catch { self?.problem = MachineBacking.words(error) }
-            if self?.drawsJourney == true, let read = try? await self?.source.ask({ try await $0.timeline(ticket: id, view: .everything, limit: 200) }) { self?.everything = read }
+            if let read = try? await self?.source.ask({ try await $0.timeline(ticket: id, view: .everything, limit: 200) }) { self?.everything = read }
             self?.loadLazy()
-            await self?.loadPartPRs(ticket.card.splitInto)
-            if branch != nil, let diff = try? await self?.source.ask({ try await $0.diff(ticket: id) }) {
-                self?.diff = diff
-                if self?.file == nil { self?.file = diff.files.first?.path }
-                await self?.loadPatch()
-            }
-            if self?.packs.isEmpty == true {
-                self?.packs = (try? await self?.source.ask { try await $0.packs() }) ?? []
-                self?.engines = (try? await self?.source.ask { try await $0.engines() }) ?? []
-            }
+            if self?.reads == .page { await self?.loadPageReads(id, parts: ticket.card.splitInto, branch: branch) }
             guard let self, !Task.isCancelled else { return }
             reading = nil
             // It moved while it was read.
             if self.ticket?.seq != seq { load() }
+        }
+    }
+
+    /// What only the page shows: the parts' pull requests, the diff and its first patch, the packs and the engines.
+    private func loadPageReads(_ id: String, parts: [String], branch: String?) async {
+        await loadPartPRs(parts)
+        if branch != nil, let diff = try? await source.ask({ try await $0.diff(ticket: id) }) {
+            self.diff = diff
+            if file == nil { file = diff.files.first?.path }
+            await loadPatch()
+        }
+        if packs.isEmpty {
+            packs = (try? await source.ask { try await $0.packs() }) ?? []
+            engines = (try? await source.ask { try await $0.engines() }) ?? []
         }
     }
 

@@ -69,7 +69,7 @@ struct TaskSnapshot {
         let packs: [TicketPack] = try ([["id": "triage", "kind": "agent", "engines": ["default": "claude:opus", "allowed": ["claude:opus", "claude:haiku", "codex:sol"]], "states": ["triage"]],
                                         ["id": "test_design", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["test_design"]],
                                         ["id": "implementing", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["implementing"]]] as WireValue).decoded()
-        let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, drawsJourney: !compact,
+        let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, reads: TicketHost.reads(compact: compact),
                                         stages: try timeline(key), everything: try timeline(key), pr: pr)
         if compact { workspace.timelineMode = mode ?? .stages } else if let mode { workspace.timelineMode = mode }
         if let section { workspace.pick(section) }

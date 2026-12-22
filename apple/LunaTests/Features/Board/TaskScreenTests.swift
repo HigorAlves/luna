@@ -123,39 +123,32 @@ struct TaskScreenTests {
 
     // MARK: Reads
 
-    private func rig(journey: Bool) async throws -> (MachineBoardRig, TicketWorkspace) {
-        let rig = MachineBoardRig()
+    private func rig(reads: TicketWorkspace.Reads, changes: [String: WireValue] = [:]) async throws -> (MachineBoardRig, TicketWorkspace) {
+        let wire = TicketJSON.wire(changes)
+        let rig = MachineBoardRig(tickets: [wire])
         try await rig.live()
-        let wire = TicketJSON.wire()
         rig.machine.answer("GET \(rig.path)", 200, TicketJSON.text(["task": wire, "stageRuns": [], "approvals": [], "artifacts": [], "events": [], "pr": ["repo": "acme/app", "number": 7, "url": "https://github.com/acme/app/pull/7", "state": "open"]]))
         rig.machine.answer("GET /packs", 200, "[]")
         rig.machine.answer("GET /engines", 200, "[]")
         rig.machine.answer("GET \(rig.path)/timeline", 200, #"{"since":"2026-12-01T10:00:00.000Z","totals":{"agentsMs":1,"onYouMs":2,"waitingForStartMs":3,"notTriagedMs":4,"wallMs":10},"stages":[],"next":null,"movesBack":0,"nextCursor":null}"#)
         rig.machine.answer("GET \(rig.path)/pr", 200, #"{"pr":null,"at":null,"problems":[]}"#)
         let store = rig.store
-        return (rig, TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }), drawsJourney: journey))
+        return (rig, TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }), reads: reads))
     }
 
-    @Test func theTimelineAndThePullRequestAreReadWhenTheirTabsOpenNeverBeforeAndNeverByATimer() async throws {
-        let (rig, workspace) = try await rig(journey: false)
-        #expect(workspace.timelineMode == .stages, "the inspector folds the journey to stages")
+    @Test func thePullRequestIsReadWhenItsTabOpensNeverBeforeAndNeverByATimer() async throws {
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: true))
         workspace.load()
-        await eventually("read") { workspace.detail != nil }
-        // Detail is what opens: nothing of the journey is read until Activity is; the Timeline's own view and the pull request wait for their tabs.
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 0 && rig.machine.count("GET \(rig.path)/pr") == 0)
-        workspace.pick(.activity)
-        await eventually("activity") { workspace.everything != nil }
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 1)
-        workspace.pick(.timeline)
-        await eventually("timeline") { workspace.timeline != nil && rig.machine.count("GET \(rig.path)/timeline") == 2 }
+        await eventually("read") { workspace.detail != nil && workspace.everything != nil }
+        #expect(rig.machine.count("GET \(rig.path)/pr") == 0, "the pull request waits for its tab")
         workspace.pick(.pr)
         await eventually("pr") { workspace.pr != nil }
         try await Task.sleep(for: .milliseconds(50))
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 2 && rig.machine.count("GET \(rig.path)/pr") == 1)
+        #expect(rig.machine.count("GET \(rig.path)/timeline") == 1 && rig.machine.count("GET \(rig.path)/pr") == 1)
     }
 
     @Test func thePageReadsTheWholeJourneyOnceWithTheTicketAndFoldingItToStagesReadsNothing() async throws {
-        let (page, wide) = try await rig(journey: true)
+        let (page, wide) = try await rig(reads: .page)
         wide.load()
         await eventually("journey") { wide.everything != nil }
         #expect(wide.timelineMode == .everything, "the page shows everything")
@@ -165,8 +158,28 @@ struct TaskScreenTests {
         #expect(page.machine.count("GET \(page.path)/timeline") == 1 && wide.journey != nil && wide.timeline != nil)
     }
 
+    @Test func aGlanceReadsTheDetailAndOneJourneyAndNothingElse() async throws {
+        let (rig, workspace) = try await rig(reads: .glance, changes: ["branch": "luna/14-resume", "splitInto": ["0f8c1d1e-0000-4000-8000-000000000099"]])
+        workspace.load()
+        await eventually("read") { workspace.detail != nil && workspace.everything != nil }
+        workspace.pick(.pr)
+        workspace.load()
+        try await Task.sleep(for: .milliseconds(80))
+        let asked = rig.machine.requests
+        #expect(asked.filter { $0 == "GET \(rig.path)" }.count == 1 && asked.filter { $0 == "GET \(rig.path)/timeline" }.count == 1)
+        #expect(!asked.contains { $0.hasPrefix("GET \(rig.path)/diff") || $0 == "GET /packs" || $0 == "GET /engines" || $0 == "GET \(rig.path)/pr" || $0.contains("000000000099") }, "\(asked)")
+    }
+
+    @Test func aPageAlsoReadsTheDiffAndThePacksAndThePartsPullRequests() async throws {
+        let (rig, workspace) = try await rig(reads: .page, changes: ["branch": "luna/14-resume", "splitInto": ["0f8c1d1e-0000-4000-8000-000000000099"]])
+        workspace.load()
+        await eventually("read") { rig.machine.count("GET /engines") == 1 }
+        let asked = rig.machine.requests
+        #expect(asked.contains("GET \(rig.path)/diff") && asked.contains("GET /packs") && asked.contains { $0.contains("000000000099") }, "\(asked)")
+    }
+
     @Test func anOpenTabIsReadAgainWhenTheTicketChangesAndAClosedOneIsNot() async throws {
-        let (rig, workspace) = try await rig(journey: false)
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: true))
         workspace.load()
         await eventually("read") { workspace.detail != nil }
         workspace.pick(.pr)
