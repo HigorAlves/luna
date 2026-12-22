@@ -643,6 +643,13 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       cursor.fixRounds++;
       for (const id of round.ids) await bump(id, { fixRounds: 1 });
       const out = await fixRound(fixDeps(), context, { slug, number, threads: round.threads, ...(round.replyable ? { replyable: round.replyable } : {}), scope: round.scope, threadSummary: round.summary, label: String(cursor.fixRounds), postReplies: round.postReplies, pack, named: round.named ?? [] });
+      if (!out.ok && out.pushed) {
+        // The fix is on the PR, and the stop only sends Evidence to run again: the round is done as any pushed fix is. The pack is not re-published
+        // here, so `published` stays: Evidence publishes it at the new head.
+        if (out.validity) cursor.validity = out.validity;
+        await counted(round, out.pushed, false);
+        return { result: out.result, moved: true };
+      }
       if (!out.ok) {
         // No fix was attempted (the environment broke before the pack ran), or the machine stopped it on the way (a shutdown drops the stop, so no person is
         // asked): the round and each thread's trip are given back, and the review stays unread.
@@ -665,6 +672,12 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
         }
         return { result: out.result };
       }
+      await counted(round, out, true);
+      return { moved: out.changed };
+    };
+
+    /** A fix round that ended as answered (pushed, or answered without a change): its decisions, threads, replies and fix are recorded. */
+    const counted = async (round: Parameters<typeof fix>[0], out: Extract<Awaited<ReturnType<typeof fixRound>>, { ok: true }>, published: boolean): Promise<void> => {
       // The round ended as answered: the PR's merge, with no reopened thread, is what confirms it.
       for (const r of round.scopeRecords ?? []) cursor.decisions = [...(cursor.decisions ?? []), { pack: "fix_scope", recordId: r.recordId, choice: r.scope, threadId: r.threadId, ...(r.doubt ? { doubt: true as const } : {}) }];
       if (out.resolvedTo.length > 0) cursor.resolvedByMachine = [...new Set([...(cursor.resolvedByMachine ?? []), ...out.resolvedTo])];
@@ -674,10 +687,9 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       if (out.textNote) await note(out.textNote);
       // The reply the pack wrote for a comment on the PR as a whole; the round's `summary` is a log line and is never posted.
       if (round.topLevel && out.conversationReply) await gh.commentOnIssue(slug, number, out.conversationReply).catch(() => {});
-      cursor.published = { sha: out.head };
+      if (published) cursor.published = { sha: out.head };
       if (out.changed) cursor.fixes = [...(cursor.fixes ?? []), { sha: out.head, scope: round.scope, summary: round.summary.slice(0, 300), affected: out.affected ?? [] }].slice(-20);
       await note(out.changed ? `fixed and pushed ${out.head.slice(0, 7)}: ${round.summary}` : `answered without a change: ${round.summary}`);
-      return { moved: out.changed };
     };
 
     /**

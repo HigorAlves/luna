@@ -1348,6 +1348,18 @@ describe("the review loop: fixes", () => {
     expect(world.pushes()).toEqual([]);
   });
 
+  it("counts a pushed fix that sends Evidence again as acted, not stopped: the thread is answered, and no later approval reads it again", async () => {
+    const world = loopWorld({ choices: { comment_intent: "change_request", evidence_valid: "refresh_media" }, changedFiles: "src/export.ts\nsrc/App.tsx\n" });
+    const { run, github } = review(world, { prFiles: async () => [{ path: "src/export.ts" }, { path: "src/App.tsx" }] as never });
+    expect(await run()).toMatchObject({ outcome: "escalated", detail: { escalation: "head_moved", refresh: "media" } });
+    expect(world.pushes()).toHaveLength(1);
+    expect(calls(github, "replyToThread")).toHaveLength(1);
+    const cursor = (await loadCursor(stateDir, "t1"))!;
+    expect(cursor.threads.T1).toMatchObject({ acted: true });
+    expect(cursor.threads.T1?.stopped).toBeUndefined();
+    expect(cursor.fixes?.map((f) => f.sha)).toEqual([world.NEW]);
+  });
+
   it("gives the round back and leaves the review unread when the machine stops the fix on the way (a shutdown)", async () => {
     const world = loopWorld({ choices: { comment_intent: "change_request" } });
     const abort = new AbortController();

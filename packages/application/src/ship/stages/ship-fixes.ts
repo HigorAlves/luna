@@ -332,7 +332,9 @@ export interface FixInput {
 
 export type FixOutcome =
   | { ok: true; head: string; changed: boolean; textNote?: string; affected?: Array<{ id: string; text: string; result: string }>; replied: number; resolved: number; repliedTo: string[]; resolvedTo: string[]; summary: string; /** The reply the pack wrote to a comment on the PR as a whole (it has no thread): the watch posts it as a comment. */ conversationReply?: string; note?: string }
-  | { ok: false; result: StageResult; checksFailed?: boolean; /** The evidence_valid record and the pack's scenario results, when the answer sent Evidence to run again. */ validity?: { recordId: string; before: Record<string, string> } };
+  | { ok: false; result: StageResult; checksFailed?: boolean; /** The evidence_valid record and the pack's scenario results, when the answer sent Evidence to run again. */ validity?: { recordId: string; before: Record<string, string> };
+      /** The fix is on the PR, and the stop only sends Evidence to run again: what the round pushed and answered, for the watch to count as done. */
+      pushed?: Extract<FixOutcome, { ok: true }> };
 
 const reasonOf = (result: StageResult): string => {
   const d = result.detail ?? {};
@@ -575,12 +577,12 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   };
   const valid = await judgeShip(deps, "evidence_valid", ship, task.repoPath);
   // Unsure whether the pack is still true: Evidence runs again, the safe side.
-  if (!valid.ok) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${valid.reason}, so Evidence runs again`, "head_moved") };
+  if (!valid.ok) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${valid.reason}, so Evidence runs again`, "head_moved") };
   let choice = valid.choice;
   let textNote: string | undefined;
   if (choice === "refresh_media") {
     // Honoured only when a scenario may have changed or a rendered surface did; otherwise it is read as refresh_text, and the note says so.
-    if (affected.length > 0 || touchesRenderedSurface(changedNames)) return { ok: false, ...(valid.recordId ? { validity: { recordId: valid.recordId, before: Object.fromEntries(knownScenarios.map((k) => [k.id, k.result])) } } : {}), result: escalated(`the fix is pushed (${after.slice(0, 7)}) and changes what the scenarios show: the browser runs again at the new head and Evidence re-makes the media`, "head_moved", { refresh: "media" }) };
+    if (affected.length > 0 || touchesRenderedSurface(changedNames)) return { ok: false, pushed: out, ...(valid.recordId ? { validity: { recordId: valid.recordId, before: Object.fromEntries(knownScenarios.map((k) => [k.id, k.result])) } } : {}), result: escalated(`the fix is pushed (${after.slice(0, 7)}) and changes what the scenarios show: the browser runs again at the new head and Evidence re-makes the media`, "head_moved", { refresh: "media" }) };
     choice = "refresh_text";
     textNote = "refresh_media was read as refresh_text: no scenario is affected and no rendered surface changed";
   }
@@ -589,13 +591,13 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
     const diff = await (deps.branchDiff ?? defaultBranchDiff(deps.git))(wt, task.repoPath).catch(() => null);
     const next = refreshPackText(pack, { sha: after, fix: { scope: input.scope, summary: input.threadSummary, at: new Date().toISOString() }, delta, diff, now: new Date().toISOString() });
     const { save, publish, store } = deps.evidence;
-    if (!save || !publish || !store) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); the Evidence Pack cannot be re-published from here, so Evidence runs again`, "head_moved") };
+    if (!save || !publish || !store) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); the Evidence Pack cannot be re-published from here, so Evidence runs again`, "head_moved") };
     const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.dirFor(id, pack.commitSha), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: task.id, repoPath: task.repoPath ?? null }, slug: input.slug, number: input.number, headSha: after, draft: false, pack: next, approved: false }).catch((error: unknown) => ({ published: false as const, reason: `re-publishing the Evidence Pack failed: ${messageOf(error)}` }));
-    if (!done.published) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${done.reason}, so Evidence runs again`, "head_moved") };
+    if (!done.published) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${done.reason}, so Evidence runs again`, "head_moved") };
     if (done.edited) await context.emit?.("evidence.edited", { ...done.edited }).catch(() => {});
     return { ...out, affected, ...(textNote ? { textNote } : {}) };
   }
   const stamped = await restampPack(deps, task.id, input.slug, input.number, pack, after, null, { repoPath: task.repoPath ?? null, emit: context.emit });
-  if (!stamped.ok) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${stamped.reason}, so Evidence runs again`, "head_moved") };
+  if (!stamped.ok) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${stamped.reason}, so Evidence runs again`, "head_moved") };
   return { ...out, affected };
 }
