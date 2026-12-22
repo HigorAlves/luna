@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket Sidebar</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* The ticket sidebar beside the board: one scroll, glance and act. The study's page uses the Plan study's type;
+   the window mock uses the system font, as the app does. Colours: StateInk, InspectorInk, WindowChrome. */
+:root {
+  --bg: #F3F3F1; --fg: #1A1B1E; --muted: #6A6C72; --line: #DCDCD8; --sheet: #FFFFFF; --chip: #ECECE8; --pick: #1A1B1E; --onpick: #FFFFFF;
+  --display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* StateInk: the same in both looks */
+  --s-working: #50ABFB; --s-approval: #D69715; --s-question: #15B9CC; --s-error: #FB7570; --s-finished: #14C37C; --s-ratelimit: #F38230; --s-idle: #A0A5AC;
+  /* The window (light) */
+  --w-page: #F6F6F5; --w-board: #EFEFED; --w-card: #FFFFFF; --w-raised: #FFFFFF; --w-hair: rgba(0,0,0,0.07); --w-ring: rgba(0,0,0,0.10);
+  --w-fg: #1D1D1F; --w-2: rgba(29,29,31,0.62); --w-3: rgba(29,29,31,0.40); --w-hover: rgba(0,0,0,0.04); --w-track: rgba(0,0,0,0.08);
+  --accent: #6E6AE8; --onaccent: #FFFFFF;
+  /* InspectorInk (light) */
+  --i-added: #0E7A4E; --i-removed: #A8322E; --i-question: #0B6F7B; --i-working: #1F5E99; --i-approval: #9A6A00; --i-line: #7A5200;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141517; --fg: #ECECEE; --muted: #96989E; --line: #2A2C30; --sheet: #1B1C1F; --chip: #25272B; --pick: #ECECEE; --onpick: #141517;
+  --w-page: #1E1F23; --w-board: #19191C; --w-card: #26272C; --w-raised: rgba(255,255,255,0.06); --w-hair: rgba(255,255,255,0.08); --w-ring: rgba(255,255,255,0.12);
+  --w-fg: #ECECEE; --w-2: rgba(236,236,238,0.62); --w-3: rgba(236,236,238,0.38); --w-hover: rgba(255,255,255,0.05); --w-track: rgba(255,255,255,0.10);
+  --accent: #8E8CF5; --onaccent: #FFFFFF;
+  --i-added: #5BD69C; --i-removed: #FF9C97; --i-question: #6AD9E6; --i-working: #8CC6FF; --i-approval: #F0BE52; --i-line: #F0BE52;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141517; --fg: #ECECEE; --muted: #96989E; --line: #2A2C30; --sheet: #1B1C1F; --chip: #25272B; --pick: #ECECEE; --onpick: #141517;
+  --w-page: #1E1F23; --w-board: #19191C; --w-card: #26272C; --w-raised: rgba(255,255,255,0.06); --w-hair: rgba(255,255,255,0.08); --w-ring: rgba(255,255,255,0.12);
+  --w-fg: #ECECEE; --w-2: rgba(236,236,238,0.62); --w-3: rgba(236,236,238,0.38); --w-hover: rgba(255,255,255,0.05); --w-track: rgba(255,255,255,0.10);
+  --accent: #8E8CF5; --onaccent: #FFFFFF;
+  --i-added: #5BD69C; --i-removed: #FF9C97; --i-question: #6AD9E6; --i-working: #8CC6FF; --i-approval: #F0BE52; --i-line: #F0BE52;
+  color-scheme: dark }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.55; padding: 40px 16px 80px; }
+main { max-width: 1240px; margin: 0 auto; display: grid; gap: 48px; }
+section { min-width: 0; }
+h1 { font-family: var(--display); font-size: clamp(30px, 5vw, 46px); line-height: 1.05; margin: 0; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance; }
+h2 { font-family: var(--display); font-size: 24px; line-height: 1.15; margin: 0 0 12px; font-weight: 700; }
+p { margin: 0 0 12px; max-width: 72ch; }
+a { color: var(--accent); }
+.eyebrow { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+.lede { font-size: 18px; color: var(--muted); max-width: 68ch; margin-top: 14px; }
+code { font-family: var(--mono); font-size: 12.5px; }
+ul { padding-left: 20px; margin: 0 0 12px; } li { margin-bottom: 6px; max-width: 76ch; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.tablewrap { overflow-x: auto; } .tablewrap table { min-width: 760px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px 32px; }
+.refs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.ref { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--sheet); min-width: 0; }
+.ref b { display: block; font-size: 14px; margin-bottom: 4px; }
+.ref p { font-size: 13.5px; margin: 0; color: var(--muted); }
+.note { border-left: 3px solid var(--s-approval); padding: 2px 0 2px 14px; color: var(--muted); max-width: 72ch; }
+
+/* Controls */
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 16px; }
+.controls label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-right: 6px; }
+.seg { display: inline-flex; background: var(--chip); border-radius: 999px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--fg); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--pick); color: var(--onpick); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.caption { font-size: 14px; color: var(--muted); margin-top: 14px; max-width: 92ch; }
+.caption b { color: var(--fg); }
+
+/* The window mock */
+.frame { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 24px 16px; overflow-x: auto; }
+.win { --side: 460px; margin: 0 auto; width: calc(560px + var(--side)); height: 860px; display: grid; grid-template-columns: 1fr var(--side);
+  background: var(--w-page); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 18px 50px rgba(0,0,0,0.18); overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; color: var(--w-fg); font-size: 12.5px; line-height: 1.35;
+  -webkit-font-smoothing: antialiased; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* The board behind: faint, only to place the sidebar */
+.board { background: var(--w-board); border-right: 1px solid var(--w-hair); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.bband { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 76px; height: 44px; border-bottom: 1px solid var(--w-hair); position: relative; }
+.bband::before { content: ""; position: absolute; left: 14px; top: 16px; width: 52px; height: 12px;
+  background: radial-gradient(circle at 6px 6px, #FF5F57 5.5px, transparent 6px), radial-gradient(circle at 26px 6px, #FEBC2E 5.5px, transparent 6px), radial-gradient(circle at 46px 6px, #28C840 5.5px, transparent 6px); }
+.bband b { font-size: 13px; } .bband span { font-size: 11px; color: var(--w-2); }
+.cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 12px; opacity: 0.55; flex: 1; min-height: 0; }
+.bcol h5 { margin: 0 0 8px; font-size: 11px; color: var(--w-2); font-weight: 600; display: flex; gap: 6px; }
+.bcard { background: var(--w-card); border: 1px solid var(--w-hair); border-radius: 8px; padding: 8px 9px; margin-bottom: 8px; }
+.bcard .id { font-size: 10px; color: var(--w-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-weight: 600; }
+.bcard .tt { font-size: 11.5px; font-weight: 600; margin-top: 2px; }
+.bcard .ln { font-size: 10.5px; color: var(--w-2); margin-top: 3px; }
+.bcard.sel { outline: 2px solid var(--accent); outline-offset: -1px; opacity: 1; }
+.bcard.wait { box-shadow: inset 0 0 0 1.5px var(--s-approval); }
+
+/* The sidebar */
+.sb { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--w-page); }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.head { padding: 13px 16px 4px; }
+.idrow { display: flex; align-items: center; gap: 7px; height: 22px; font-size: 11px; color: var(--w-2); white-space: nowrap; min-width: 0; }
+.idrow .id { color: var(--w-fg); font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.pdot { width: 6px; height: 6px; border-radius: 50%; background: #7C6CF0; flex: none; }
+.stackpill { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: var(--w-raised); border: 1px solid var(--w-hair); color: var(--w-2); }
+.idrow .sp { flex: 1; }
+.ibtn { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--w-2); cursor: default; flex: none; }
+.ibtn:hover { background: var(--w-hover); color: var(--w-fg); }
+.title { font-size: 16px; font-weight: 700; line-height: 1.25; margin: 6px 0 0; letter-spacing: -0.005em; }
+
+.card { margin: 12px 12px 0; padding: 11px 14px 12px; border-radius: 10px; background: var(--w-raised); border: 1px solid var(--w-ring); }
+.card.waits { border: 1.5px solid var(--s-approval); background: color-mix(in srgb, var(--s-approval) 5%, var(--w-raised)); }
+.ctop { display: flex; align-items: center; gap: 7px; }
+.ctop svg { flex: none; }
+.brow { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctop .sp { flex: 1; }
+.when { font-size: 11px; color: var(--w-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.clock { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.clock.warn { color: var(--i-approval); background: color-mix(in srgb, var(--s-approval) 15%, transparent); }
+.clock.bad { color: var(--i-removed); background: color-mix(in srgb, var(--s-error) 15%, transparent); }
+.headline { font-size: 13px; font-weight: 600; margin-top: 7px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cbody { font-size: 12.5px; color: var(--w-2); margin-top: 4px; }
+.cbody .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cbody .clamp.open { display: block; }
+.readall { font-size: 11.5px; color: var(--accent); cursor: pointer; background: none; border: 0; padding: 0; font: inherit; font-size: 11.5px; margin-top: 2px; }
+.second { font-size: 11.5px; color: var(--w-2); margin-top: 6px; }
+.rec { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; font-size: 11.5px; padding: 3px 8px; border-radius: 7px; background: color-mix(in srgb, var(--s-question) 12%, transparent); color: var(--i-question); }
+.offline { display: flex; gap: 7px; align-items: flex-start; font-size: 11.5px; color: var(--i-approval); padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--w-hair); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.chip { font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+.chip.warn { color: var(--i-approval); background: color-mix(in srgb, var(--s-approval) 15%, transparent); }
+.chip.bad { color: var(--i-removed); background: color-mix(in srgb, var(--s-error) 14%, transparent); }
+.btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 11px; }
+.leadline { margin-top: 6px; } .leadline .b.link { height: 20px; font-size: 12px; gap: 4px; }
+.b { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 500; white-space: nowrap;
+  background: var(--w-raised); border: 1px solid var(--w-ring); color: var(--w-fg); cursor: default; }
+.b:hover { background: var(--w-hover); }
+.b.primary { background: var(--accent); border-color: transparent; color: var(--onaccent); }
+.b.danger { color: var(--i-removed); }
+.b.link { background: none; border: 0; color: var(--accent); padding: 0 2px; }
+.b[aria-disabled="true"] { opacity: 0.45; }
+.kc { font-size: 10px; font-family: ui-monospace, "SF Mono", Menlo, monospace; border: 1px solid var(--w-ring); border-radius: 4px; padding: 0 4px; line-height: 15px; color: var(--w-2); }
+.b.primary .kc { border-color: rgba(255,255,255,0.45); color: rgba(255,255,255,0.9); }
+.answer { margin-top: 9px; display: flex; gap: 6px; }
+.answer .field { flex: 1; height: 28px; border-radius: 7px; border: 1px solid var(--w-ring); background: var(--w-card); font-size: 12px; color: var(--w-3); display: flex; align-items: center; padding: 0 9px; }
+
+.strip { padding: 14px 16px 4px; cursor: default; }
+.segs { display: flex; gap: 3px; }
+.segs .g { display: flex; gap: 3px; flex: 3; min-width: 0; } .segs .g.two { flex: 2; }
+.segs .g + .g { margin-left: 6px; }
+.seg8 { flex: 1; min-width: 0; }
+.seg8 i { display: block; height: 4px; border-radius: 2px; background: var(--w-track); }
+.seg8.done i { background: color-mix(in srgb, var(--w-fg) 38%, transparent); }
+.seg8.skip i { background: transparent; border-top: 1px solid var(--w-ring); height: 1px; margin-top: 1.5px; }
+.seg8.next i { background: transparent; border: 1px dashed var(--w-ring); height: 4px; }
+.seg8 > span { display: block; font-size: 9.5px; color: var(--w-3); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg8.now span { font-weight: 700; }
+.seg8 .back { font-size: 9px; margin-left: 2px; }
+.narrow .seg8 > span { visibility: hidden; }
+.narrow .seg8.now > span { visibility: visible; overflow: visible; }
+.sub { font-size: 11.5px; color: var(--w-2); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub b { color: var(--w-fg); font-weight: 600; }
+
+.sec { padding: 10px 8px 2px; }
+.sech { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 8px 4px; }
+.sech h6 { margin: 0; font-size: 12px; font-weight: 600; opacity: 0.85; }
+.sech a { font-size: 11.5px; color: var(--accent); text-decoration: none; cursor: default; }
+.row { display: grid; grid-template-columns: 16px 76px minmax(0, 1fr) auto 12px; align-items: center; column-gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: 7px; cursor: default; }
+.row:hover { background: var(--w-hover); }
+.row .ic { color: var(--w-2); display: grid; place-items: center; }
+.row .k { font-size: 12px; color: var(--w-2); white-space: nowrap; }
+.row .v { font-size: 12.5px; min-width: 0; }
+.row .v .l1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .v .l2 { font-size: 11px; color: var(--w-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .chev { color: var(--w-3); }
+.tone-good { color: var(--i-added); } .tone-warn { color: var(--i-approval); } .tone-bad { color: var(--i-removed); }
+.meter { width: 46px; height: 4px; border-radius: 2px; background: var(--w-track); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--w-fg) 45%, transparent); }
+.meter.good i { background: var(--s-finished); } .meter.bad i { background: var(--s-error); } .meter.warn i { background: var(--s-approval); }
+.prop { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; column-gap: 8px; min-height: 28px; padding: 3px 8px; border-radius: 7px; cursor: default; }
+.prop:hover { background: var(--w-hover); }
+.prop .k { font-size: 12px; color: var(--w-2); }
+.prop .v { font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.prop .v .ro { color: var(--w-2); }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--w-raised); border: 1px solid var(--w-hair); }
+.tag.sug { border-style: dashed; color: var(--w-2); background: transparent; }
+.sugg { font-size: 11px; color: var(--i-working); }
+.prio { display: inline-flex; gap: 1.5px; align-items: flex-end; height: 10px; margin-right: 2px; }
+.prio i { width: 2.5px; background: currentColor; border-radius: 1px; }
+.prio i.off { opacity: 0.22; }
+.addline { font-size: 12px; color: var(--w-3); padding: 6px 8px 2px; display: flex; gap: 8px; flex-wrap: wrap; }
+.addline span { color: var(--w-2); cursor: default; } .addline span:hover { color: var(--accent); }
+.act { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 5px 8px; }
+.av { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 8.5px; font-weight: 700; color: #fff; }
+.act .t { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--w-2); }
+.act .t b { color: var(--w-fg); font-weight: 600; }
+.act .t.back { color: var(--i-removed); }
+.act .tm { font-size: 11px; color: var(--w-3); font-variant-numeric: tabular-nums; }
+.gap { height: 14px; }
+.foot { border-top: 1px solid var(--w-hair); padding: 10px 16px; }
+.cbox { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--w-raised); border: 1px solid var(--w-ring); font-size: 12px; color: var(--w-3); }
+.cbox .sp { flex: 1; }
+.dim .rows-dim { opacity: 0.55; }
+/* Under 360 pt: no row glyphs, a shorter label, a short meter, and a value that may take two lines */
+.tight .row { grid-template-columns: 64px minmax(0, 1fr) auto 10px; }
+.tight .row .ic { display: none; }
+.tight .row .v .l1 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tight .meter { width: 28px; }
+.tight .prop { grid-template-columns: 72px minmax(0, 1fr); }
+.tight .card { margin-inline: 10px; padding-inline: 12px; }
+</style>
+</head>
+<body>
+<main>
+<section>
+  <div class="eyebrow">Luna · window · board · study</div>
+  <h1>The ticket sidebar: one scroll, glance and act</h1>
+  <p class="lede">Beside the board, the sidebar answers three things before you scroll: what is happening, what it needs from you, and how far it is. You act there. The deep views (Plan, Runs, Changes, Timeline) stay on the full page, and every row opens the page on its tab.</p>
+</section>
+
+<section aria-label="The sidebar">
+  <div class="controls">
+    <div><label>State</label><span class="seg" id="states" role="group" aria-label="Ticket state"></span></div>
+  </div>
+  <div class="controls">
+    <div><label>Width</label><span class="seg" id="widths" role="group" aria-label="Sidebar width"></span></div>
+    <div><label>Look</label><span class="seg" id="looks" role="group" aria-label="Light or dark"></span></div>
+  </div>
+  <div class="frame"><div class="win" id="win">
+    <div class="board" aria-hidden="true">
+      <div class="bband"><b>Everything</b><span>42 open · 2 agents working</span></div>
+      <div class="cols3" id="boardcols"></div>
+    </div>
+    <aside class="sb" id="sb" aria-label="Ticket sidebar"></aside>
+  </div></div>
+  <p class="caption" id="caption"></p>
+</section>
+
+<section>
+  <h2>What changes from today's sidebar</h2>
+  <div class="cols">
+    <div>
+      <ul>
+        <li><b>No tabs.</b> Six tabs in a 360–460 pt column cut their labels. Now there is one scroll. Plan, Runs, Changes and Timeline open the full page on that tab.</li>
+        <li><b>The status card leads.</b> It says what happens now, who it waits on and for how long, and holds the same buttons as the page's decision bar. You approve, retry or ship without leaving the board.</li>
+        <li><b>Nothing shows twice.</b> Stage is the strip, the project is in the header, and the PR, spend and Jira are rows. Properties hold only what you edit.</li>
+      </ul>
+    </div>
+    <div>
+      <ul>
+        <li><b>Counts, not walls.</b> 40 criteria become "23 of 40" with a meter. The list is one click away, on the page.</li>
+        <li><b>The PR in one line.</b> Checks, threads and the review answer, with a tone. A failing check names itself under it.</li>
+        <li><b>The stack is visible.</b> "2 of 3" in the header and a Stack row: parent → this → child.</li>
+        <li><b>Empty fields fold.</b> "Add Due · Planned · Labels" is one quiet line, not three empty chips.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>The rules</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Part</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td>Status card</td><td>The first that matches shows: not made, hold, stopped, a gate's question, in a session, watching, queued, working, done, draft. The amber ring only when it waits on you. The state colour is on the glyph and eyebrow only. At most 3 buttons, primary last, each with its key.</td></tr>
+      <tr><td>Opens the page</td><td>Two or more questions, a plan's full review, a review to post, and a design with open findings. A single question gets an answer field in the card.</td></tr>
+      <tr><td>Stage strip</td><td>8 segments in 3 groups (Planning, Make, Ship). Done neutral, now in the card's colour, next dashed, skipped as a hairline, "↩1" where it went back. All labels from 440 pt; narrower, only the current one. The tooltip has each stage's time; a click opens Timeline.</td></tr>
+      <tr><td>Status rows</td><td>Only rows with something true, in a fixed order: Pull request, Criteria, Evidence, Changes, Plan, Subtasks, Stack, Parts, Spent, Clocks (amber or red only), Jira. Tone: green good, amber warn, red bad. Each chevron opens the page on its tab.</td></tr>
+      <tr><td>Properties</td><td>Priority, Estimate (triage's suggestion inline), Due, Planned, Labels (suggested ones dashed), Kind · Type, Engine, Branch. Empty editable fields fold into the Add line.</td></tr>
+      <tr><td>Activity</td><td>The last 4 entries, one line each. All opens the page's Activity. The comment box stays pinned.</td></tr>
+      <tr><td>Offline</td><td>What was read stays. One line in the card says when, and every button is off with the reason.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Every name, ticket and number in this study is made up.</p>
+</section>
+
+<section>
+  <h2>References</h2>
+  <div class="refs">
+    <div class="ref"><b><a href="https://mobbin.com/screens/43724524-d851-43d4-8272-721c43f8f032">Graphite · pull request</a></b><p>A rail of status cards (open, ready to merge, checks, approvals) and the PR's stack drawn as a line. Taken: the status rows and the Stack row.</p></div>
+    <div class="ref"><b><a href="https://mobbin.com/screens/411620e7-9ff6-4062-934b-9d0d31784174">Railway · failed deploy</a></b><p>The failure, its diagnosis and the fix buttons in one card. Taken: Stopped's card, reason first, then Retry.</p></div>
+    <div class="ref"><b><a href="https://mobbin.com/screens/cbeea523-ac61-492f-b65f-2d715ab9be54">Mercury · reimbursement</a></b><p>Approve and Decline right under the status, in the side panel. Taken: decisions in the status card.</p></div>
+    <div class="ref"><b><a href="https://mobbin.com/screens/dd29535f-34aa-4279-82fc-76e11059f596">Laravel Cloud · deployment</a></b><p>Steps with status and time. Taken: the stage strip's done, now and next, and time in the tooltip.</p></div>
+    <div class="ref"><b><a href="https://mobbin.com/screens/c99e107b-7eb4-4b38-91f7-f6ba4ea9a6d6">Devin · test run</a></b><p>"8 passed 0 failed" over the scenarios. Taken: Evidence as one count with a tone.</p></div>
+    <div class="ref"><b><a href="https://mobbin.com/screens/8362ff41-9758-4bdf-b473-d3073fec759a">Plane · work item</a></b><p>One column of properties, quiet when empty. Taken: the Properties list and the Add line.</p></div>
+  </div>
+</section>
+</main>
+
+<script>
+// ---- Icons: SF Symbol stand-ins, stroke = currentColor ----
+const I = {
+  expand: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5l-4.5 4.5M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
+  close: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>',
+  chev: '<svg width="8" height="11" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1.5 6.5 6 2 10.5"/></svg>',
+  working: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 1.8a6.2 6.2 0 1 1-6.2 6.2" /></svg>',
+  hourglass: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.8h8M4 14.2h8M5 1.8c0 3.4 6 3.6 6 6.2s-6 2.8-6 6.2M11 1.8c0 3.4-6 3.6-6 6.2s6 2.8 6 6.2"/></svg>',
+  stop: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.8 14.8 13.8H1.2Z"/><path d="M8 6.2v3.6M8 11.6v.4" stroke-linecap="round"/></svg>',
+  eye: '<svg width="14" height="13" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.2 7S4 1.8 9 1.8 16.8 7 16.8 7 14 12.2 9 12.2 1.2 7 1.2 7Z"/><circle cx="9" cy="7" r="2.3"/></svg>',
+  check: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.4"/><path d="M5.2 8.2 7.2 10.2 10.9 6"/></svg>',
+  question: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.4"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.6.3-.8.7-.8 1.3M8 11.4v.3"/></svg>',
+  cloud: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 12.5h7a3 3 0 0 0 .3-6 4 4 0 0 0-7.6-.9A3.4 3.4 0 0 0 4.5 12.5ZM2 2l12 12"/></svg>',
+  pr: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.5M9 3 7.3 4.5 9 6"/></svg>',
+  list: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l1.2 1.2L5.4 3M2 10l1.2 1.2L5.4 9M7.5 4.2H14M7.5 10.2H14"/></svg>',
+  photo: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.8" y="3" width="12.4" height="10" rx="2"/><path d="M2 11.2 5.6 7.8l3 2.6 2-1.6 3.4 2.8"/><circle cx="10.8" cy="6" r="1"/></svg>',
+  diff: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 2.5v5M2.5 5h5M2.5 12.5h5M9.5 3h4M9.5 8h4M9.5 13h4" /></svg>',
+  doc: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3.5 1.8h6l3 3v9.4h-9Z"/><path d="M9.5 1.8v3h3M5.6 8.2h4.8M5.6 10.8h4.8" stroke-linecap="round"/></svg>',
+  stack: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8.2 8 11.2l6-3M2 11.2l6 3 6-3"/></svg>',
+  dollar: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.4"/><path d="M9.9 5.7c-.4-.6-1.1-.9-1.9-.9-1 0-1.9.5-1.9 1.4 0 2 3.9 1 3.9 3.1 0 .9-.9 1.5-2 1.5-.9 0-1.6-.4-2-1M8 3.6v1.2M8 11v1.3"/></svg>',
+  clock: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.4V8l2.4 1.6"/></svg>',
+  jira: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.6 14.4 8 8 14.4 1.6 8Z"/><path d="M8 5.4 10.6 8 8 10.6 5.4 8Z"/></svg>',
+  sub: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5.2 8.2 7.1 10 10.8 6"/></svg>',
+  ret: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3v4.5a2 2 0 0 1-2 2H3M6 6.5 3 9.5l3 3"/></svg>',
+};
+
+// ---- Sample tickets (all invented) ----
+const STAGES = ["Intake", "Triage", "Plan", "Build", "Verify", "Evidence", "Ship", "Done"];
+const INK = { working: "--s-working", approval: "--s-approval", question: "--s-question", error: "--s-error", finished: "--s-finished", ratelimit: "--s-ratelimit", idle: "--s-idle" };
+const TEXT = { working: "--i-working", approval: "--i-approval", question: "--i-question", error: "--i-removed", finished: "--i-added", ratelimit: "--i-approval", idle: "--w-2" };
+const AV = { You: "#6E6AE8", Harness: "#5F6670", "Claude Code": "#C8743B", Codex: "#3E8E7E", Reviewer: "#8A63C8", Triage: "#5F6670" };
+
+const BASE_PROPS = {
+  prio: 3, estimate: "3h", spent: "1h 40m so far", labels: ["backend", "hooks"], kind: "Feature · Backend",
+  engine: "Opus 5.5 · High", branch: "luna/45-hook-state", add: ["Due", "Planned"],
+};
+
+const S = {
+  working: {
+    label: "Working", id: "LUNA-45", project: "acme/api", title: "Hook state hardening",
+    card: { ink: "working", glyph: "working", brow: "Working · Build", when: "for 18m",
+      headline: "Running the hook tests", second: "Claude Code · Opus 5.5 · 40s ago",
+      buttons: [{ t: "Open the session" }, { t: "Stop", k: "X", danger: true }] },
+    strip: { now: 3, sub: "<b>Build · 3 of 5</b> · Wire the retry store" },
+    rows: [
+      { ic: "list", k: "Criteria", v: "9 of 14", meter: 9/14 },
+      { ic: "diff", k: "Changes", v: '<span class="tone-good">+412</span> <span class="tone-bad">−88</span> · 14 files' },
+      { ic: "doc", k: "Plan", v: "v2 · 5 steps · approved", tone: "good" },
+      { ic: "dollar", k: "Spent", v: "$4.80 of $20 · 23 runs", meter: 4.8/20 },
+      { ic: "jira", k: "Jira", v: "PLAT-214 · In Progress" },
+    ],
+    props: BASE_PROPS,
+    activity: [
+      { who: "Claude Code", t: "finished phase 2 of 5", tm: "12m" },
+      { who: "You", t: "approved the plan, v2", tm: "1h" },
+      { who: "Harness", t: "wrote the plan, v2", tm: "1h" },
+      { who: "You", t: "commented: Keep the old hook path working", tm: "2h" },
+    ],
+    caption: "<b>Working.</b> The card says what the agent does now and how long it has run. Open the session is there when it runs on this Mac; Stop asks first. The strip names the build step. No ring: nothing waits on you.",
+  },
+  waiting: {
+    label: "Waiting on you", id: "LUNA-52", project: "acme/api", title: "Webhook retry backoff",
+    card: { ink: "approval", glyph: "hourglass", brow: "Plan approval", waits: true, clock: { t: "52m of 1h", tone: "warn" },
+      headline: "Approve the plan?",
+      body: "Retry failed deliveries with exponential backoff, capped at 6 tries. After the last try, the delivery goes to the dead-letter queue, and the sender sees it in the dashboard with the last error and the next step. The old fixed 30-second retry goes away.",
+      second: "5 steps · risk medium · 1 criterion has no scenario",
+      lead: { t: "Review the plan", link: true },
+      buttons: [{ t: "Reject…", k: "N" }, { t: "Send back…", k: "r" }, { t: "Approve…", k: "a", primary: true }] },
+    strip: { now: 2, sub: "<b>Plan</b> · waiting on you since 13:20" },
+    rows: [
+      { ic: "list", k: "Criteria", v: "6 · 1 has no scenario", tone: "warn" },
+      { ic: "doc", k: "Plan", v: "v1 · 5 steps · risk medium", tone: "warn" },
+      { ic: "dollar", k: "Spent", v: "$1.10 · 4 runs" },
+      { ic: "jira", k: "Jira", v: "PLAT-220 · To Do" },
+    ],
+    props: { prio: 4, estimateSug: "3h", labelsSug: ["backend", "webhooks"], kind: "Feature", add: ["Due", "Planned"] },
+    activity: [
+      { who: "Harness", t: "wrote the plan, v1", tm: "52m" },
+      { who: "Triage", t: "set the priority to Urgent", tm: "1h" },
+      { who: "You", t: "made it from PLAT-220", tm: "1h" },
+    ],
+    caption: "<b>Waiting on you.</b> The amber ring and the gate's clock (amber past 80 %) say it is yours. Read all opens the brief in place; Review the plan opens the page's Review tab. Approve, Send back and Reject are the page's own buttons and keys, and each asks first.",
+  },
+  stopped: {
+    label: "Stopped", id: "LUNA-38", project: "acme/billing", title: "Split the billing worker",
+    card: { ink: "error", glyph: "stop", brow: "Stopped", waits: true, when: "2h",
+      headline: "The tests are flaky",
+      body: "test_retry_window passed 3 of 5 runs on the same commit. The Harness can't tell a real failure from a timing one, so it stopped before Verify judged the change.",
+      second: "82 % sure · the escalation check · Retry goes back to Verify",
+      buttons: [{ t: "Send back…", k: "r" }, { t: "Retry…", k: "a", primary: true }] },
+    strip: { now: 4, back: { 4: 1 }, sub: "<b>Verify</b> · went back once · stopped 2h ago" },
+    rows: [
+      { ic: "list", k: "Criteria", v: "11 of 14 · 1 failing", tone: "bad", meter: 11/14, mtone: "bad" },
+      { ic: "photo", k: "Evidence", v: "52 of 54 passed", tone: "bad" },
+      { ic: "diff", k: "Changes", v: '<span class="tone-good">+1,204</span> <span class="tone-bad">−380</span> · 22 files' },
+      { ic: "dollar", k: "Spent", v: "$9.40 of $20 · 61 runs", meter: 9.4/20 },
+      { ic: "clock", k: "Clock", v: "In Verify 5h 10m of 4h", tone: "bad" },
+    ],
+    props: { prio: 3, estimate: "5h", spent: "6h 20m so far", labels: ["billing"], kind: "Refactor · Backend", engine: "GPT-5 · High", branch: "luna/38-billing-split", add: ["Due", "Planned"] },
+    activity: [
+      { who: "Harness", t: "stopped it: the tests are flaky", tm: "2h", back: true },
+      { who: "Harness", t: "ran the checks again, 3 of 5 passed", tm: "2h" },
+      { who: "Codex", t: "pushed 3 commits", tm: "3h" },
+      { who: "Harness", t: "sent it back to Build: 1 criterion failed", tm: "5h", back: true },
+    ],
+    caption: "<b>Stopped.</b> The reason comes first, in the machine's words, then how sure it is and where Retry resumes. The strip marks Verify in red and shows it went back once. The rows that failed are red.",
+  },
+  watching: {
+    label: "Watching the PR", id: "LUNA-61", project: "acme/api", title: "Audit log export", stack: "2 of 3",
+    card: { ink: "working", glyph: "eye", brow: "Watching the PR", when: "since 14m",
+      headline: "Waiting for 2 checks",
+      second: "A reviewer asked for changes · 2 threads open",
+      chips: [{ t: "Changes asked", tone: "warn" }],
+      buttons: [{ t: "Open the PR", k: "O" }, { t: "Look again", k: "r" }] },
+    strip: { now: 6, sub: "<b>Ship</b> · watching the pull request" },
+    rows: [
+      { ic: "pr", k: "Pull request", v: "#1010 · 12 of 14 checks", l2: "2 threads open · lint-and-test is running", tone: "warn" },
+      { ic: "list", k: "Criteria", v: "8 of 8", tone: "good", meter: 1, mtone: "good" },
+      { ic: "photo", k: "Evidence", v: "85 of 85 passed · 6 captures", tone: "good" },
+      { ic: "stack", k: "Stack", v: "LUNA-58 → <b>this</b> → LUNA-63" },
+      { ic: "dollar", k: "Spent", v: "$14.20 of $25 · 133 runs", meter: 14.2/25 },
+      { ic: "jira", k: "Jira", v: "PLAT-230 · In Review" },
+    ],
+    props: { prio: 2, estimate: "4h", spent: "4h 10m so far", labels: ["audit"], kind: "Feature · Backend", engine: "Opus 5.5 · High", branch: "luna/61-audit-export", add: ["Due", "Planned"] },
+    activity: [
+      { who: "Harness", t: "answered 2 review comments", tm: "14m" },
+      { who: "Harness", t: "pushed a fix · a1b2c3d", tm: "16m" },
+      { who: "Reviewer", t: "asked for changes", tm: "40m", back: true },
+      { who: "Harness", t: "opened #1010", tm: "3h" },
+    ],
+    caption: "<b>Watching the PR.</b> A PR that needs work is a chip, never the amber ring: nothing waits on you yet. The Pull request row holds checks, threads and the failing or running check. The stack shows in the header (2 of 3) and as a row.",
+  },
+  done: {
+    label: "Done", id: "LUNA-29", project: "acme/api", title: "Webhook signature check",
+    card: { ink: "finished", glyph: "check", brow: "Merged", when: "3h ago",
+      headline: "Merged as #998 into main",
+      second: "Took 2d 4h · 1d 2h of it waiting on you" },
+    strip: { now: 7, sub: "<b>Done</b> · merged 3h ago" },
+    rows: [
+      { ic: "pr", k: "Pull request", v: "#998 · merged", tone: "good" },
+      { ic: "list", k: "Criteria", v: "5 of 5", tone: "good", meter: 1, mtone: "good" },
+      { ic: "photo", k: "Evidence", v: "40 of 40 passed", tone: "good" },
+      { ic: "dollar", k: "Spent", v: "$6.35 · 38 runs" },
+      { ic: "jira", k: "Jira", v: "PLAT-201 · Done" },
+    ],
+    props: { prio: 2, estimate: "2h", spent: "2h 15m", labels: ["security"], kind: "Feature · Backend", engine: "Opus 5.5 · Medium", branch: "luna/29-signature" },
+    activity: [
+      { who: "Harness", t: "merged #998", tm: "3h" },
+      { who: "You", t: "approved the ship", tm: "3h" },
+      { who: "Harness", t: "published the evidence", tm: "5h" },
+    ],
+    caption: "<b>Done.</b> No buttons. The card says how it ended and how long it took, with the part that waited on you. The rows keep what it shipped.",
+  },
+  questions: {
+    label: "Questions", id: "LUNA-70", project: "acme/api", title: "Rate limits per API key",
+    card: { ink: "question", glyph: "question", brow: "Questions", waits: true, clock: { t: "12m of 1h" },
+      headline: "Answer 3 questions",
+      body: "Should the limit count requests per key, or per key and route?",
+      rec: "Suggested: per key and route",
+      second: "+2 more questions",
+      buttons: [{ t: "Post at the source", k: "p" }, { t: "Answer all", k: "↩", primary: true }] },
+    strip: { now: 1, sub: "<b>Triage</b> · 3 questions for you" },
+    rows: [
+      { ic: "dollar", k: "Spent", v: "$0.40 · 2 runs" },
+      { ic: "jira", k: "Jira", v: "PLAT-240 · To Do" },
+    ],
+    props: { prio: 2, kind: "Feature", add: ["Estimate", "Due", "Planned", "Labels"] },
+    activity: [
+      { who: "Triage", t: "asked 3 questions", tm: "12m" },
+      { who: "You", t: "made it from PLAT-240", tm: "20m" },
+    ],
+    caption: "<b>Questions.</b> The first question shows with triage's suggestion. Three questions are a form, so Answer all opens the page's Question tab. With one question, the card has an answer field and Send instead.",
+    single: false,
+  },
+  offline: {
+    label: "Offline", id: "LUNA-45", project: "acme/api", title: "Hook state hardening", offline: true,
+    card: { ink: "working", glyph: "working", brow: "Working · Build", when: "for 18m",
+      headline: "Running the hook tests", second: "Claude Code · Opus 5.5 · as last read",
+      buttons: [{ t: "Open the session", off: true }, { t: "Stop", k: "X", danger: true, off: true }] },
+    strip: { now: 3, sub: "<b>Build · 3 of 5</b> · Wire the retry store" },
+    rows: [
+      { ic: "list", k: "Criteria", v: "9 of 14", meter: 9/14 },
+      { ic: "diff", k: "Changes", v: '<span class="tone-good">+412</span> <span class="tone-bad">−88</span> · 14 files' },
+      { ic: "doc", k: "Plan", v: "v2 · 5 steps · approved", tone: "good" },
+      { ic: "dollar", k: "Spent", v: "$4.80 of $20 · 23 runs", meter: 4.8/20 },
+    ],
+    props: BASE_PROPS,
+    activity: [
+      { who: "Claude Code", t: "finished phase 2 of 5", tm: "12m" },
+      { who: "You", t: "approved the plan, v2", tm: "1h" },
+    ],
+    caption: "<b>Offline.</b> What was read stays on screen. One line says the Harness can't be reached and when Luna last read it. Every button is off and says why; the comment box waits.",
+  },
+};
+
+// ---- Rendering ----
+const esc = (s) => s; // sample text is ours, written above
+const v = (name) => `var(${name})`;
+
+function card(c, offline) {
+  const ink = v(INK[c.ink]), txt = v(TEXT[c.ink]);
+  const glyph = `<span style="color:${ink}">${I[c.glyph]}</span>`;
+  const time = c.clock ? `<span class="clock ${c.clock.tone || ""}" title="The gate's clock: amber from 80 %, red past it">${c.clock.t}</span>` : (c.when ? `<span class="when">${c.when}</span>` : "");
+  const off = offline ? `<div class="offline">${I.cloud}<span>Can't reach the Harness · last read 5m ago. Buttons come back when it answers.</span></div>` : "";
+  const body = c.body ? `<div class="cbody"><div class="clamp" id="clamp">${esc(c.body)}</div>${c.body.length > 150 ? '<button class="readall" id="readall">Read all</button>' : ""}</div>` : "";
+  const rec = c.rec ? `<div class="rec">${I.check}${c.rec}</div>` : "";
+  const second = c.second ? `<div class="second">${c.second}</div>` : "";
+  const chips = c.chips ? `<div class="chips">${c.chips.map(x => `<span class="chip ${x.tone}">${x.t}</span>`).join("")}</div>` : "";
+  const lead = c.lead ? `<div class="leadline"><span class="b link">${c.lead.t} ${I.chev}</span></div>` : "";
+  const btns = (c.buttons || []).map(b => `<span class="b ${b.primary ? "primary" : ""} ${b.danger ? "danger" : ""}" ${b.off || offline ? 'aria-disabled="true" title="Off: the Harness can\'t be reached"' : ""}>${b.t}${b.k ? `<span class="kc">${b.k}</span>` : ""}</span>`).join("");
+  const row = btns ? `<div class="btns">${btns}</div>` : "";
+  return `<div class="card ${c.waits ? "waits" : ""}">${off}
+    <div class="ctop">${glyph}<span class="brow" style="color:${txt}">${c.brow}</span><span class="sp"></span>${time}</div>
+    <div class="headline">${c.headline}</div>${body}${rec}${second}${chips}${lead}${row}</div>`;
+}
+
+function strip(st, ink, narrow) {
+  const groups = [[0, 1, 2], [3, 4, 5], [6, 7]];
+  const seg = (i) => {
+    const cls = i < st.now ? "done" : i === st.now ? "now" : "next";
+    const back = st.back && st.back[i] ? `<span class="back">↩${st.back[i]}</span>` : "";
+    const bar = i === st.now ? `<i style="background:${v(INK[ink])}"></i>` : "<i></i>";
+    const lab = `<span style="${i === st.now ? `color:${v(TEXT[ink])}` : ""}">${STAGES[i]}${back}</span>`;
+    const tip = i < st.now ? `${STAGES[i]}: done` : i === st.now ? `${STAGES[i]}: now` : `${STAGES[i]}: next`;
+    return `<div class="seg8 ${cls}" title="${tip}">${bar}${lab}</div>`;
+  };
+  return `<div class="strip ${narrow ? "narrow" : ""}" title="Opens the Timeline on the page">
+    <div class="segs">${groups.map((g, gi) => `<div class="g ${gi === 2 ? "two" : ""}">${g.map(seg).join("")}</div>`).join("")}</div>
+    <div class="sub">${st.sub}</div></div>`;
+}
+
+function rows(list) {
+  return `<div class="sec rows-dim">${list.map(r => {
+    const tone = r.tone ? `tone-${r.tone}` : "";
+    const meter = r.meter != null ? `<span class="meter ${r.mtone || ""}"><i style="width:${Math.round(r.meter * 100)}%"></i></span>` : "<span></span>";
+    return `<div class="row" title="Opens the page on its tab"><span class="ic">${I[r.ic]}</span><span class="k">${r.k}</span>
+      <span class="v"><div class="l1 ${tone}">${r.v}</div>${r.l2 ? `<div class="l2">${r.l2}</div>` : ""}</span>${meter}<span class="chev">${I.chev}</span></div>`;
+  }).join("")}</div>`;
+}
+
+function prio(n) { return `<span class="prio">${[4, 7, 10].map((h, i) => `<i class="${i < Math.min(n, 3) ? "" : "off"}" style="height:${h}px"></i>`).join("")}</span>`; }
+const PRIO = { 1: "Low", 2: "Medium", 3: "High", 4: "Urgent" };
+
+function props(p) {
+  const out = [];
+  out.push(`<div class="prop"><span class="k">Priority</span><span class="v">${p.prio === 4 ? `<span style="color:var(--i-removed)">${prio(3)}</span>` : prio(p.prio)}${PRIO[p.prio]}</span></div>`);
+  if (p.estimate) out.push(`<div class="prop"><span class="k">Estimate</span><span class="v">${p.estimate}${p.spent ? ` <span class="ro">· ${p.spent}</span>` : ""}</span></div>`);
+  if (p.estimateSug) out.push(`<div class="prop"><span class="k">Estimate</span><span class="v"><span class="sugg">Suggested ${p.estimateSug}</span><span class="b link" style="height:auto;font-size:11.5px">Take</span></span></div>`);
+  if (p.labels) out.push(`<div class="prop"><span class="k">Labels</span><span class="v">${p.labels.map(l => `<span class="tag">${l}</span>`).join("")}</span></div>`);
+  if (p.labelsSug) out.push(`<div class="prop"><span class="k">Labels</span><span class="v">${p.labelsSug.map(l => `<span class="tag sug" title="Suggested by triage: click to take">+ ${l}</span>`).join("")}</span></div>`);
+  if (p.kind) out.push(`<div class="prop"><span class="k">Kind · Type</span><span class="v">${p.kind}</span></div>`);
+  if (p.engine) out.push(`<div class="prop"><span class="k">Engine</span><span class="v"><span class="ro">${p.engine}</span></span></div>`);
+  if (p.branch) out.push(`<div class="prop" title="Click to copy"><span class="k">Branch</span><span class="v"><span class="ro mono" style="font-size:11.5px">${p.branch}</span></span></div>`);
+  const add = p.add && p.add.length ? `<div class="addline">Add ${p.add.map(a => `<span>${a}</span>`).join("·")}</div>` : "";
+  return `<div class="sec"><div class="sech"><h6>Properties</h6></div>${out.join("")}${add}</div>`;
+}
+
+function activity(list) {
+  return `<div class="sec"><div class="sech"><h6>Activity</h6><a>All ${I.chev}</a></div>${list.map(a =>
+    `<div class="act"><span class="av" style="background:${AV[a.who] || "#888"}">${a.who === "You" ? "Y" : a.who[0]}</span>
+     <span class="t ${a.back ? "back" : ""}"><b>${a.who}</b> ${a.t}</span><span class="tm">${a.tm}</span></div>`).join("")}</div>`;
+}
+
+let state = "waiting", width = 460;
+function render() {
+  const s = S[state];
+  const narrow = width < 440;
+  const head = `<div class="head">
+    <div class="idrow"><span class="id">${s.id}</span><span class="pdot"></span><span>${s.project}</span>${s.stack ? `<span class="stackpill" title="Stacked on LUNA-58">${s.stack} in stack</span>` : ""}
+      <span class="sp"></span><span class="ibtn" title="Open the full page (↩)">${I.expand}</span><span class="ibtn" title="Close (esc)">${I.close}</span></div>
+    <div class="title">${s.title}</div></div>`;
+  const foot = `<div class="foot"><div class="cbox">${s.offline ? "Comments wait for the Harness" : "Comment, or tell the agent…"}<span class="sp"></span><span class="kc">↩</span></div></div>`;
+  document.getElementById("sb").innerHTML = `<div class="scroll ${s.offline ? "dim" : ""}">${head}${card(s.card, s.offline)}${strip(s.strip, s.card.ink, narrow)}${rows(s.rows)}${props(s.props)}${activity(s.activity)}<div class="gap"></div></div>${foot}`;
+  document.getElementById("win").style.setProperty("--side", width + "px");
+  document.getElementById("sb").classList.toggle("tight", width < 360);
+  document.getElementById("caption").innerHTML = s.caption;
+  const ra = document.getElementById("readall");
+  if (ra) ra.onclick = () => { const c = document.getElementById("clamp"); const open = c.classList.toggle("open"); ra.textContent = open ? "Show less" : "Read all"; };
+  board();
+}
+
+function board() {
+  const s = S[state];
+  const cols = [
+    { h: "Plan", cards: [{ id: "LUNA-52", t: "Webhook retry backoff", ln: "Waiting on you · plan", wait: true }, { id: "LUNA-70", t: "Rate limits per API key", ln: "3 questions", wait: true }] },
+    { h: "Build · Verify", cards: [{ id: "LUNA-45", t: "Hook state hardening", ln: "Running the hook tests" }, { id: "LUNA-38", t: "Split the billing worker", ln: "Stopped · flaky tests", wait: true }] },
+    { h: "Ship · Done", cards: [{ id: "LUNA-61", t: "Audit log export", ln: "Watching the PR" }, { id: "LUNA-29", t: "Webhook signature check", ln: "Merged" }] },
+  ];
+  document.getElementById("boardcols").innerHTML = cols.map(c => `<div class="bcol"><h5>${c.h}</h5>${c.cards.map(k =>
+    `<div class="bcard ${k.id === s.id ? "sel" : ""} ${k.wait ? "wait" : ""}"><div class="id">${k.id}</div><div class="tt">${k.t}</div><div class="ln">${k.ln}</div></div>`).join("")}</div>`).join("");
+}
+
+function seg(el, items, get, set) {
+  el.innerHTML = items.map(([k, label]) => `<button type="button" data-k="${k}" aria-pressed="${String(get() === k)}">${label}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.k); [...el.children].forEach(x => x.setAttribute("aria-pressed", String(x.dataset.k === b.dataset.k))); };
+}
+seg(document.getElementById("states"), Object.keys(S).map(k => [k, S[k].label]), () => state, k => { state = k; render(); });
+seg(document.getElementById("widths"), [["460", "460 pt"], ["360", "360 pt"], ["280", "280 pt"]], () => String(width), k => { width = Number(k); render(); });
+let look = "auto";
+seg(document.getElementById("looks"), [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], () => look, k => {
+  look = k; if (k === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", k);
+});
+const h = new URLSearchParams(location.hash.slice(1));
+if (S[h.get("state")]) state = h.get("state");
+if (["460", "360", "280"].includes(h.get("w"))) width = Number(h.get("w"));
+if (["light", "dark"].includes(h.get("look"))) { look = h.get("look"); document.documentElement.setAttribute("data-theme", look); }
+[["states", state], ["widths", String(width)], ["looks", look]].forEach(([id, k]) => [...document.getElementById(id).children].forEach(x => x.setAttribute("aria-pressed", String(x.dataset.k === k))));
+render();
+</script>
+</body></html>

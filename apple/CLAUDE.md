@@ -88,6 +88,7 @@ scripts/release/              the release's Node modules + node:test suites (`pn
 - `docs/design/agents/agents-page.html` — the Agents window in its states, with the references it was designed against. Its views follow it.
 - `docs/design/agents/board-page.html` — the per-project board as PR #11 built it: the card, the sheet, the inspector, Display, the column menu.
 - `docs/design/plan/plan-page.html` — Luna Plan, the one board (its columns are now the Luna UI Study's eight stages): the timebox, Today, the "Waiting on you" frame, comments, projects and Start, harnesses, rituals, the notch. `Features/Board` follows it.
+- `docs/design/plan/ticket-sidebar.html` — the ticket sidebar beside the board: one scroll, the status card with the gate's buttons, the stage strip, the rows that open the page on a tab, in seven states at three widths. `TicketGlanceView` follows it.
 - `docs/design/island/island-redesign.html` — the island as one system: closed island's rung, buddy rail, two heights, every tab and moment. Island views follow it.
 - `docs/design/machine/machine-page.html` — the window's Harness mode with charts: the Floor's tiles and charts, Repos as cards, Economy, and their loading, empty and away states. `Features/Integrations/Machine` follows it.
 - `docs/design/dmg/dmg-background.html` — the window the release DMG opens on (Eclipse night): the picture without the icons, which Finder places. `apple/dmg/` follows it.
