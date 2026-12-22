@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fsPort } from "@hardness/testing/adapters/fs";
 import { type FakeGitHub, fakeGitHub } from "@hardness/testing/github";
 import { type GitHub, noTokenGitHub } from "@application/shared/github.ts";
-import type { EvidencePack } from "@hardness/contracts";
+import { CASE_TITLE_MAX, type EvidencePack } from "@hardness/contracts";
 
 import { scenariosKeyOf } from "@hardness/domain/evidence";
 import { type EvidenceDeps, type EvidenceStageDeps, evidenceRunner, evidenceStage } from "../evidence.ts";
@@ -1031,6 +1031,20 @@ describe("evidenceStage", () => {
     expect(pack.scenarios.map((x) => [x.text, x.result])).toEqual([["Total shows after adding an item", "pass"], ["Empty cart shows zero", "fail"]]);
     // With no tagged test to name, the proof is Verify's review, said so.
     expect(pack.scenarios.map((x) => x.test)).toEqual(["Verify's review", "Verify's review"]);
+  });
+
+  it("shows Verify's verdict on a case whose title was cut at the limit, when the review copied the whole sentence", async () => {
+    const whole = `the cart total shows after adding an item ${"and stays the same after a reload of the page ".repeat(3)}and after a sign-in`;
+    const cut = whole.slice(0, CASE_TITLE_MAX);
+    const plan = { kind: "awaiting_approval", decision: "approved", requested: { brief: "b", criteria: ["c"], rollback: "Revert the merge.", cases: [{ title: cut, criterion: "c", approach: "Given a cart, When an item is added, Then the total shows" }], risk: { level: "medium", scores: {} } } };
+    const { run, saved } = stage({
+      latestE2e: async () => ({ runId: "e2e-run", detail: { skipped: true, reason: "qa is none" } }),
+      decideFormat: null,
+      latestFinish: async (_id, name) => (name === "verifying" ? { runId: "v1", detail: { findings: [], cases: [{ title: whole, ok: true }], checks: [{ name: "unit", cmd: "pnpm test", ok: true, tail: "ok" }] } } : (finishes[name] ?? null)),
+    });
+    await run(taskContext({}, [plan]));
+    const pack = (saved[0]![1] as { evidence: { scenarios: { text: string; result: string }[] } }).evidence;
+    expect(pack.scenarios.map((x) => [x.text, x.result])).toEqual([[cut, "pass"]]);
   });
 
   it("a scenario Verify did not judge stays not run", async () => {

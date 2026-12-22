@@ -15,6 +15,7 @@ import { parseNote } from "@hardness/domain/evidence";
 import { pairsPublished, parityPublishRule } from "@hardness/domain/e2e";
 import type { Policy } from "@hardness/domain/projects";
 import { approvedCases, approvedPlan, approvedScenarios, browserCases } from "@hardness/domain/pipeline";
+import { caseTitleOf } from "@hardness/domain/verify";
 import { EvidenceStore, MAX_MEDIA_BYTES, safeName } from "../evidence-store.ts";
 import { type PublishEvidence, publishAndReady } from "../evidence-publish.ts";
 import { type GitHub, GitHubError, NoAccountError, RepositoryMovedError } from "@application/shared/github.ts";
@@ -180,7 +181,8 @@ async function prelude(deps: EvidenceDeps, context: StageContext): Promise<{ res
   const inBrowser = new Set(browserCases(approved).map((c) => c.title));
   // A scenario the browser run did not judge (`qa: none`, or a layer that is not the browser's) shows Verify's own verdict on its case: the review
   // judged every approved case by title, and showing "not run" beside a green Verify tells the person at the ship gate nothing was proven.
-  const judged = new Map(verifyCasesOf((await deps.latestFinish?.(context.task.id, "verifying").catch(() => null))?.detail?.cases).map((c) => [c.title.trim(), c.ok]));
+  // Read through the rule Verify stores its titles by: a run stored before a rule changed still names its cases.
+  const judged = new Map(verifyCasesOf((await deps.latestFinish?.(context.task.id, "verifying").catch(() => null))?.detail?.cases).map((c) => [caseTitleOf(c.title, approved).trim(), c.ok]));
   for (const x of scenarios) {
     const ok = judged.get(x.text.trim());
     if (x.result !== "not_run" || ok === undefined || !(skippedRun || !inBrowser.has(x.text))) continue;

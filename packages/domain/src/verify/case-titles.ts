@@ -2,6 +2,8 @@
 // result's title (`S3 three units read 3 items`): matched by exact title only, such a case read as unproven, so the Evidence Pack showed it
 // "not run" beside a green Verify. The same reading e2e's manifest makes of its rows (e2e-manifest.ts rowOf). Pure.
 
+import { CASE_TITLE_MAX } from "@hardness/contracts";
+
 /** The scenario id a title opens with (`S3 …`, `S3: …`, `[S3] …`), or null. */
 const LEADING_ID = /^\[?\s*(S\d+)\b/i;
 const leadingIdOf = (text: string): string | null => LEADING_ID.exec(text)?.[1]?.toUpperCase() ?? null;
@@ -16,5 +18,9 @@ export function caseTitleOf(title: string, cases: ReadonlyArray<{ id?: string; t
   const id = leadingIdOf(text);
   // A title that opens with a case's id is that case's, whatever its words.
   if (id !== null) return cases.find((c) => c.id?.toUpperCase() === id)?.title ?? text;
-  return cases.find((c) => norm(c.title) === norm(text))?.title ?? text;
+  const equal = cases.find((c) => norm(c.title) === norm(text));
+  if (equal) return equal.title;
+  // A case's title is its `then` cut at `CASE_TITLE_MAX`, and a reviewer may copy the whole `then`: the one cut title it opens with names the case.
+  const cut = cases.filter((c) => c.title.length >= CASE_TITLE_MAX && norm(text).startsWith(norm(c.title)));
+  return cut.length === 1 ? cut[0]!.title : text;
 }
