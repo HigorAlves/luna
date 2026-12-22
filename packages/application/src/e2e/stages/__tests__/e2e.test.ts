@@ -527,6 +527,16 @@ describe("the e2e stage and the app the machine starts", () => {
     expect(h.emitted).toContainEqual(["sandbox.egress_blocked", { step: "app", host: "x.example.com", port: 443, via: "connect", reason: "not_listed", count: 1 }]);
   });
 
+  it("asks a person when the agent skips a started app with no browser scenario, and takes their approval as a pass at that head only", async () => {
+    const skipped = async () => ({ outcome: "pass" as const, detail: { answer: { verdict: "skipped", summary: "drove nothing" } } });
+    const h = base({ runPack: skipped });
+    const asked = await h.runner(h.context);
+    expect(asked).toMatchObject({ outcome: "escalated", detail: { escalation: "other", emptyRunAt: "c".repeat(40), reason: expect.stringContaining("a page exists") } });
+    const answer = (head: string) => [{ kind: "escalated", decision: "approved", requested: { emptyRunAt: head } }];
+    expect(await h.runner({ ...h.context, approvals: answer("c".repeat(40)) } as never)).toMatchObject({ outcome: "pass", detail: { skipped: true } });
+    expect(await h.runner({ ...h.context, approvals: answer("b".repeat(40)) } as never)).toMatchObject({ outcome: "escalated" });
+  });
+
   it("starts a fresh app for each attempt, the re-run after an env_flake too, and closes each", async () => {
     let n = 0;
     const h = base({
