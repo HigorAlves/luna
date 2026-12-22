@@ -61,7 +61,6 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `StreamMessage.swift`
 - `TaskBook.swift`
 - `TaskFacts.swift`
-- `TaskPageLayout.swift`
 - `TaskTimeline.swift` — the page
 - `TaskTimes.swift`
 - `TaskWire.swift`

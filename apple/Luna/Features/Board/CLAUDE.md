@@ -77,20 +77,17 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 
 ### Window/Ticket/
 - `TaskBodySections.swift` — description, criteria "3 of 4" with passed-in, subtasks
-- `TaskJourneyView.swift` — the eight stages and their time
-- `TaskRailViews.swift` — the chips, the Properties · Agent · Links · Clocks rail
-- `TaskTabViews.swift` — activity, comments and their box; tests, the live pull request, engines
-- `TaskTimelineViews.swift` — Stages only | Everything, the time rail
-- `TaskWideViews.swift`
+- `TaskRailViews.swift` — TaskTag, RailValue, the labels editor; the Kind, Type, stage, due and engine words the glance, the workbench and the Inbox share
+- `TaskTabViews.swift` — an activity row, the comment box; tests, the live pull request
+- `TaskTimelineViews.swift` — TaskTimelineMode, the actor marks and avatars, TaskQuote
 - `TicketGlanceView.swift` — the sidebar beside the board: one scroll, the comment box pinned; its words are `TicketGlance`'s, its keys `TicketGlanceKeys` over the page's gate
 - `TicketGlanceSections.swift` — the stage strip, a status row, Properties with the Add line, the last of Activity
 - `TicketStatusCard.swift` — the sidebar's one card: what happens, who it waits on, the gate's buttons
-- `TicketPage.swift` — the shell: band, title, keys, the tabs (Detail first: the ticket's own text)
-- `TicketPageParts.swift` — the decision bar, conflicts, references, prompts
+- `TicketPageParts.swift` — the gate buttons, conflicts, the unmade and offline bodies, the key footer, prompts
 - `TicketReviewViews.swift` — the review a gate would post: the verdict chip, the body (three lines, Read all), each line comment as a card under its hunk, the replies; Edit, Remove, Restore
 - `TicketSectionViews.swift` — the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes
 - `TicketPlanViews.swift` — the plan, one layout for Review and Plan (brief and guardrails, criteria, steps, history; code map, risk and approvals, triage record; at the gate also what to look at first, each criterion's scenarios and the checks), the Tests tab's cases by criterion; `TicketPlanWords`
-- `TicketStoryPage.swift` — the new page: band, the story left and the workbench right (a sheet under 1300 pt), the page's keys and gate rows
+- `TicketStoryPage.swift` — the ticket page: band, the story left and the workbench right (a sheet under 1300 pt), the page's keys and gate rows
 - `TicketStoryFeed.swift` — the left pane: title, filter, pinned stage strip (jump and spy), the feed of stages, events, cards and folds
 - `TicketWorkbenchView.swift` — the right pane: properties row, underline tabs over what the ticket has, each tab the old section's view; Runs and the pull request add a chart and the review threads
 - `TicketOverview.swift` — Overview: the Time, Spend, Quality and state tiles and the stage gantt, in Swift Charts
@@ -162,12 +159,13 @@ Each block is the old Map entry that described this area; a name in it may now s
 
 ```
     Views/Board/Ticket/         a ticket as the Luna UI Study's TaskDetail + TaskTimeline (the page); beside the board the ticket is a glance (TicketGlanceView, TicketStatusCard, TicketGlanceSections):
-                                TicketPage (the shell: band, title, keys, the tabs), TaskJourneyView (the eight stages and their time),
-                                TaskRailViews (the chips, the Properties · Agent · Links · Clocks rail), TaskBodySections (description,
-                                criteria "3 of 4" with passed-in, subtasks), TaskTimelineViews (Stages only | Everything, the time rail),
+                                TicketStoryPage (the shell: band, the story left and the workbench right, keys), TicketStoryFeed (title, filter, the pinned stage strip, the feed),
+                                TicketWorkbenchView (the properties row and the tabs) with TicketOverview (the tiles and the stage gantt) and TicketWorkbenchParts (the properties row, the spend chart, the checks bar and threads),
+                                TaskRailViews (TaskTag, RailValue and the shared words), TaskBodySections (description,
+                                criteria "3 of 4" with passed-in, subtasks), TaskTimelineViews (the actor marks, TaskQuote),
                                 TicketSuggestionCard (triage's suggested hours and labels while some wait to be taken: Accept, a check per value, Dismiss; never applied by itself; TicketHints: its words, the card's chip, "N comments since this plan"),
-                                TaskTabViews (activity, comments and their box; tests, the live pull request, engines), TicketPageParts (the decision bar, conflicts,
-                                references, prompts), TicketPlanViews (Review and Plan), TicketSectionViews (the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes)
+                                TaskTabViews (an activity row, the comment box; tests, the live pull request), TicketPageParts (the gate buttons, conflicts,
+                                prompts), TicketPlanViews (Review and Plan), TicketSectionViews (the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes)
 ```
 
 ```
@@ -184,6 +182,7 @@ Each block is the old Map entry that described this area; a name in it may now s
 Moved from the root CLAUDE.md, which keeps a pointer.
 
 ### The board and the plan
+- The ticket page is the story and the workbench (`docs/design/plan/ticket-page.html`): the stages and events as one feed on the left, the ticket's own tabs on the right (a sheet under 1300 pt); `TicketStoryPage` holds the keys, `TicketGlanceView` stays the sidebar.
 - The ticket sidebar is a glance (`docs/design/plan/ticket-sidebar.html`): one scroll, a status card with the gate's own buttons, rows that open the page on a tab; only the comment box is pinned, and its words are `TicketGlance`'s.
 - Priority leads (the study's Priority page): `PriorityGlyph` opens every card, row and the task; each stage orders by priority, then your order inside a level (`BoardViewOptions.Order.priorityFirst`, the default; Manual stays in Display); 1–4 and 0 set it on the focused card or the selection; Start's queue takes the most pressing ticket first.
 - Filters follow the study's Filters page: several values in a category widen, categories narrow (`BoardLogic.Filter`, sets; `BoardFilterCategory`); every active one is a token under the band, its value opening its category; counts are what is left with the rest applied, computed when the menu shows. A sidebar view is a named filter (`Filter.view`): one token; touching a token leaves the view. "Waiting on you" is no sidebar view any more: a filter or saved view naming it opens the Inbox (`Inbox.opensInbox`), and the name stays reserved. Save as view keeps the tokens, never the search, in `Board.savedViews` (state JSON, no CloudKit change). The menus, switches and chips are ours in the accent, never a stock `Picker`, `Menu` or switch.

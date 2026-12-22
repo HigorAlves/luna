@@ -6,7 +6,7 @@ import Testing
 import LunaCore
 import LunaDesign
 
-/// The right-side panels at short windows: every row of the page's rail and of the glance is inside a scroll view, never clipped
+/// The right-side panels at short windows: every row of the story page and of the glance is inside a scroll view, never clipped
 /// to the window's height. Hosted windows from 680 (the shortest the window gets) up.
 @MainActor
 @Suite(.tags(.ui))
@@ -60,7 +60,7 @@ struct TaskPanelHeightTests {
         let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
         let store = rig.store
         let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, reads: TicketHost.reads(compact: false))
-        return TicketPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
+        return TicketStoryPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
             .keyRoot(KeyRouter())
     }
 
@@ -85,15 +85,12 @@ struct TaskPanelHeightTests {
         if height == 680 { #expect(main.content > main.frame.height, "at the shortest window the glance is longer than the window: it scrolls") }
     }
 
-    @Test(arguments: [680.0, 800, 1000])
-    func thePagesRailScrollsOnItsOwnBelowTheBreakpointAndWithThePageAbove(_ height: Double) async throws {
-        let (narrow, narrowRoot) = try await host(try await page("ATL-3"), width: 1200, height: height)
-        let rail = scrolls(narrowRoot).filter { $0.frame.minX >= 1200 - BoardTaskPage.railWidth - 2 }
-        #expect(rail.count == 1 && (rail.first?.frame.height ?? 0) >= height - 120, "the narrow page's rail is one scroll view, as tall as the page below its band")
-        narrow.close()
-        let (wide, wideRoot) = try await host(try await page("ATL-3"), width: 1800, height: height)
-        let body = try #require(scrolls(wideRoot).max { $0.frame.width < $1.frame.width })
-        #expect(body.frame.width >= 1800 - 2 && body.content > body.frame.height, "the wide page scrolls as one, its rail with it")
-        wide.close()
+    @Test(arguments: [1200.0, 1440], [680.0, 800, 1000])
+    func theStoryAndTheWorkbenchScrollBelowTheBandAtEveryHeight(_ width: Double, _ height: Double) async throws {
+        let (window, root) = try await host(try await page("ATL-3"), width: width, height: height)
+        defer { window.close() }
+        let main = try #require(scrolls(root).max { $0.frame.height < $1.frame.height }, "the story has a scroll view")
+        #expect(main.frame.height >= height - 220, "the story scrolls from under the band to the foot (scroll height \(main.frame.height) of \(height))")
+        #expect(main.frame.maxY <= height + 1, "the scroll view is not cut by the window's foot")
     }
 }

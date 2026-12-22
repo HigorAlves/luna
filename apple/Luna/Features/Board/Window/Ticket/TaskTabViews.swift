@@ -2,29 +2,8 @@ import LunaMachine
 import SwiftUI
 import LunaDesign
 
-// What the page's tabs hold that the machine's typed answers fill: the activity and the comments with their box, the tests'
+// What the page's tabs hold that the machine's typed answers fill: an activity row and the comment box, the tests'
 // verdicts, the pull request's live facts and the engines each pack ran on.
-
-/// What happened, newest first, in the machine's own sentences: who, what, when, and what was said under it.
-struct TaskActivityList: View {
-    let timeline: TaskTimeline?
-    var problem: String?
-
-    var body: some View {
-        if let timeline {
-            let entries = TicketGlance.entries(timeline)
-            if entries.isEmpty { TicketNote("Nothing yet.") } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(entries) { TaskActivityRow(entry: $0) }
-                }
-            }
-        } else {
-            TicketNote(problem ?? "Reading…")
-        }
-    }
-
-    nonisolated static func who(_ actor: TaskTimeline.Actor) -> String { actor.kind == .person ? "You" : actor.name.isEmpty ? "Harness" : actor.name }
-}
 
 /// One entry of what happened: who, in the machine's own sentence, what was said under it, and when.
 struct TaskActivityRow: View {
@@ -34,7 +13,7 @@ struct TaskActivityRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             TaskAvatar(actor: entry.actor, size: 20).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(Text(TaskActivityList.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                Text("\(Text(Self.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(entry.tone == .back ? InspectorInk.removed : Color.primary)
                 if let quote = TaskEntryRow.quote(entry) { TaskQuote(text: quote, tone: entry.tone) }
             }
@@ -42,17 +21,8 @@ struct TaskActivityRow: View {
             Text(TaskTimes.hour(entry.at) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
     }
-}
 
-/// The comments, newest last, as they were said.
-struct TaskCommentsList: View {
-    let comments: [BoardComment]
-
-    var body: some View {
-        if comments.isEmpty { TicketNote("No comments yet.") } else {
-            VStack(alignment: .leading, spacing: 10) { ForEach(comments) { CommentRow(comment: $0) } }
-        }
-    }
+    nonisolated static func who(_ actor: TaskTimeline.Actor) -> String { actor.kind == .person ? "You" : actor.name.isEmpty ? "Harness" : actor.name }
 }
 
 /// "Comment, or tell the agent…": the foot of Activity and of the glance.

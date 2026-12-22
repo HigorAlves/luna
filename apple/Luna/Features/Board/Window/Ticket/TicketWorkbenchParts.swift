@@ -12,6 +12,8 @@ struct TicketPropertiesRow: View {
     let workspace: TicketWorkspace
     let store: BoardStore
     let offline: String?
+    let onOpen: (TicketReference) -> Void
+    var startsOpen = false
     @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -19,6 +21,7 @@ struct TicketPropertiesRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) { chips.padding(.leading, 20) }
+                if !open { found }
                 Button {
                     withAnimation(Motion.select(reduceMotion)) { open.toggle() }
                 } label: {
@@ -29,11 +32,32 @@ struct TicketPropertiesRow: View {
             }
             .frame(height: 40)
             if open {
-                TicketGlanceProperties(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: offline)
-                    .padding(.horizontal, 12).padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 12) {
+                    TicketGlanceProperties(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: offline)
+                    Group {
+                        if !workspace.references.isEmpty { TicketLinksBlock(references: workspace.references, current: workspace.reference?.id, onOpen: onOpen) }
+                        if !workspace.parts.isEmpty { TicketPartsBlock(parts: workspace.parts, onOpen: onOpen) }
+                    }
+                    .padding(.horizontal, 14)
+                }
+                .padding(.horizontal, 12).padding(.bottom, 8)
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
+        .onAppear { if startsOpen { open = true } }
+    }
+
+    /// Links and parts, counted, so they are found without opening the list.
+    @ViewBuilder private var found: some View {
+        let links = workspace.references.count, parts = workspace.parts.count
+        if links + parts > 0 {
+            HStack(spacing: 8) {
+                if links > 0 { HStack(spacing: 3) { Image(systemName: "link"); Text("\(links)").monospacedDigit() }.help("\(links) links") }
+                if parts > 0 { HStack(spacing: 3) { Image(systemName: "square.split.2x1"); Text("\(parts)").monospacedDigit() }.help("\(parts) parts") }
+            }
+            .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+            .contentShape(.rect).onTapGesture { withAnimation(Motion.select(reduceMotion)) { open = true } }
+        }
     }
 
     private var chips: some View {
@@ -180,5 +204,80 @@ struct TicketPullThreads: View {
         }
         .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(WindowChrome.hairline))
+    }
+}
+
+// MARK: - Links and parts
+
+/// What the ticket points to: where it came from, its own links, the tickets it is tied to. One opens a page or a ticket.
+struct TicketLinksBlock: View {
+    let references: [TicketReference]
+    let current: String?
+    let onOpen: (TicketReference) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text("Links").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Text("\(references.count)").font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit()
+            }
+            .padding(.bottom, 4)
+            ForEach(references) { r in
+                Button { onOpen(r) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(r.label).font(.system(size: 11.5)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading).lineLimit(1)
+                        Text(verbatim: r.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if r.url != nil { Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
+                    }
+                    .padding(.horizontal, 6).frame(height: 26)
+                    .background(current == r.id ? SettingsTheme.accentWash : .clear, in: .rect(cornerRadius: 6, style: .continuous))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).disabled(r.url == nil && r.ticket == nil)
+                .help(r.url?.absoluteString ?? (r.ticket == nil ? "The Harness no longer lists it" : "Open the ticket"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The parts of a split ticket (`TicketParts`): a click opens a part's ticket, its PR opens in the browser.
+struct TicketPartsBlock: View {
+    let parts: [TicketPart]
+    let onOpen: (TicketReference) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text("Parts").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Text("\(parts.count)").font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit()
+            }
+            .padding(.bottom, 4)
+            ForEach(parts) { part in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Button { onOpen(part.reference) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text("\(part.n)").font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit()
+                                if let repo = part.repo { Text(verbatim: repo).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary) }
+                                Text(verbatim: part.title).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+                            }
+                            Text([part.state, part.waitsLine].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).disabled(!part.known).help(part.known ? "Open the ticket" : "This Mac doesn't hold this part")
+                    if let pr = part.prReference {
+                        Button { onOpen(pr) } label: { Text(part.prLine).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent) }
+                            .buttonStyle(.plain).help(pr.url?.absoluteString ?? "")
+                    } else {
+                        Text(part.prLine).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

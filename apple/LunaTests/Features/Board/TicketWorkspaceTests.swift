@@ -69,7 +69,7 @@ struct TicketWorkspaceTests {
                                 catalog: HarnessCatalog(pluginsFile: URL(fileURLWithPath: "/nonexistent")), device: "mac-1")
         let facts = TicketKeyFacts.of(rig.task, workspace: nil, board: rig.store.board, runs: runs, onBoard: false)
         let source = KeySource([.surface(TicketGateKeys.self, facts: { facts }, run: { _, _ in }, prompt: { _ in nil })])
-        let shown = TicketBar.shown(source.table.rows, part: 0)
+        let shown = TicketGateButtons.shown(source.table.rows, part: 0)
         #expect(shown.last?.id == source.table.rows.first { TicketGateKeys.action(of: $0.id, part: $0.id.part) == .approve }?.id)
         #expect(shown.count <= 3 && shown.allSatisfy(\.isOn))
     }

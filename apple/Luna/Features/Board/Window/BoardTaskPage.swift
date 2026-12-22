@@ -13,8 +13,6 @@ struct BoardTaskPage: View {
     let onOpen: (UUID) -> Void
     @Environment(BoardStore.self) private var store
 
-    static let railWidth: CGFloat = 320
-
     /// The neighbour a step away in the board's order, or nil at an end.
     nonisolated static func neighbour(of id: UUID, in order: [UUID], step: Int) -> UUID? {
         guard let i = order.firstIndex(of: id), order.indices.contains(i + step) else { return nil }

@@ -89,18 +89,9 @@ struct TicketPlanView: View {
     let record: TicketCard.Record?
     /// At its gate.
     var review = false
-    /// The wide window: the facts are a column beside the plan; else they follow it.
-    var wide = false
 
     var body: some View {
-        if wide {
-            HStack(alignment: .top, spacing: TaskPageLayout.gutter) {
-                main.frame(maxWidth: .infinity, alignment: .topLeading)
-                facts.frame(width: 300, alignment: .topLeading)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 18) { main; facts }
-        }
+        VStack(alignment: .leading, spacing: 18) { main; facts }
     }
 
     // MARK: Main

@@ -7,7 +7,7 @@ import Testing
 import LunaCore
 @testable import BuddyEngine
 
-/// Renders the task's full page (each lane of the demo database, the Timeline tab, each extra tab) and its inspector to PNGs, light and
+/// Renders the ticket's story page and workbench, its glance to PNGs, light and
 /// dark, from the machine's real answers over the demo database (`Packages/LunaMachine/Tests/LunaMachineTests/Fixtures/task-view`).
 /// Opt-in: `TEST_RUNNER_LUNA_SNAPSHOT_DIR=/some/dir xcodebuild test -only-testing:LunaTests/TaskSnapshot`.
 @MainActor
@@ -55,7 +55,7 @@ struct TaskSnapshot {
         return try JSONSerialization.data(withJSONObject: rows)
     }
 
-    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false, story: Bool = false, prDetail: PrDetail? = nil, sheetOpen: Bool = false) async throws -> AnyView {
+    private func page(_ key: String, _ section: TicketSection? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false, prDetail: PrDetail? = nil, sheetOpen: Bool = false, propertiesOpen: Bool = false) async throws -> AnyView {
         let shown = try tasks(suggesting: suggesting ? key : nil)
         let all = try JSONDecoder().decode([WireValue].self, from: shown)
         let rig = MachineBoardRig(tickets: all)
@@ -71,14 +71,17 @@ struct TaskSnapshot {
                                         ["id": "implementing", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["implementing"]]] as WireValue).decoded()
         let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, reads: TicketHost.reads(compact: false),
                                         stages: try timeline(key), everything: try timeline(key), pr: pr, prDetail: prDetail)
-        if let mode { workspace.timelineMode = mode }
         if let section { workspace.pick(section) }
         let order = listed.compactMap { UUID(uuidString: $0.id) }
-        if story {
-            return AnyView(TicketStoryPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, sheetOpen: sheetOpen).environment(store).keyRoot(KeyRouter()))
+        return AnyView(TicketStoryPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, sheetOpen: sheetOpen, propertiesOpen: propertiesOpen).environment(store).keyRoot(KeyRouter()))
+    }
+
+    /// The properties open on a ticket with links, and the Runs tab with its engines.
+    @Test func renderTheLinksAndEngines() async throws {
+        for key in ["LED-1", "ATL-3"] {
+            try await write("bench-properties-\(key)", width: 1440, height: 900) { try await page(key, .detail, propertiesOpen: true) }
         }
-        return AnyView(TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
-            .keyRoot(KeyRouter()))
+        try await write("bench-runs-engines-ATL-3", width: 1440, height: 1100) { try await page("ATL-3", .runs) }
     }
 
     /// A review with its threads, invented, for the Ship group of the story.
@@ -96,9 +99,9 @@ struct TaskSnapshot {
         let cases: [(String, TicketSection)] = [("ATL-5", .detail), ("ATL-3", .runs), ("LED-3", .pr), ("LED-1", .review), ("REL-3", .tests), ("ATL-4", .evidence)]
         for (key, section) in cases {
             let pull = key == "LED-3" ? try review(at: try timeline(key).stages.last?.start ?? "2026-12-01T10:00:00Z") : nil
-            try await write("bench-\(section.rawValue)-\(key)", width: 1440, height: 900) { try await page(key, section, story: true, prDetail: pull) }
+            try await write("bench-\(section.rawValue)-\(key)", width: 1440, height: 900) { try await page(key, section, prDetail: pull) }
         }
-        try await write("bench-sheet-1200-LED-1", width: 1200, height: 900) { try await page("LED-1", .review, story: true, sheetOpen: true) }
+        try await write("bench-sheet-1200-LED-1", width: 1200, height: 900) { try await page("LED-1", .review, sheetOpen: true) }
     }
 
     /// The story page, in the states of the demo data: a plan gate, working, stopped, shipping with a review, done, and a session.
@@ -106,8 +109,8 @@ struct TaskSnapshot {
         for (key, lane) in [("LED-1", "plan"), ("ATL-3", "build"), ("REL-3", "stopped"), ("LED-3", "ship"), ("ATL-5", "done"), ("REL-2", "session")] {
             let ship = try timeline(key).stages.last?.start ?? "2026-12-01T10:00:00Z"
             let pull = key == "LED-3" ? try review(at: ship) : nil
-            try await write("story-1440-\(lane)-\(key)", width: 1440, height: 900) { try await page(key, story: true, prDetail: pull) }
-            try await write("story-1200-\(lane)-\(key)", width: 1200, height: 900) { try await page(key, story: true, prDetail: pull) }
+            try await write("story-1440-\(lane)-\(key)", width: 1440, height: 900) { try await page(key, prDetail: pull) }
+            try await write("story-1200-\(lane)-\(key)", width: 1200, height: 900) { try await page(key, prDetail: pull) }
         }
     }
 
@@ -135,29 +138,11 @@ struct TaskSnapshot {
         return TicketGlanceView(workspace: workspace, task: try #require(store.task(TicketJSON.id)), onOpenSession: { _ in }, onBack: {}, onOpenPage: { _ in }).environment(store).keyRoot(KeyRouter())
     }
 
-    /// Each lane of the demo data on its page, opening where the ticket asks.
-    @Test func renderEachLane() async throws {
-        for (key, lane) in [("ATL-1", "intake"), ("REL-1", "triage"), ("LED-1", "plan"), ("ATL-3", "build"), ("REL-3", "verify"), ("ATL-4", "evidence"), ("LED-3", "ship"), ("ATL-5", "done"), ("LED-4", "cancelled"), ("REL-2", "session")] {
-            try await write("task-page-\(lane)-\(key)", width: 1200, height: 1000) { try await page(key) }
-        }
-    }
-
-    /// The Timeline tab, Everything and Stages only.
-    @Test func renderTheTimeline() async throws {
-        for key in ["REL-3", "ATL-3", "LED-1", "ATL-5"] {
-            try await write("task-timeline-\(key)", width: 1200, height: 1100) { try await page(key, .timeline) }
-        }
-        try await write("task-timeline-stages-REL-3", width: 1200, height: 900) { try await page("REL-3", .timeline, mode: .stages) }
-    }
-
-    /// Who did it, as the history draws it: Activity, the Timeline (page and inspector) and the comments, and every mark at every size.
+    /// Who did it, as the story draws it, and every mark at every size.
     @Test func renderTheActorMarks() async throws {
-        for key in ["REL-3", "LED-1"] {
-            try await write("actors-activity-\(key)", width: 1200, height: 1000) { try await page(key, .activity) }
-            try await write("actors-timeline-\(key)", width: 1200, height: 1100) { try await page(key, .timeline, mode: .everything) }
-            try await write("actors-timeline-stages-\(key)", width: 1200, height: 900) { try await page(key, .timeline, mode: .stages) }
+        for key in ["REL-3", "LED-1", "REL-2"] {
+            try await write("actors-story-\(key)", width: 1200, height: 1000) { try await page(key) }
         }
-        try await write("actors-comments-REL-2", width: 1200, height: 1000) { try await page("REL-2", .detail) }
         let actors: [TaskTimeline.Actor] = [.init(kind: .agent, name: "Claude Code", engine: "claude:opus"), .init(kind: .agent, name: "Codex", engine: "codex:sol"),
                                             .init(kind: .agent, name: "Apple Intelligence"), .init(kind: .agent, name: "OpenCode"), .init(kind: .system, name: "Luna"),
                                             .init(kind: .system, name: "GitHub"), .init(kind: .system, name: "Jira"),
@@ -172,26 +157,10 @@ struct TaskSnapshot {
         }
     }
 
-    /// Triage's suggestion on a ticket, in the sidebar and on the page.
+    /// Triage's suggestion on a ticket, in the sidebar and on the story.
     @Test func renderTheSuggestion() async throws {
         for width in [280.0, 360, 460] { try await write("suggestion-glance-ATL-1-\(Int(width))", width: width, height: 1000) { try await glance("ATL-1", suggesting: true) } }
         try await write("suggestion-page-ATL-1", width: 1200, height: 1000) { try await page("ATL-1", suggesting: true) }
-        try await write("suggestion-wide-ATL-1", width: 1800, height: 1000, folder: "ui") { try await page("ATL-1", suggesting: true) }
-    }
-
-    /// Each tab the machine has data for beyond the design's five, once.
-    @Test func renderTheExtraTabs() async throws {
-        let live = try JSONDecoder().decode(TaskPrRead.self, from: Data("""
-        {"pr":{"repo":"acme/ledger","number":214,"url":"https://github.com/acme/ledger/pull/214","state":"open","draft":false,"headRef":"luna/led-charge-idempotency","baseRef":"main",
-        "checks":{"state":"failing","passed":11,"total":12,"failed":["unit (macos)"]},"reviewDecision":"review_required","mergeable":"mergeable","unresolvedThreads":2,"autoMerge":false,"fixRounds":1},
-        "at":"2026-12-02T17:20:00.000Z","problems":[{"code":"pr_stale","message":"The checks were read 4 minutes ago: GitHub didn't answer in time."}]}
-        """.utf8))
-        for (key, section, name) in [("LED-1", TicketSection.review, "review"), ("ATL-3", .plan, "plan"), ("REL-3", .tests, "tests"), ("ATL-3", .engines, "engines"), ("ATL-4", .evidence, "evidence"),
-                                     ("REL-1", .question, "question"), ("ATL-3", .stopped, "stopped"), ("LED-3", .result, "result"), ("ATL-3", .runs, "runs"), ("ATL-1", .detail, "detail")] {
-            try await write("task-tab-\(name)-\(key)", width: 1200, height: 1000) { try await page(key, section) }
-        }
-        try await write("task-tab-pr-LED-3", width: 1200, height: 1000) { try await page("LED-3", .pr, pr: live) }
-        try await write("task-tab-pr-LED-3-unread", width: 1200, height: 800) { try await page("LED-3", .pr) }
     }
 
     /// The glance beside the board at its three widths: each kind of card, a stack, a suggestion, and the Harness away.
@@ -209,20 +178,6 @@ struct TaskSnapshot {
         }
     }
 
-    /// The wide page: three zones from 1500 pt, the five views at 1800.
-    @Test func renderTheWidePage() async throws {
-        for width in [1440.0, 1800, 2400] {
-            for (key, lane) in [("ATL-4", "evidence"), ("REL-3", "verify"), ("LED-1", "plan"), ("ATL-5", "done")] {
-                try await write("wide-\(Int(width))-\(lane)-\(key)", width: width, height: 1300, folder: "task-wide") { try await page(key) }
-            }
-        }
-        let diff: TicketDiff? = try? ([ "base": "a1b2c3d4e5", "head": "f6a7b8c9d0", "files": [["path": "src/theme/tokens.ts", "status": "M", "added": 148, "removed": 12], ["path": "src/theme/dark.css", "status": "A", "added": 120, "removed": 0],
-                                                  ["path": "src/checkout/PaymentForm.tsx", "status": "M", "added": 44, "removed": 27]], "truncated": false] as WireValue).decoded()
-        for (key, section, name) in [("ATL-3", TicketSection.plan, "plan"), ("REL-3", .tests, "tests"), ("ATL-3", .engines, "engines"), ("ATL-4", .evidence, "evidence"), ("ATL-5", .result, "result")] {
-            try await write("wide-1800-view-\(name)-\(key)", width: 1800, height: 1400, folder: "task-wide") { try await page(key, section, diff: name == "result" ? diff : nil) }
-        }
-    }
-
     /// The New task sheet with the title's tokens read as chips and a template to fill it from.
     @Test func renderNewTask() async throws {
         let rig = MachineBoardRig(tickets: try list())
@@ -237,11 +192,10 @@ struct TaskSnapshot {
         try await write("task-new-task", width: 680, height: 760) { NewTaskSheet(board: b, draft: draft, onCreate: { _, _ in }) }
     }
 
-    /// Both right-side panels at the window's shortest (680) and two taller heights.
+    /// The story page and the sidebar at the window's shortest (680) and two taller heights.
     @Test func renderShortWindows() async throws {
         for height in [680.0, 800, 1000] {
             try await write("task-short-\(Int(height))-page-ATL-3", width: 1200, height: height - 56) { try await page("ATL-3") }
-            try await write("task-short-\(Int(height))-wide-ATL-3", width: 1800, height: height - 56) { try await page("ATL-3") }
             try await write("task-short-\(Int(height))-glance-ATL-3", width: 360, height: height - 56) { try await glance("ATL-3") }
         }
     }

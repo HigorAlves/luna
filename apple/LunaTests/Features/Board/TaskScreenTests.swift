@@ -97,15 +97,6 @@ struct TaskScreenTests {
         #expect(TaskTestsView.score(withMin) == "71.5 against the 60 it needs" && TaskTestsView.score(withoutMin) == "80")
     }
 
-    @Test func theEnginesSayWhatWasGivenWhatRanAndWhatItCost() throws {
-        let uses = try detail("ATL-3").engines
-        let build = try #require(uses.last)
-        #expect(TaskEnginesView.detail(build) == "Picked on this ticket: claude:opus, the default is claude:sonnet · Ran on Opus 5.5 · High")
-        #expect(TaskEnginesView.end(build) == "1 run · 96 turns · $5.20")
-        let idle = try JSONDecoder().decode(TaskEngineUse.self, from: Data(#"{"pack":"x","stage":"Plan","runs":0}"#.utf8))
-        #expect(TaskEnginesView.end(idle) == "not run")
-    }
-
     @Test func theLivePullRequestSaysEachFactItReadAndOnlyThose() throws {
         let pr = try JSONDecoder().decode(TaskPr.self, from: Data(#"{"repo":"a/b","number":1,"url":"u","state":"open","headRef":"h","baseRef":"main","checks":{"state":"failing","passed":11,"total":12,"failed":["unit"]},"reviewDecision":"changes_requested","mergeable":"conflicting","unresolvedThreads":2,"autoMerge":false,"fixRounds":1}"#.utf8))
         let facts = Dictionary(uniqueKeysWithValues: TaskPRView.facts(pr))
@@ -113,10 +104,6 @@ struct TaskScreenTests {
         #expect(facts["Auto merge"] == "Off" && facts["Fix rounds"] == "1" && facts["Branch"] == "h → main")
         let local = try JSONDecoder().decode(TaskPr.self, from: Data(#"{"repo":"a/b","number":1,"url":"u","state":"merged"}"#.utf8))
         #expect(TaskPRView.facts(local).isEmpty && TaskPRView.state(.merged, draft: false) == "Merged" && TaskPRView.state(.open, draft: true) == "Draft")
-    }
-
-    @Test func theStageBlockNamesWhoMovedIt() {
-        #expect(TaskStageBlock.by(.init(kind: .person, name: "you")) == "by you" && TaskStageBlock.by(.init(kind: .system, name: "")) == "by the Harness")
     }
 
     // MARK: Reads
@@ -204,12 +191,6 @@ struct TaskScreenTests {
         board.labels = [BoardLabel(name: "hooks", hue: 1, excludedFromCapacity: false)]
         #expect(NewTaskSheet.tokens("Notch keeps asking #hooks !1 =3h", board: board) == ["#hooks", "!1", "=3h"])
         #expect(NewTaskSheet.tokens("Plain title", board: board).isEmpty)
-    }
-
-    @Test func theStripTakesEachStagesSummaryOnceAndNothingWithoutOne() throws {
-        #expect(TicketPage.summaries(try JSONDecoder().decode(TaskTimeline.self, from: data("timeline-ATL-3"))).isEmpty)
-        let rich = try JSONDecoder().decode(TaskTimeline.self, from: Data(#"{"since":"2026-12-01T10:00:00.000Z","totals":{"agentsMs":0,"onYouMs":0,"waitingForStartMs":0,"notTriagedMs":0,"wallMs":0},"stages":[{"stage":"Triage","start":"2026-12-01T10:00:00.000Z","durationMs":1,"by":{"kind":"agent","name":"Claude Code"},"summary":{"actor":{"kind":"agent","name":"Claude Code"},"text":"4 criteria, 4h"}},{"stage":"Triage","start":"2026-12-01T11:00:00.000Z","durationMs":1,"by":{"kind":"agent","name":"Claude Code"},"summary":{"actor":{"kind":"agent","name":"Claude Code"},"text":"later"}}],"movesBack":0}"#.utf8))
-        #expect(TicketPage.summaries(rich) == ["Triage": "4 criteria, 4h"])
     }
 
 }

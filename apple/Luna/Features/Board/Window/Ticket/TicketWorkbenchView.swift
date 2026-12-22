@@ -19,20 +19,31 @@ struct TicketWorkbenchView: View {
     var onClose: (() -> Void)?
     let onAsk: (KeyPrompt?) -> Void
     let onOpenArtifact: (TicketArtifact) -> Void
+    let onOpenReference: (TicketReference) -> Void
+    /// Counts up when the E key asks for the engines: the Runs tab scrolls to them.
+    var enginesJump = 0
+    var propertiesOpen = false
     @Namespace private var underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 0) {
-            TicketPropertiesRow(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: canAct ? nil : "offline")
+            TicketPropertiesRow(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: canAct ? nil : "offline", onOpen: onOpenReference, startsOpen: propertiesOpen)
             tabBar
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) { content }
-                    .padding(.horizontal, 20).padding(.vertical, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) { content }
+                        .padding(.horizontal, 20).padding(.vertical, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .clipped()
+                .task(id: enginesJump) {
+                    guard enginesJump > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    if !Task.isCancelled { withAnimation(Motion.select(reduceMotion)) { proxy.scrollTo(Self.enginesId, anchor: .top) } }
+                }
             }
-            .clipped()
         }
         // The pull request's tab is read when it shows, whatever opened it.
         .task(id: selected) { if selected == .pr, workspace.pr == nil, workspace.picked == nil { workspace.loadPR() } }
@@ -78,7 +89,7 @@ struct TicketWorkbenchView: View {
         switch selected {
         case .overview: overview
         case .plan:
-            if let page = PlanPage(ticket, workspace.detail) { TicketPlanView(page: page, record: ticket.card.record, review: ticket.atPlanGate, wide: false) }
+            if let page = PlanPage(ticket, workspace.detail) { TicketPlanView(page: page, record: ticket.card.record, review: ticket.atPlanGate) }
             else { TicketNote("No plan yet: triage and the planner write one once the ticket starts.") }
         case .changes: TicketDiffView(diff: workspace.diff, patch: workspace.patch, file: workspace.file) { workspace.show(file: $0) }
         case .tests:
@@ -103,6 +114,22 @@ struct TicketWorkbenchView: View {
             if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail), card: false) }
             TicketRunsChart(runs: workspace.detail?.runs ?? [], ceiling: ticket.ceilingUsd)
             TicketRunsView(runs: workspace.detail?.runs ?? [], row: workspace.row) { workspace.row = $0 }
+            enginesSection
+        }
+    }
+
+    nonisolated static let enginesId = "engines"
+
+    /// What each stage's pack was given and ran on, with the picker for the ones not started.
+    @ViewBuilder private var enginesSection: some View {
+        let page = EnginesPage(ticket, workspace.detail, packs: workspace.packs, engines: workspace.engines)
+        let uses = workspace.detail?.engines ?? []
+        if !uses.isEmpty || !page.rows.isEmpty {
+            TaskEnginesView(uses: uses, page: page, row: -1) { onAsk(workspace.verbs.engine(ticket, $0)) }
+                .padding(14)
+                .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(WindowChrome.hairline))
+                .id(Self.enginesId)
         }
     }
 

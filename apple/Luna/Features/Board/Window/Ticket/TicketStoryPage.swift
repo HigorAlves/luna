@@ -28,6 +28,8 @@ struct TicketStoryPage: View {
     let onOpen: (UUID) -> Void
     /// Opens with the sheet shown, for a snapshot.
     var sheetOpen = false
+    /// The workbench's properties start unfolded (snapshots).
+    var propertiesOpen = false
     @Environment(BoardStore.self) var store
     @Environment(RunController.self) var runs
     @Environment(GitStore.self) private var git
@@ -35,6 +37,7 @@ struct TicketStoryPage: View {
     @State private var filter = TicketStory.Filter.everything
     @State private var sheet = false
     @State private var hidden = false
+    @State private var enginesJump = 0
     /// The item j and k stand on, and the folds and threads that are open.
     @State private var cursor: String?
     @State private var expanded: Set<String> = []
@@ -109,7 +112,7 @@ struct TicketStoryPage: View {
 
     private func workbench(_ ticket: MachineTicket, closes: Bool) -> some View {
         TicketWorkbenchView(workspace: workspace, ticket: ticket, task: task, store: store, glance: glance(ticket, now: Date()), bench: bench(ticket), selected: selectedTab(ticket), canAct: offline == nil, onPick: pick,
-                            onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact)
+                            onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact, onOpenReference: open, enginesJump: enginesJump, propertiesOpen: propertiesOpen)
     }
 
     // MARK: - The story
@@ -160,6 +163,10 @@ struct TicketStoryPage: View {
         let bench = bench(ticket)
         let wanted = workspace.picked.map(TicketWorkbench.tab(for:)) ?? TicketWorkbench.opening(ticket, workspace.detail, timeline: workspace.journey, diffFiles: workspace.diff?.files.count)
         return bench.tabs.contains { $0.tab == wanted } ? wanted : .overview
+    }
+
+    private func open(_ reference: TicketReference) {
+        if let url = reference.url { openURL(url) } else if let id = reference.ticket.flatMap(UUID.init(uuidString:)) { onOpen(id) }
     }
 
     private func pick(_ tab: TicketWorkbench.Tab) { workspace.pick(tab.section(atPlanGate: ticket?.atPlanGate ?? false)) }
@@ -279,8 +286,10 @@ struct TicketStoryPage: View {
         switch action {
         case .ship: return workspace.verbs.prompt(.ship, ticket, detail: workspace.detail)
         case .engine:
+            // The Runs tab, at its engines, while the picker asks.
+            reveal(.runs); enginesJump += 1
             let rows = EnginesPage(ticket, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows
-            return (rows.indices.contains(workspace.row) && workspace.section == .engines ? rows[workspace.row] : rows.first { !$0.isFixed }).map { workspace.verbs.engine(ticket, $0) }
+            return rows.first { !$0.isFixed }.map { workspace.verbs.engine(ticket, $0) }
         case .undoDuplicate: return workspace.verbs.undoDuplicate(ticket)
         case .notUseful: return workspace.verbs.notUseful(ticket)
         default: return nil

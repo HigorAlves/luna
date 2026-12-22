@@ -4,59 +4,6 @@ import LunaMachine
 import SwiftUI
 import BuddyEngine
 
-/// What the ticket asks, and the buttons that answer it: the machine's own
-/// actions, the one it waits for first. One that can't run is there, dimmed, and says why.
-struct TicketBar: View {
-    let workspace: TicketWorkspace
-    let offline: String?
-    let desk: KeyDesk
-
-    var body: some View {
-        let status = workspace.status
-        VStack(alignment: .leading, spacing: 8) {
-            if let offline {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(InspectorInk.approval)
-                    Text(offline).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            // Too narrow for the words beside their buttons, the buttons go under, then one under another.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    said(status)
-                    Spacer(minLength: 8)
-                    buttons
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    said(status)
-                    HStack(spacing: 8) { buttons }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    said(status).padding(.bottom, 4)
-                    buttons
-                }
-            }
-            if let hold = workspace.ticket?.hold { Text(MachineBoardMap.facts(workspace.ticket!).hold ?? hold.kind).font(.system(size: 12)).foregroundStyle(InspectorInk.removed) }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background, in: .rect(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(status.waits ? Color(hex: BotState.approval.hex) : Color.primary.opacity(0.08), lineWidth: status.waits ? 1.5 : 1))
-    }
-
-    private func said(_ status: (text: String, waits: Bool)) -> some View {
-        HStack(spacing: 8) {
-            if status.waits { Image(systemName: "hourglass").font(.system(size: 12)).foregroundStyle(InspectorInk.approval).accessibilityHidden(true) }
-            Text(status.text).font(.system(size: 13, weight: .semibold)).lineLimit(3)
-        }
-    }
-
-    private var buttons: some View { TicketGateButtons(desk: desk, ticket: workspace.ticket, height: 28) }
-
-    /// At most three: the gate's own, the primary last.
-    nonisolated static func shown(_ rows: [KeyRow], part: Int) -> [KeyRow] { TicketGateButtons.shown(rows, part: part) }
-}
-
 /// The gate's keys as buttons, heaviest last: the registry's own rows, so a button and its key are one.
 struct TicketGateButtons: View {
     let desk: KeyDesk
@@ -71,7 +18,7 @@ struct TicketGateButtons: View {
     var part = Part.all
 
     var body: some View {
-        let all = Self.shown(desk.shown.rows, part: TicketPage.gatePart, alsoOff: alsoOff)
+        let all = Self.shown(desk.shown.rows, part: TicketStoryPage.gatePart, alsoOff: alsoOff)
         let rows = switch part {
         case .all: all
         case .primary: Array(all.suffix(1))
@@ -101,7 +48,7 @@ struct TicketSessionButtons: View {
     var live: (() -> Void)?
 
     nonisolated static func rows(_ rows: [KeyRow]) -> [KeyRow] {
-        rows.filter { $0.id.part == TicketPage.gatePart && [.handOff, .endSession].contains(TicketGateKeys.action(of: $0.id, part: $0.id.part)) }
+        rows.filter { $0.id.part == TicketStoryPage.gatePart && [.handOff, .endSession].contains(TicketGateKeys.action(of: $0.id, part: $0.id.part)) }
             .sorted { $0.risk == .destructive && $1.risk != .destructive }
     }
 
@@ -192,89 +139,6 @@ struct TicketConflicts: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
             .background(InspectorInk.approval.opacity(0.1), in: .rect(cornerRadius: 10, style: .continuous))
-        }
-    }
-}
-
-/// What the ticket points to: tab walks them, ↩ opens, space folds.
-struct TicketReferences: View {
-    let workspace: TicketWorkspace
-    let onOpen: (TicketReference) -> Void
-
-    var body: some View {
-        let all = workspace.references
-        if !all.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Button { workspace.foldsReferences.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Text("References").font(.system(size: 12, weight: .semibold))
-                        Text("\(all.count)").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
-                        Spacer(minLength: 4)
-                        InspectorKeycap(keys: "⇥")
-                        Image(systemName: workspace.foldsReferences ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain).padding(.bottom, 4).accessibilityHint(workspace.foldsReferences ? "Shows them" : "Folds them")
-                if !workspace.foldsReferences {
-                    ForEach(all) { r in
-                        Button { onOpen(r) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(r.label).font(.system(size: 11.5)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading).lineLimit(1)
-                                Text(verbatim: r.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                if r.url != nil { Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
-                            }
-                            .padding(.horizontal, 6).frame(height: 26)
-                            .background(workspace.reference?.id == r.id ? SettingsTheme.accentWash : .clear, in: .rect(cornerRadius: 6, style: .continuous))
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).disabled(r.url == nil && r.ticket == nil)
-                        .help(r.url?.absoluteString ?? (r.ticket == nil ? "The Harness no longer lists it" : "Open the ticket"))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The parts of a split ticket (`TicketParts`): a click opens a part's ticket, its PR opens in the browser.
-struct TicketPartsList: View {
-    let parts: [TicketPart]
-    let onOpen: (TicketReference) -> Void
-
-    var body: some View {
-        if !parts.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Parts").font(.system(size: 12, weight: .semibold))
-                    Text("\(parts.count)").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
-                }
-                .padding(.bottom, 4)
-                ForEach(parts) { part in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Button { onOpen(part.reference) } label: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 6) {
-                                    Text("\(part.n)").font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit()
-                                    if let repo = part.repo { Text(verbatim: repo).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary) }
-                                    Text(verbatim: part.title).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
-                                }
-                                Text([part.state, part.waitsLine].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).disabled(!part.known).help(part.known ? "Open the ticket" : "This Mac doesn't hold this part")
-                        if let pr = part.prReference {
-                            Button { onOpen(pr) } label: { Text(part.prLine).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent) }
-                                .buttonStyle(.plain).help(pr.url?.absoluteString ?? "")
-                        } else {
-                            Text(part.prLine).font(.system(size: 11)).foregroundStyle(.tertiary)
-                        }
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 4)
-                }
-            }
         }
     }
 }

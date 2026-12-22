@@ -131,7 +131,7 @@ struct TicketStatusCard: View {
         }
     }
 
-    private var isEmpty: Bool { live == nil && Self.extra(desk.shown.rows, kind: card.kind, alsoOff: alsoOff).isEmpty && TicketGateButtons.shown(desk.shown.rows, part: TicketPage.gatePart, alsoOff: alsoOff).isEmpty }
+    private var isEmpty: Bool { live == nil && Self.extra(desk.shown.rows, kind: card.kind, alsoOff: alsoOff).isEmpty && TicketGateButtons.shown(desk.shown.rows, part: TicketStoryPage.gatePart, alsoOff: alsoOff).isEmpty }
 
     /// Every button but the gate's primary.
     @ViewBuilder private var others: some View {
@@ -151,7 +151,7 @@ struct TicketStatusCard: View {
     nonisolated static func extra(_ rows: [KeyRow], kind: TicketGlance.Card.Kind, alsoOff: Set<KeyRow.ID> = []) -> [KeyRow] {
         switch kind {
         case .working, .queued, .watching:
-            rows.filter { $0.id.part == TicketPage.gatePart && TicketGateKeys.action(of: $0.id, part: $0.id.part) == .abort && ($0.isOn || alsoOff.contains($0.id)) }
+            rows.filter { $0.id.part == TicketStoryPage.gatePart && TicketGateKeys.action(of: $0.id, part: $0.id.part) == .abort && ($0.isOn || alsoOff.contains($0.id)) }
         case .session: TicketSessionButtons.rows(rows)
         default: []
         }
