@@ -35,6 +35,9 @@ struct TicketStoryPage: View {
     @State private var filter = TicketStory.Filter.everything
     @State private var sheet = false
     @State private var hidden = false
+    /// The item j and k stand on, and the folds and threads that are open.
+    @State private var cursor: String?
+    @State private var expanded: Set<String> = []
     @FocusState private var commenting: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -114,10 +117,13 @@ struct TicketStoryPage: View {
     private func story(_ ticket: MachineTicket) -> some View {
         let now = Date()
         let glance = glance(ticket, now: now)
-        let story = TicketStory.make(timeline: workspace.journey, comments: workspace.source.notes.comments(of: ticket.id).filter { $0.kind != .status }, pr: workspace.prDetail, filter: filter)
-        return TicketStoryFeed(story: story, steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) },
+        return TicketStoryFeed(story: story(of: ticket), steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) }, cursor: cursor, expanded: $expanded,
                                title: { TicketTitleField(task: task, store: store, offline: offline) },
                                gate: { gate(ticket, glance, now: now) }, composer: { commentBox(ticket) })
+    }
+
+    private func story(of ticket: MachineTicket) -> TicketStory {
+        TicketStory.make(timeline: workspace.journey, comments: workspace.source.notes.comments(of: ticket.id).filter { $0.kind != .status }, pr: workspace.prDetail, filter: filter)
     }
 
     private func gate(_ ticket: MachineTicket, _ glance: TicketGlance, now: Date) -> some View {
@@ -232,7 +238,10 @@ struct TicketStoryPage: View {
     }
 
     private var pageFacts: TicketPageKeys.Facts {
-        TicketPageKeys.Facts(ticket: facts(), section: workspace.section.rawValue, sections: workspace.rail.count, hasRows: workspace.rows > 0, hasReferences: !workspace.references.isEmpty, onReference: workspace.reference != nil,
+        let items = ticket.map { TicketStoryFeed<EmptyView, EmptyView, EmptyView>.nav(story(of: $0), expanded: expanded) } ?? []
+        let at = items.first { $0.id == cursor }
+        return TicketPageKeys.Facts(ticket: facts(), section: workspace.section.rawValue, sections: ticket.map { bench($0).tabs.count } ?? 1, hasRows: !items.isEmpty,
+                             foldable: at.map { $0.kind == .fold || !$0.threads.isEmpty } ?? false,
                              canEdit: false, engines: ticket.map { EnginesPage.canPick(EnginesPage($0, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows) } ?? false, merged: ticket?.card.mergedInto != nil, hasEvidence: ticket?.card.evidence != nil)
     }
 
@@ -281,18 +290,18 @@ struct TicketStoryPage: View {
     private func run(_ action: TicketPageKeys.Action, _ stroke: KeyStroke) {
         guard let ticket else { if action == .close { onBack() }; return }
         switch action {
-        case .section: if let n = stroke.digit, let s = TicketSection.digit(n, in: workspace.rail) { show(s) }
-        case .nextSection: workspace.step(1)
-        case .previousSection: workspace.step(-1)
-        case .down, .lineDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 1); follow()
-        case .up, .lineUp: workspace.row = max(0, workspace.row - 1); follow()
-        case .first: workspace.row = 0
-        case .last: workspace.row = max(0, workspace.rows - 1)
-        case .halfDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 8)
-        case .halfUp: workspace.row = max(0, workspace.row - 8)
-        case .open: if let reference = workspace.reference { open(reference) } else { openRow(ticket) }
-        case .references: workspace.nextReference()
-        case .fold: workspace.foldsReferences.toggle()
+        case .section: if let n = stroke.digit, let tab = TicketPageKeys.tab(digit: n, in: bench(ticket).tabs.map(\.tab)) { reveal(tab) }
+        case .nextSection: stepTab(1, ticket)
+        case .previousSection: stepTab(-1, ticket)
+        case .down: move(1)
+        case .up: move(-1)
+        case .first: move(to: 0)
+        case .last: move(to: .max)
+        case .halfDown: move(8)
+        case .halfUp: move(-8)
+        case .open: openCursor()
+        case .references: break
+        case .fold: foldCursor()
         // Which one is typed; the command asks before it ends this one.
         case .duplicate: desk.openPalette(text: "dup ")
         // The description's editor has no place on this page yet.
@@ -305,21 +314,44 @@ struct TicketStoryPage: View {
         }
     }
 
-    private func open(_ reference: TicketReference) {
-        if let url = reference.url { openURL(url) } else if let id = reference.ticket.flatMap(UUID.init(uuidString:)) { onOpen(id) }
+    // MARK: - The story's items
+
+    private var items: [TicketStoryFeed<EmptyView, EmptyView, EmptyView>.Nav] {
+        ticket.map { TicketStoryFeed<EmptyView, EmptyView, EmptyView>.nav(story(of: $0), expanded: expanded) } ?? []
     }
 
-    private func follow() {
-        if workspace.section == .diff, let files = workspace.diff?.files, files.indices.contains(workspace.row) { workspace.show(file: files[workspace.row].path) }
+    /// j and k: one item on; the first key of all stands on the newest, which is where the feed opens.
+    private func move(_ by: Int) {
+        let all = items
+        guard !all.isEmpty else { return }
+        guard let at = all.firstIndex(where: { $0.id == cursor }) else { cursor = all[all.count - 1].id; return }
+        cursor = all[min(max(0, at + by), all.count - 1)].id
     }
 
-    private func openRow(_ ticket: MachineTicket) {
-        switch workspace.section {
-        case .evidence: if let a = workspace.detail?.artifacts, a.indices.contains(workspace.row) { openArtifact(a[workspace.row]) }
-        case .engines:
-            let rows = EnginesPage(ticket, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows
-            if rows.indices.contains(workspace.row), !rows[workspace.row].isFixed { ask(workspace.verbs.engine(ticket, rows[workspace.row])) }
-        default: break
-        }
+    private func move(to index: Int) {
+        let all = items
+        if !all.isEmpty { cursor = all[min(index, all.count - 1)].id }
+    }
+
+    /// ↩: an item opens its tab, a fold opens in place.
+    private func openCursor() {
+        guard let item = items.first(where: { $0.id == cursor }) else { return }
+        if let tab = item.tab { reveal(tab) } else { toggle(item.id) }
+    }
+
+    /// Space: a fold, or the threads of a review.
+    private func foldCursor() {
+        guard let item = items.first(where: { $0.id == cursor }) else { return }
+        if item.kind == .fold { toggle(item.id); return }
+        let open = item.threads.contains { expanded.contains($0) }
+        withAnimation(Motion.select(reduceMotion)) { if open { expanded.subtract(item.threads) } else { expanded.formUnion(item.threads) } }
+    }
+
+    private func toggle(_ id: String) {
+        withAnimation(Motion.select(reduceMotion)) { if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) } }
+    }
+
+    private func stepTab(_ by: Int, _ ticket: MachineTicket) {
+        if let tab = TicketPageKeys.step(by, from: selectedTab(ticket), in: bench(ticket).tabs.map(\.tab)) { reveal(tab) }
     }
 }

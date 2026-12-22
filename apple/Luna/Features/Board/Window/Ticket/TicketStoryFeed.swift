@@ -31,11 +31,15 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
     @Binding var filter: TicketStory.Filter
     /// A click on an event or a card opens the tab it belongs to.
     let onOpen: (TicketStory.Tab) -> Void
+    /// The item the keys stand on, and the folds and threads that are open.
+    var cursor: String?
+    @Binding var expanded: Set<String>
     @ViewBuilder let title: () -> Title
     @ViewBuilder let gate: () -> Gate
     @ViewBuilder let composer: () -> Composer
     @State private var inView: String?
     @State private var flash: String?
+    @State private var visible: [String] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The id of the feed's last item, which is the gate.
@@ -52,7 +56,7 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
                             if story.rows.isEmpty { TicketNote(filter == .everything ? "Nothing has happened yet." : "Nothing here with this filter.").padding(.vertical, 12) }
                             ForEach(story.rows) { row in
                                 switch row {
-                                case .group(let group): TicketStoryGroup(group: group, flashing: flash == group.id, onOpen: onOpen).id(group.id)
+                                case .group(let group): TicketStoryGroup(group: group, flashing: flash == group.id, cursor: cursor, expanded: $expanded, onOpen: onOpen).id(group.id)
                                 case .passes(let passes): TicketStoryPasses(passes: passes, flashing: flash == passes.id).id(passes.id)
                                 }
                             }
@@ -64,7 +68,20 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
                     }
                     .defaultScrollAnchor(.bottom, for: .initialOffset)
                     // The stage whose group is at the top of the view, or the last one with the gate in sight.
-                    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.15) { ids in inView = Self.stage(of: ids, in: story) }
+                    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.15) { ids in
+                        inView = Self.stage(of: ids, in: story)
+                        visible = ids
+                    }
+                    .onChange(of: cursor) { _, new in
+                        guard let new else { return }
+                        // An item of a group that is not drawn yet has no place to go to: the group first, then the item.
+                        if let row = Self.row(containing: new, in: story), !visible.contains(row) {
+                            proxy.scrollTo(row, anchor: .top)
+                            Task { try? await Task.sleep(for: .milliseconds(80)); proxy.scrollTo(new) }
+                        } else {
+                            proxy.scrollTo(new)
+                        }
+                    }
                     .onChange(of: pick) { _, new in
                         guard let new else { return }
                         withAnimation(Motion.select(reduceMotion)) { proxy.scrollTo(new, anchor: .top) }
@@ -155,6 +172,51 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
         return ids.contains(gateId) ? stages.last ?? nil : stages.first ?? nil
     }
 
+    // MARK: The keys' items
+
+    /// What j and k walk: the events and cards, the folds, and the events of a fold that is open. A group's header is not one.
+    struct Nav: Equatable {
+        enum Kind { case event, card, fold }
+        let id: String
+        let kind: Kind
+        /// The tab ↩ opens; none for a fold, which ↩ opens in place.
+        let tab: TicketStory.Tab?
+        let group: String
+        /// A review's threads, which space folds.
+        let threads: [String]
+    }
+
+    nonisolated static func nav(_ story: TicketStory, expanded: Set<String>) -> [Nav] {
+        var out: [Nav] = []
+        for row in story.rows {
+            guard case .group(let group) = row else { continue }
+            for item in group.items {
+                switch item {
+                case .event(let e): out.append(Nav(id: e.id, kind: .event, tab: e.tab, group: group.id, threads: []))
+                case .card(let c):
+                    let threads: [String] = switch c.body {
+                    case .comment: []
+                    case .review(_, let t): t.map(\.id)
+                    case .threads(let t): t.map(\.id)
+                    }
+                    out.append(Nav(id: c.id, kind: .card, tab: c.tab, group: group.id, threads: threads))
+                case .fold(let f):
+                    out.append(Nav(id: f.id, kind: .fold, tab: nil, group: group.id, threads: []))
+                    if expanded.contains(f.id) { out += f.events.map { Nav(id: $0.id, kind: .event, tab: $0.tab, group: group.id, threads: []) } }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The row that holds an item.
+    nonisolated static func row(containing id: String, in story: TicketStory) -> String? {
+        nav(story, expanded: Set(story.rows.flatMap { row -> [String] in
+            guard case .group(let g) = row else { return [] }
+            return g.items.compactMap { if case .fold(let f) = $0 { f.id } else { nil } }
+        })).first { $0.id == id }?.group
+    }
+
     nonisolated static func name(_ filter: TicketStory.Filter) -> String {
         switch filter {
         case .everything: "Everything"
@@ -170,8 +232,9 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
 struct TicketStoryGroup: View {
     let group: TicketStory.Group
     let flashing: Bool
+    var cursor: String?
+    @Binding var expanded: Set<String>
     let onOpen: (TicketStory.Tab) -> Void
-    @State private var open: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -179,8 +242,8 @@ struct TicketStoryGroup: View {
             header
             ForEach(group.items) { item in
                 switch item {
-                case .event(let event): TicketStoryEvent(event: event, onOpen: onOpen)
-                case .card(let card): TicketStoryCard(card: card, onOpen: onOpen)
+                case .event(let event): TicketStoryEvent(event: event, picked: cursor == event.id, onOpen: onOpen).id(event.id)
+                case .card(let card): TicketStoryCard(card: card, picked: cursor == card.id, expanded: $expanded, onOpen: onOpen).id(card.id)
                 case .fold(let fold): foldRow(fold)
                 }
             }
@@ -203,20 +266,23 @@ struct TicketStoryGroup: View {
     }
 
     @ViewBuilder private func foldRow(_ fold: TicketStory.Fold) -> some View {
-        let shown = open.contains(fold.id)
+        let shown = expanded.contains(fold.id)
         Button {
-            withAnimation(Motion.select(reduceMotion)) { if shown { open.remove(fold.id) } else { open.insert(fold.id) } }
+            withAnimation(Motion.select(reduceMotion)) { if shown { expanded.remove(fold.id) } else { expanded.insert(fold.id) } }
         } label: {
             HStack(spacing: 10) {
                 TicketStoryCell { Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
                 Text(fold.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
+            .padding(.trailing, 8)
+            .picked(cursor == fold.id)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .id(fold.id)
         .accessibilityValue(shown ? "Open" : "Folded")
-        if shown { ForEach(fold.events) { TicketStoryEvent(event: $0, onOpen: onOpen) } }
+        if shown { ForEach(fold.events) { TicketStoryEvent(event: $0, picked: cursor == $0.id, onOpen: onOpen).id($0.id) } }
     }
 
     /// "BUILD · PASS 2 · 44M OF 4H".
@@ -267,6 +333,7 @@ struct TicketStoryCell<Mark: View>: View {
 
 struct TicketStoryEvent: View {
     let event: TicketStory.Event
+    var picked = false
     let onOpen: (TicketStory.Tab) -> Void
     @State private var hovered = false
 
@@ -290,6 +357,7 @@ struct TicketStoryEvent: View {
             }
             .padding(.trailing, 8)
             .background(hovered ? Color.primary.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .picked(picked)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -381,8 +449,10 @@ struct TicketStoryEvent: View {
 /// A comment or a review, said at length: a rounded card with its Markdown body. A review's threads fold under it.
 struct TicketStoryCard: View {
     let card: TicketStory.Card
+    var picked = false
+    /// The open threads, kept by the page so a key can turn them.
+    @Binding var expanded: Set<String>
     let onOpen: (TicketStory.Tab) -> Void
-    @State private var open: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -402,7 +472,7 @@ struct TicketStoryCard: View {
                 body_
             }
             .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(WindowChrome.hairline))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(picked ? SettingsTheme.accent : WindowChrome.hairline, lineWidth: picked ? 1.5 : 1))
         }
     }
 
@@ -423,9 +493,9 @@ struct TicketStoryCard: View {
     private func threadList(_ threads: [PrDetail.Thread]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(threads, id: \.id) { thread in
-                let shown = open.contains(thread.id)
+                let shown = expanded.contains(thread.id)
                 Button {
-                    withAnimation(Motion.select(reduceMotion)) { if shown { open.remove(thread.id) } else { open.insert(thread.id) } }
+                    withAnimation(Motion.select(reduceMotion)) { if shown { expanded.remove(thread.id) } else { expanded.insert(thread.id) } }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: shown ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
@@ -499,5 +569,13 @@ struct TicketStoryCard: View {
         case "DISMISSED": return ("Dismissed", .secondary)
         default: return ("Commented", .secondary)
         }
+    }
+}
+
+extension View {
+    /// The item the keys stand on: a wash and a ring in the accent, which is the selection's.
+    func picked(_ on: Bool) -> some View {
+        background(on ? SettingsTheme.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsTheme.accent, lineWidth: 1.5) } }
     }
 }

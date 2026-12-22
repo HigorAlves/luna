@@ -106,4 +106,32 @@ struct TaskClickTests {
         await w.settle("(the click picked a card)") { box.selected != nil }
         #expect(box.selected == id, "the card of \(title)")
     }
+
+    /// The page's keys: a digit opens that workbench tab, j stands on the newest item of the story and ↩ opens its tab.
+    @Test func theStoryPageTakesDigitsAndFeedKeys() async throws {
+        let (rig, id) = try demo("ATL-3")
+        try await rig.live()
+        for comment in try JSONDecoder().decode(MachineList<TicketComment>.self, from: Data(contentsOf: Self.fixtures.appending(path: "comments-ATL-3.json"))).items { rig.domain.keep(comment) }
+        let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-ATL-3.json")))
+        let timeline = try JSONDecoder().decode(TaskTimeline.self, from: Data(contentsOf: Self.fixtures.appending(path: "timeline-ATL-3.json")))
+        let store = rig.store
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, stages: timeline, everything: timeline)
+        let router = KeyRouter()
+        let view = TicketStoryPage(workspace: ws, task: try #require(store.task(id)), order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(router)
+        let w = KeyWindow(view, width: 1440, height: 900)
+        defer { w.close() }
+        await w.settle("(attached)") { router.front != nil }
+        let desk = try #require(router.front)
+        let story = TicketStory.make(timeline: timeline, comments: rig.domain.notes.comments(of: MachineBoardMap.wire(id)).filter { $0.kind != .status })
+        let newest = try #require(TicketStoryFeed<EmptyView, EmptyView, EmptyView>.nav(story, expanded: []).last?.tab)
+        let tabs = TicketWorkbench(try #require(ws.ticket), detail, timeline: timeline).tabs.map(\.tab)
+        #expect(tabs.count >= 2 && desk.take(KeyInput(KeyStroke("9"))) == true, "a digit past the tabs is heard and does nothing")
+        #expect(ws.picked == nil)
+        let first = tabs.first { $0 != newest }!, digit = tabs.firstIndex(of: first)! + 1
+        #expect(desk.take(KeyInput(KeyStroke(Character(String(digit))))))
+        await w.settle("(the digit picked the tab)") { ws.picked.map(TicketWorkbench.tab(for:)) == first }
+        #expect(desk.take(KeyInput(KeyStroke("j"))) && desk.take(KeyInput(KeyStroke(.return))))
+        await w.settle("(↩ opened the item's tab)") { ws.picked.map(TicketWorkbench.tab(for:)) == newest }
+        #expect(ws.picked.map(TicketWorkbench.tab(for:)) == newest)
+    }
 }

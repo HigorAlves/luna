@@ -128,7 +128,7 @@ enum TicketGateKeys: KeySurface {
 /// The ticket's page: its sections, and the keys only it has.
 enum TicketPageKeys: KeySurface {
     enum Action: CaseIterable, Hashable, Sendable {
-        case section, nextSection, previousSection, references, fold, down, up, lineDown, lineUp, first, last, halfDown, halfUp, open
+        case section, nextSection, previousSection, references, fold, down, up, first, last, halfDown, halfUp, open
         case ship, edit, issue, engine, duplicate, undoDuplicate, useful, notUseful, comment, close
     }
 
@@ -136,7 +136,10 @@ enum TicketPageKeys: KeySurface {
         var ticket = TicketKeyFacts()
         var section: String = "overview"
         var sections = 1
+        /// The page's rows: the story's items, or a tab's list.
         var hasRows = false
+        /// The item picked in the story folds: a fold or a review's threads.
+        var foldable = false
         var hasReferences = false
         /// tab is on one: ↩ opens it.
         var onReference = false
@@ -147,21 +150,30 @@ enum TicketPageKeys: KeySurface {
     }
 
     static let scope = KeyScope.ticket
+
+    /// The tab a digit opens, among the tabs the ticket has; none for a digit past them.
+    nonisolated static func tab(digit n: Int, in tabs: [TicketStory.Tab]) -> TicketStory.Tab? { (1...9).contains(n) && n <= tabs.count ? tabs[n - 1] : nil }
+
+    /// The tab h or l reaches, round the end.
+    nonisolated static func step(_ by: Int, from tab: TicketStory.Tab, in tabs: [TicketStory.Tab]) -> TicketStory.Tab? {
+        guard !tabs.isEmpty else { return nil }
+        let at = tabs.firstIndex(of: tab) ?? 0
+        return tabs[((at + by) % tabs.count + tabs.count) % tabs.count]
+    }
+
     static let bindings: [KeyBinding<Action, Facts>] = [
-        .init(.section, "1-9", "jump to that section", .move, weight: 30, word: "section"),
-        .init(.nextSection, "l / right", "next section", .move, weight: 31, word: "next"),
-        .init(.previousSection, "h / left", "previous section", .move, weight: 31, word: "previous"),
-        .init(.down, "j / down", "next row", .move, weight: 25, word: "down"),
-        .init(.up, "k / up", "previous row", .move, weight: 25, word: "up"),
-        .init(.lineDown, "J", "a line down", .move, word: "line down"),
-        .init(.lineUp, "K", "a line up", .move, word: "line up"),
+        .init(.section, "1-9", "open that tab", .move, weight: 30, word: "tab"),
+        .init(.nextSection, "l / right", "next tab", .move, weight: 31, word: "next"),
+        .init(.previousSection, "h / left", "previous tab", .move, weight: 31, word: "previous"),
+        .init(.down, "j / down", "next item", .move, weight: 25, word: "down"),
+        .init(.up, "k / up", "previous item", .move, weight: 25, word: "up"),
         .init(.first, "gg", "the top", .move, word: "top"),
         .init(.last, "G", "the end", .move, word: "end"),
-        .init(.halfDown, "ctrl+d", "half a page down", .move, word: "half down"),
-        .init(.halfUp, "ctrl+u", "half a page up", .move, word: "half up"),
+        .init(.halfDown, "ctrl+d", "eight items down", .move, word: "half down"),
+        .init(.halfUp, "ctrl+u", "eight items up", .move, word: "half up"),
         .init(.references, "tab", "the next reference", .move, weight: 20, word: "references") { $0.hasReferences ? .on : .off("no references here") },
-        .init(.fold, "space", "fold or unfold it", .move, weight: 20, word: "fold") { $0.hasReferences ? .on : .off("nothing folds here") },
-        .init(.open, "enter", "open the row", .move, weight: 35, word: "open") { $0.hasRows || $0.onReference ? .on : .off("no rows here") },
+        .init(.fold, "space", "fold or unfold it", .move, weight: 20, word: "fold") { $0.hasReferences || $0.foldable ? .on : .off("nothing folds here") },
+        .init(.open, "enter", "open the item", .move, weight: 35, word: "open") { $0.hasRows || $0.onReference ? .on : .off("nothing to open here") },
         .init(.ship, "S", "ship: approve it", .gate, weight: 89, risk: .destructive, symbol: "shippingbox") { $0.ticket.at(["awaiting_ship"], "approve", or: "not at the ship gate") == .hidden ? .off("not at the ship gate") : $0.ticket.action("approve", or: "not at the ship gate") },
         .init(.edit, "e", "edit the ticket", .item, weight: 60, symbol: "pencil") { $0.ticket.needs($0.canEdit, or: "it can't be edited now") },
         .init(.comment, "c", "comment", .item, weight: 55, symbol: "text.bubble") { $0.ticket.needs() },

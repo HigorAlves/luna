@@ -77,7 +77,7 @@ struct TicketRunsChart: View {
                     ForEach(points, id: \.id) { p in
                         BarMark(x: .value("Run", p.label), y: .value("Cost", p.cost)).foregroundStyle(by: .value("Stage", p.stage)).opacity(p.failed ? 0.4 : 1)
                         if p.failed { PointMark(x: .value("Run", p.label), y: .value("Cost", p.cost)).foregroundStyle(Color(hex: BotState.error.hex)).symbolSize(30) }
-                        LineMark(x: .value("Run", p.label), y: .value("Total", p.total)).foregroundStyle(Color.primary.opacity(0.6)).interpolationMethod(.monotone)
+                        LineMark(x: .value("Run", p.label), y: .value("Total", p.total)).foregroundStyle(Color.primary.opacity(0.6)).interpolationMethod(.linear)
                     }
                     if let ceiling { RuleMark(y: .value("Ceiling", ceiling)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(Color(hex: BotState.approval.hex)) }
                 }

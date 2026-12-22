@@ -389,8 +389,8 @@ struct TicketPage: View {
         case .section: if let n = stroke.digit, let s = TicketSection.digit(n, in: workspace.rail) { workspace.pick(s) }
         case .nextSection: workspace.step(1)
         case .previousSection: workspace.step(-1)
-        case .down, .lineDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 1); follow()
-        case .up, .lineUp: workspace.row = max(0, workspace.row - 1); follow()
+        case .down: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 1); follow()
+        case .up: workspace.row = max(0, workspace.row - 1); follow()
         case .first: workspace.row = 0
         case .last: workspace.row = max(0, workspace.rows - 1)
         case .halfDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 8)

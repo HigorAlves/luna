@@ -128,7 +128,7 @@ struct TicketSpendTile: View {
             Chart {
                 ForEach(Array(spend.cumulative.enumerated()), id: \.offset) { i, value in
                     AreaMark(x: .value("Run", i), y: .value("Cost", value)).foregroundStyle(Color(hex: BotState.working.hex).opacity(0.15))
-                    LineMark(x: .value("Run", i), y: .value("Cost", value)).foregroundStyle(Color(hex: BotState.working.hex))
+                    LineMark(x: .value("Run", i), y: .value("Cost", value)).foregroundStyle(Color(hex: BotState.working.hex)).interpolationMethod(.linear)
                     PointMark(x: .value("Run", i), y: .value("Cost", value)).foregroundStyle(Color(hex: BotState.working.hex)).symbolSize(18)
                 }
                 if let ceiling = spend.ceilingUsd {
@@ -271,47 +271,54 @@ struct TicketGantt: View {
     var body: some View {
         let rows = Self.rows(bars)
         let total = rows.last?.end ?? 1
+        HStack(alignment: .top, spacing: 8) {
+            // Each name has its row's height, so the names and the bands of the chart cannot drift apart.
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(rows, id: \.id) { row in Text(row.label).font(.system(size: 11)).lineLimit(1).frame(height: Self.rowHeight) }
+            }
+            .fixedSize()
+            chart(rows, total: total)
+        }
+    }
+
+    static let rowHeight: CGFloat = 26
+
+    private func chart(_ rows: [Row], total: Int) -> some View {
         Chart {
             ForEach(rows, id: \.id) { row in
-                // The name sits over its own bar, so no axis has to line up with the rows.
-                RuleMark(xStart: .value("Start", 0), xEnd: .value("End", 0), y: .value("Stage", row.label))
-                    .foregroundStyle(Color.clear)
-                    .annotation(position: .top, alignment: .leading, spacing: 1) { Text(row.label).font(.system(size: 10.5)).foregroundStyle(.secondary) }
-                BarMark(xStart: .value("Start", row.start), xEnd: .value("End", row.end), y: .value("Stage", row.label), height: .fixed(10))
+                BarMark(xStart: .value("Start", row.start), xEnd: .value("End", row.end), y: .value("Stage", row.id), height: .fixed(14))
                     .foregroundStyle(row.current ? Color(hex: BotState.working.hex) : Color.primary.opacity(0.3)).cornerRadius(3)
+                    .annotation(position: .trailing, spacing: 4) { Text(TaskTimes.span(row.durationMs)).font(.system(size: 10.5)).foregroundStyle(.secondary).monospacedDigit() }
                 if row.waited > 0 {
-                    BarMark(xStart: .value("Start", row.start), xEnd: .value("Waited", row.start + row.waited), y: .value("Stage", row.label), height: .fixed(10))
+                    BarMark(xStart: .value("Start", row.start), xEnd: .value("Waited", row.start + row.waited), y: .value("Stage", row.id), height: .fixed(14))
                         .foregroundStyle(Color(hex: BotState.approval.hex)).cornerRadius(3)
                 }
                 if let limit = row.limit, row.over {
-                    RuleMark(x: .value("Limit", row.start + limit), yStart: .value("Stage", row.label), yEnd: .value("Stage", row.label))
+                    RuleMark(x: .value("Limit", row.start + limit), yStart: .value("Stage", row.id), yEnd: .value("Stage", row.id))
                         .lineStyle(StrokeStyle(lineWidth: 2, dash: [2, 2])).foregroundStyle(Color(hex: BotState.error.hex))
                 }
             }
         }
-        .chartYScale(domain: rows.map(\.label))
-        .chartXScale(domain: 0...total)
+        .chartYScale(domain: rows.map(\.id))
+        // Room after the last bar for its duration.
+        .chartXScale(domain: 0...Int(Double(total) * 1.16))
         .chartYAxis(.hidden)
-        .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                AxisGridLine().foregroundStyle(WindowChrome.hairline)
-                AxisValueLabel { if let ms = value.as(Int.self) { Text(TaskTimes.span(ms)).font(.system(size: 10.5)) } }
-            }
-        }
-        .frame(height: CGFloat(rows.count) * 34 + 24)
+        .chartXAxis(.hidden)
+        .chartPlotStyle { $0.frame(height: CGFloat(rows.count) * Self.rowHeight) }
+        .frame(height: CGFloat(rows.count) * Self.rowHeight)
     }
 
-    struct Row { let id: String; let label: String; let start: Int; let end: Int; let waited: Int; let limit: Int?; let over: Bool; let current: Bool }
+    struct Row { let id: String; let label: String; let start: Int; let end: Int; let durationMs: Int; let waited: Int; let limit: Int?; let over: Bool; let current: Bool }
 
-    /// The bars one after the other; a pass too short to see keeps a hairline of width.
+    /// The bars one after the other. A pass too short to see keeps a floor of width, and says its real time after it.
     nonisolated static func rows(_ bars: [TicketWorkbench.Bar]) -> [Row] {
         let wall = max(1, bars.reduce(0) { $0 + $1.durationMs })
         var at = 0
         return bars.map { bar in
-            let length = max(bar.durationMs, wall / 120)
+            let length = max(bar.durationMs, wall / 50)
             defer { at += length }
-            let label = bar.pass.map { "\(bar.stage) \($0)" } ?? bar.stage
-            return Row(id: bar.id, label: label, start: at, end: at + length, waited: min(bar.waitingOnYouMs, length), limit: bar.limitMs,
+            let label = bar.pass.map { "\(bar.stage) · pass \($0)" } ?? bar.stage
+            return Row(id: bar.id, label: label, start: at, end: at + length, durationMs: bar.durationMs, waited: min(bar.waitingOnYouMs, length), limit: bar.limitMs,
                        over: bar.limitMs.map { bar.durationMs > $0 } ?? false, current: bar.current)
         }
     }
