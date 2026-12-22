@@ -327,6 +327,6 @@ struct TicketHost: View {
     }
 
     private var page: some View {
-        TicketPage(workspace: workspace, task: task, order: order, onOpenSession: onOpenSession, onBack: onBack, onOpen: onOpen, compact: compact, onOpenPage: onOpenPage)
+        TicketPage(workspace: workspace, task: task, order: order, onOpenSession: onOpenSession, onBack: onBack, onOpen: onOpen)
     }
 }

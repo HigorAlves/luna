@@ -3,9 +3,8 @@ import LunaDesign
 import SwiftUI
 import BuddyEngine
 
-/// A ticket of the machine's, whole: on the page as the Luna UI Study's TaskDetail and TaskTimeline draw it, beside the board as its
-/// TaskInspector. What it asks and what answers it is the ticket's own `actions`; its tabs are the design's five, then the ones
-/// the ticket has data for (a digit each). Both read what the machine says, once for each version of the ticket.
+/// A ticket of the machine's, whole, as the Luna UI Study's TaskDetail and TaskTimeline draw it. What it asks and what answers it is the ticket's own `actions`; its tabs are the design's five, then the ones
+/// the ticket has data for (a digit each). It reads what the machine says, once for each version of the ticket.
 struct TicketPage: View {
     let workspace: TicketWorkspace
     let task: BoardTask
@@ -17,8 +16,6 @@ struct TicketPage: View {
     @Environment(RunController.self) var runs
     @State var desk = KeyDesk()
     /// Beside the board: one column, no rail.
-    var compact = false
-    var onOpenPage: ((TicketSection?) -> Void)? = nil
     @State private var editRequest = 0
     /// The edit key pressed off the Detail tab: the description opens once Detail is on screen.
     @State private var pendingEdit = false
@@ -33,14 +30,13 @@ struct TicketPage: View {
 
     var body: some View {
         Group {
-            if compact { inspectorLayout } else { pageLayout }
+            pageLayout
         }
         .surfaceKeys(desk, source)
         .onAppear { workspace.load() }
         // Opened to be read and answered: the window would give its title's field the cursor.
-        // Once its surface is in the window, which is told a turn after it appears. Beside the board, the board keeps the keys.
+        // Once its surface is in the window, which is told a turn after it appears.
         .task {
-            guard !compact else { return }
             try? await Task.sleep(for: .milliseconds(50))
             if !Task.isCancelled { desk.refocus() }
         }
@@ -48,8 +44,7 @@ struct TicketPage: View {
         .onChange(of: ticket?.seq) { _, _ in workspace.load() }
         // Back from being away: what it shows is read again.
         .onChange(of: offline) { _, _ in workspace.load() }
-        // Beside the board, the board answers.
-        .modifier(BoardAnswers(store: store, desk: desk, isOn: !compact))
+        .modifier(BoardAnswers(store: store, desk: desk))
     }
 
     private var pageLayout: some View {
@@ -127,56 +122,6 @@ struct TicketPage: View {
         return out
     }
 
-    /// The inspector: its head block (ids, title, four chips, the run strip) over a hairline, the tabs, the tab, the comment box.
-    private var inspectorLayout: some View {
-        VStack(spacing: 0) {
-            // All of it scrolls but the comment box: a pinned head would take a short window's height from the rows under it.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        head
-                        title
-                        if let ticket {
-                            TaskChipsRow(task: task, ticket: ticket, store: store, offline: offline, compact: true)
-                            if let card = TaskRunWords.card(ticket, workspace.detail, now: Date()), !ticket.waitingOnYou {
-                                TaskRunStripLine(card: card, live: runs.liveSession(for: task).map { live in { onOpenSession(live.id) } })
-                            } else if workspace.status.waits || offline != nil {
-                                TaskWaitingStrip(text: offline ?? workspace.status.text, offline: offline != nil, onOpen: onOpenPage.map { open in { open(nil) } })
-                            }
-                            if let activity = TaskRunWords.activity(ticket) { TaskActivityLine(activity: activity) }
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
-                    .overlay(alignment: .bottom) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
-                    if let ticket {
-                        inspectorTabs
-                            .padding(.horizontal, 16)
-                            .overlay(alignment: .bottom) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
-                        VStack(alignment: .leading, spacing: 12) {
-                            TicketUnmade(task: task, store: store, offline: offline, desk: desk, onBack: onBack)
-                            TicketConflicts(workspace: workspace, task: task)
-                            inspectorContent(ticket)
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 10)
-                    } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            TicketUnmade(task: task, store: store, offline: offline, desk: desk, onBack: onBack)
-                            TicketOfflineBody(task: task, why: offline)
-                        }
-                        .padding(16)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .clipped()
-            if let ticket {
-                TaskCommentBox(text: Bindable(workspace).comment, canComment: offline == nil, toAgent: ticket.execution == .session, onSend: comment, focus: $commenting)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .overlay(alignment: .top) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
-            }
-        }
-    }
-
     // MARK: - Top
 
     private var band: some View {
@@ -214,23 +159,6 @@ struct TicketPage: View {
         return InspectorIconButton(symbol: symbol, help: help) { if let next { onOpen(next) } }.disabled(next == nil)
     }
 
-    private var head: some View {
-        HStack(spacing: 8) {
-            Text(board.displayId(of: task) ?? "Ticket").font(.system(size: 11, weight: .semibold, design: .monospaced))
-            if let p = ticket?.projectRef.map({ ($0.name, $0.hue) }) ?? board.project(task.projectId).map({ ($0.name, $0.hue) }) {
-                Circle().fill(Color(hex: BoardPalette.hex(p.1))).frame(width: 6, height: 6)
-                Text(p.0).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let onOpenPage { Button { onOpenPage(nil) } label: { Text("Open full page ⤢") }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(SettingsTheme.accent).help("Open full page (↩)") }
-            InspectorIconButton(symbol: "xmark", help: "Close (esc)", action: onBack)
-        }
-        .frame(height: 22)
-    }
-
-    /// The inspector's first tab, Details, stands for no section: nothing is picked.
-    private var onDetails: Bool { workspace.picked.map { !workspace.rail.contains($0) } ?? true }
-
     private var title: some View {
         Group {
             if offline == nil {
@@ -239,7 +167,7 @@ struct TicketPage: View {
                 Text(task.title)
             }
         }
-        .font(.system(size: compact ? 16 : 22, weight: .bold))
+        .font(.system(size: 22, weight: .bold))
     }
 
     // MARK: - The page
@@ -273,61 +201,9 @@ struct TicketPage: View {
         if let activity = TaskRunWords.activity(ticket) { TaskActivityLine(activity: activity) }
     }
 
-    // MARK: - The inspector
-
-    /// Details, then Review at the plan's gate or Plan after it, then the design's own four with their counts.
-    private var inspectorTabs: some View {
-        let on = workspace.section
-        let rail = workspace.rail
-        let plan: [TicketSection] = rail.contains(.review) ? [.review] : rail.contains(.plan) ? [.plan] : []
-        return HStack(spacing: 18) {
-            Button { workspace.picked = nil } label: { InspectorTabLabel(title: "Details", on: onDetails, underline: underline) }.buttonStyle(.plain)
-            ForEach(plan + [.activity, .runs, .diff, .timeline], id: \.self) { s in
-                Button { workspace.pick(s) } label: { InspectorTabLabel(title: s.label, count: count(s), on: !onDetails && s == on, underline: underline) }.buttonStyle(.plain)
-            }
-        }
-        .animation(Motion.select(reduceMotion), value: onDetails ? nil : on)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     /// Triage's hours and labels, while some wait to be taken.
     private func suggestion(_ ticket: MachineTicket) -> some View {
         TicketSuggestionCard(ticket: ticket, names: MachineBoardMap.labelNames(workspace.source.planner), verbs: workspace.verbs, offline: offline)
-    }
-
-    @ViewBuilder private func inspectorContent(_ ticket: MachineTicket) -> some View {
-        if onDetails {
-            let pickers = TaskPickers(taskId: task.id, store: store)
-            LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], alignment: .leading, spacing: 4) {
-                TaskDetailCell(key: "Priority") { PriorityGlyph(priority: task.effectivePriority); Text(TaskWords.priorityLine(task)) } editor: { pickers.priority(current: task.priority, close: $0) }
-                TaskDetailCell(key: "Stage") { Text(TaskPropertiesRail.stage(task, ticket)) } editor: { pickers.stage(current: BoardLogic.stage(of: task), close: $0) }
-                TaskDetailCell(key: "Kind") { Text(TaskChipsRow.kind(task, ticket) ?? "Task") } editor: { pickers.kind(current: task.kind, close: $0) }
-                if let type = TaskChipsRow.type(ticket) { VStack(alignment: .leading, spacing: 1) {
-                    Text("Type").font(.system(size: 10.5)).foregroundStyle(.secondary)
-                    Text(type).font(.system(size: 12.5)).lineLimit(1)
-                }.padding(.horizontal, 8).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading) }
-                TaskDetailCell(key: "Labels") {
-                    if ticket.labelRefs.isEmpty && task.labels.isEmpty { Text("None").foregroundStyle(.tertiary) }
-                    ForEach(ticket.labelRefs.isEmpty ? task.labels : ticket.labelRefs.map(\.name), id: \.self) { TaskTag(text: $0) }
-                } editor: { TaskLabelsEditor(task: task, store: store, close: $0) }
-                TaskDetailCell(key: "Estimate") { Text(TaskWords.estimateLine(estimate: task.estimateMinutes, actualSeconds: task.actualSeconds) ?? "None") } editor: { pickers.estimate(current: task.estimateMinutes, actualSeconds: task.actualSeconds, close: $0) }
-                TaskDetailCell(key: "Planned") { Text(TaskWords.plannedLine(day: task.day, start: task.startMinute, estimate: nil, today: store.today) ?? "Not planned") } editor: { pickers.planned(task, close: $0) }
-                TaskDetailCell(key: "Runs on") { Text(TaskPropertiesRail.runsOn(ticket, workspace.detail, stage: BoardLogic.stage(of: task).name) ?? "Not yet") } editor: { _ in EmptyView() }
-                TaskDetailCell(key: "Jira") { Text(ticket.card.jira?.key ?? "None") } editor: { _ in EmptyView() }
-            }
-            TaskBodySections(ticket: ticket, detail: workspace.detail, task: task, store: store, readOnly: offline != nil, compact: true, editRequest: editRequest).padding(.horizontal, 8).padding(.top, 8)
-            suggestion(ticket).padding(.horizontal, 8)
-        } else {
-            switch workspace.section {
-            case .review, .plan:
-                if let page = PlanPage(ticket, workspace.detail) { TicketPlanView(page: page, record: ticket.card.record, review: workspace.section == .review).padding(.horizontal, 8) } else { TicketNote("No plan yet.").padding(.horizontal, 8) }
-            case .activity: TaskActivityList(timeline: workspace.journey, problem: workspace.timelineProblem).padding(.horizontal, 8)
-            case .runs: TicketRunsView(runs: workspace.detail?.runs ?? [], row: workspace.row) { workspace.row = $0 }
-            case .diff: TicketDiffView(diff: workspace.diff, patch: workspace.patch, file: workspace.file) { workspace.show(file: $0) }
-            case .timeline: TaskInspectorTimeline(timeline: workspace.timeline, view: Bindable(workspace).timelineMode, problem: workspace.timelineProblem, onOpenPage: onOpenPage.map { open in { open(nil) } })
-            default: EmptyView()
-            }
-        }
     }
 
     // MARK: - Tabs
@@ -364,8 +240,8 @@ struct TicketPage: View {
         case .runs: workspace.detail?.runs.count ?? 0
         case .diff: workspace.diff?.files.count ?? 0
         case .evidence: workspace.detail?.artifacts.count ?? 0
-        case .detail: compact ? 0 : max(ticket?.commentCount ?? 0, task.comments.filter { $0.kind != .status }.count)
-        case .activity: compact ? workspace.detail?.events.count ?? 0 : 0
+        case .detail: max(ticket?.commentCount ?? 0, task.comments.filter { $0.kind != .status }.count)
+        case .activity: 0
         case .tests: workspace.detail?.tests?.cases.count ?? 0
         case .result: ticket.map { ResultPage($0, workspace.detail).findings.count } ?? 0
         case .question: ticket.map { QuestionPage($0, workspace.detail).questions.count } ?? 0
@@ -526,11 +402,9 @@ struct TicketPage: View {
         case .duplicate: desk.openPalette(text: "dup ")
         case .edit:
             // The description is on the Detail tab: go there first, then ask its editor to open once it is on screen.
-            if !compact {
-                if workspace.section == .detail { editRequest += 1 }
-                else { pendingEdit = true; workspace.pick(.detail) }
-            }
-        case .comment: if compact { commenting = true } else { workspace.pick(.detail); commenting = true }
+            if workspace.section == .detail { editRequest += 1 }
+            else { pendingEdit = true; workspace.pick(.detail) }
+        case .comment: workspace.pick(.detail); commenting = true
         case .issue: if let url = TicketKeyFacts.issue(ticket) { openURL(url) }
         case .useful: workspace.verbs.rate(ticket, useful: true)
         case .close: onBack()

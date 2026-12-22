@@ -30,27 +30,6 @@ struct TaskClickTests {
         #expect(element.map(AXWords.press) == true, "\(label) takes a press; VoiceOver finds \(AXWords.of(w.host)); \(String(describing: element.map { type(of: $0) }))")
     }
 
-    /// The inspector's × and its "Open full page".
-    @Test func theInspectorsCloseButtonCloses() async throws {
-        let (rig, id) = try demo("ATL-3")
-        try await rig.live()
-        let box = Box()
-        let task = try #require(rig.store.task(id))
-        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { rig.store }), reads: TicketHost.reads(compact: true))
-        let view = TicketPage(workspace: ws, task: task, order: [id], onOpenSession: { _ in }, onBack: { box.closed += 1 }, onOpen: { _ in }, compact: true, onOpenPage: { box.opened += 1; box.section = $0 }).environment(rig.store).keyRoot(KeyRouter())
-        AXWords.on(true)
-        defer { AXWords.on(false) }
-        let w = KeyWindow(view, width: 480, height: 900)
-        defer { w.close() }
-        await press("Close (esc)", in: w)
-        await w.settle("(the × closed it)") { box.closed == 1 }
-        #expect(box.closed == 1 && box.opened == 0, "the × in the inspector's head")
-        await press("Open full page", in: w)
-        await w.settle("(Open full page opened it)") { box.opened == 1 }
-        #expect(box.closed == 1 && box.opened == 1, "Open full page")
-        #expect(box.section == .some(nil), "from the inspector's button the page opens on no section")
-    }
-
     /// The sidebar's glance of a demo ticket, over the real board's keys.
     private func glance(_ key: String, router: KeyRouter, box: Box) async throws -> some View {
         let (rig, id) = try demo(key)

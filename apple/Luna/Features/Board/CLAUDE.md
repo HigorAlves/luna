@@ -78,14 +78,14 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 ### Window/Ticket/
 - `TaskBodySections.swift` — description, criteria "3 of 4" with passed-in, subtasks
 - `TaskJourneyView.swift` — the eight stages and their time
-- `TaskRailViews.swift` — the chips, the live-run card and strip, the Properties · Agent · Links · Clocks rail
+- `TaskRailViews.swift` — the chips, the Properties · Agent · Links · Clocks rail
 - `TaskTabViews.swift` — activity, comments and their box; tests, the live pull request, engines
-- `TaskTimelineViews.swift` — Stages only | Everything, the time rail, the inspector's summary
+- `TaskTimelineViews.swift` — Stages only | Everything, the time rail
 - `TaskWideViews.swift`
 - `TicketGlanceView.swift` — the sidebar beside the board: one scroll, the comment box pinned; its words are `TicketGlance`'s, its keys `TicketGlanceKeys` over the page's gate
 - `TicketGlanceSections.swift` — the stage strip, a status row, Properties with the Add line, the last of Activity
 - `TicketStatusCard.swift` — the sidebar's one card: what happens, who it waits on, the gate's buttons
-- `TicketPage.swift` — the shell: band, title, keys, the tabs (Detail first: the ticket's own text); `compact` is the inspector
+- `TicketPage.swift` — the shell: band, title, keys, the tabs (Detail first: the ticket's own text)
 - `TicketPageParts.swift` — the decision bar, conflicts, references, prompts
 - `TicketReviewViews.swift` — the review a gate would post: the verdict chip, the body (three lines, Read all), each line comment as a card under its hunk, the replies; Edit, Remove, Restore
 - `TicketSectionViews.swift` — the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes
@@ -105,7 +105,7 @@ Each block is the old Map entry that described this area; a name in it may now s
                                 PriorityGlyph) + LiveBand, TodayView (the study's Today: Not planned by stage, the week strip, the
                                 day's capacity and rows, Now with Focus) + TimeboxRail (the day over the calendars, drawn as Calendar
                                 draws them; tasks white; Plan my day dashed), the task as the study draws it:
-                                BoardTaskInspector (beside the board) and BoardTaskPage (the full page, in place of the board, ⌘↩): both hosts of one
+                                BoardTaskInspector (the glance beside the board) and BoardTaskPage (the full page, in place of the board, ⌘↩): both hosts of one
                                 TicketHost (Ticket/), over TaskParts (TaskWords, the chips and pickers, GreenCheckboxStyle, CommentRow),
                                 + EngineMenus (RunEngineLabel, the composer's engine rows)
                                 + DescriptionEditor, ClockViews (BudgetRow), MachineConnectCard (Views/Machine: the one "Connect a Harness" state, for the board, Today, the Inbox, Git, Jira, Harness mode and the Machine group's panes),
@@ -156,17 +156,17 @@ Each block is the old Map entry that described this area; a name in it may now s
 ```
 
 ```
-    Views/Board/Ticket/         a ticket as the Luna UI Study's TaskDetail + TaskTimeline (the page) and TaskInspector + TaskInspectorTimeline (beside the board):
-                                TicketPage (the shell: band, title, keys, the tabs; `compact` is the inspector), TaskJourneyView (the eight stages and their time),
-                                TaskRailViews (the chips, the live-run card and strip, the Properties · Agent · Links · Clocks rail), TaskBodySections (description,
-                                criteria "3 of 4" with passed-in, subtasks), TaskTimelineViews (Stages only | Everything, the time rail, the inspector's summary),
+    Views/Board/Ticket/         a ticket as the Luna UI Study's TaskDetail + TaskTimeline (the page); beside the board the ticket is a glance (TicketGlanceView, TicketStatusCard, TicketGlanceSections):
+                                TicketPage (the shell: band, title, keys, the tabs), TaskJourneyView (the eight stages and their time),
+                                TaskRailViews (the chips, the Properties · Agent · Links · Clocks rail), TaskBodySections (description,
+                                criteria "3 of 4" with passed-in, subtasks), TaskTimelineViews (Stages only | Everything, the time rail),
                                 TicketSuggestionCard (triage's suggested hours and labels while some wait to be taken: Accept, a check per value, Dismiss; never applied by itself; TicketHints: its words, the card's chip, "N comments since this plan"),
                                 TaskTabViews (activity, comments and their box; tests, the live pull request, engines), TicketPageParts (the decision bar, conflicts,
                                 references, prompts), TicketPlanViews (Review and Plan), TicketSectionViews (the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes)
 ```
 
 ```
-    Views/Board/BoardMachineKeys the machine board's keys (BoardKeyed), its questions and refusals (BoardAnswers), the Inbox's own read failing (BoardOfflineCard), a ticket as page or inspector (TicketHost)
+    Views/Board/BoardMachineKeys the machine board's keys (BoardKeyed), its questions and refusals (BoardAnswers), the Inbox's own read failing (BoardOfflineCard), a ticket as page or glance (TicketHost)
 ```
 
 ```
@@ -179,6 +179,7 @@ Each block is the old Map entry that described this area; a name in it may now s
 Moved from the root CLAUDE.md, which keeps a pointer.
 
 ### The board and the plan
+- The ticket sidebar is a glance (`docs/design/plan/ticket-sidebar.html`): one scroll, a status card with the gate's own buttons, rows that open the page on a tab; only the comment box is pinned, and its words are `TicketGlance`'s.
 - Priority leads (the study's Priority page): `PriorityGlyph` opens every card, row and the task; each stage orders by priority, then your order inside a level (`BoardViewOptions.Order.priorityFirst`, the default; Manual stays in Display); 1–4 and 0 set it on the focused card or the selection; Start's queue takes the most pressing ticket first.
 - Filters follow the study's Filters page: several values in a category widen, categories narrow (`BoardLogic.Filter`, sets; `BoardFilterCategory`); every active one is a token under the band, its value opening its category; counts are what is left with the rest applied, computed when the menu shows. A sidebar view is a named filter (`Filter.view`): one token; touching a token leaves the view. "Waiting on you" is no sidebar view any more: a filter or saved view naming it opens the Inbox (`Inbox.opensInbox`), and the name stays reserved. Save as view keeps the tokens, never the search, in `Board.savedViews` (state JSON, no CloudKit change). The menus, switches and chips are ours in the accent, never a stock `Picker`, `Menu` or switch.
 - Today follows the study's Today page: one day at a time (the week strip picks it, today by default), Not planned by stage on the left (Plan first), the day's cards as Now, Later, Earlier and No time (`TodayPlan.rows`: now from the clock when something redraws, never a timer of its own), the timeline on the right. A drop on a day of the strip plans the card there, on Not planned takes it off its day; neither moves its stage. A card left open on an earlier day is carried onto today with no time (its old time is stale); one block length for the list, the timeline and a drop (`BoardLogic.blockMinutes`). A drag that can reach the timeline says what it carries (`BoardNavigator.dragging`: a card or a template), so its preview has its title and length. The filter bar narrows all three panes and the band's line; the calendar's events are never filtered, and a day outside the calendar's two weeks is read once when shown (`CalendarService.events(on:)`), never watched. Plan my day is the band's, and plans today; its right-click estimates today's tasks.

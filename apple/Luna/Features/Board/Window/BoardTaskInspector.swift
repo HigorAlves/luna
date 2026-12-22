@@ -1,7 +1,7 @@
 import LunaMachine
 import SwiftUI
 
-/// A ticket beside the board, as the Luna UI Study's TaskInspector draws it: a ticket of the machine's, nothing else.
+/// A ticket beside the board, as a glance (`TicketGlanceView`): a ticket of the machine's, nothing else.
 struct BoardTaskInspector: View {
     let taskId: UUID
     let onOpenSession: (UUID) -> Void

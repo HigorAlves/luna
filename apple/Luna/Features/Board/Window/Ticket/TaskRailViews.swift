@@ -9,46 +9,37 @@ struct TaskChipsRow: View {
     let ticket: MachineTicket
     let store: BoardStore
     let offline: String?
-    /// The inspector shows four: stage, priority, due, estimate.
-    var compact = false
     var now = Date()
 
     var body: some View {
         let stage = BoardLogic.stage(of: task), pickers = TaskPickers(taskId: task.id, store: store), board = store.board
         let project = ticket.projectRef.map { ($0.name, $0.hue) } ?? board.project(task.projectId).map { ($0.name, $0.hue) }
         WrapLayout(spacing: 6) {
-            TaskFieldChip(height: compact ? 24 : 26, help: "Stage: where the Harness says it is") {
+            TaskFieldChip(height: 26, help: "Stage: where the Harness says it is") {
                 Image(systemName: stage.symbol).font(.system(size: 11)).foregroundStyle(.secondary); Text(stage.name)
             } editor: { close in pickers.stage(current: stage, close: close) }
-            TaskFieldChip(height: compact ? 24 : 26, help: "Priority") {
+            TaskFieldChip(height: 26, help: "Priority") {
                 PriorityGlyph(priority: task.effectivePriority); Text(TaskWords.priorityLine(task)).foregroundStyle(task.effectivePriority == .urgent ? InspectorInk.removed : Color.primary)
             } editor: { close in pickers.priority(current: task.priority, close: close) }
-            if !compact {
-                TaskFieldChip(height: 26, help: "Project") {
-                    if let project { Circle().fill(Color(hex: BoardPalette.hex(project.1))).frame(width: 6, height: 6); Text(project.0) }
-                    else { Text("Project").foregroundStyle(.tertiary) }
-                } editor: { close in pickers.project(current: task.projectId, close: close) }
-                if let kind = Self.kind(task, ticket) {
-                    TaskFieldChip(height: 26, help: "Kind") { Text(kind) } editor: { close in pickers.kind(current: task.kind, close: close) }
-                }
-                if let type = Self.type(ticket) {
-                    Text(type).font(.system(size: 12)).lineLimit(1).padding(.horizontal, 9).frame(height: 26)
-                        .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-                        .help("Type of work, from triage")
-                }
+            TaskFieldChip(height: 26, help: "Project") {
+                if let project { Circle().fill(Color(hex: BoardPalette.hex(project.1))).frame(width: 6, height: 6); Text(project.0) }
+                else { Text("Project").foregroundStyle(.tertiary) }
+            } editor: { close in pickers.project(current: task.projectId, close: close) }
+            if let kind = Self.kind(task, ticket) {
+                TaskFieldChip(height: 26, help: "Kind") { Text(kind) } editor: { close in pickers.kind(current: task.kind, close: close) }
             }
-            if compact {
-                due(pickers)
-                estimate(pickers)
-            } else {
-                estimate(pickers)
-                due(pickers)
-                if !task.labels.isEmpty || !ticket.labelRefs.isEmpty { labels(pickers) }
+            if let type = Self.type(ticket) {
+                Text(type).font(.system(size: 12)).lineLimit(1).padding(.horizontal, 9).frame(height: 26)
+                    .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                    .help("Type of work, from triage")
             }
-            if let clock = BoardClocks.cardClock(task, now: now) { TaskClockChip(clock: clock, height: compact ? 24 : 26) }
+            estimate(pickers)
+            due(pickers)
+            if !task.labels.isEmpty || !ticket.labelRefs.isEmpty { labels(pickers) }
+            if let clock = BoardClocks.cardClock(task, now: now) { TaskClockChip(clock: clock, height: 26) }
             if let session = task.machine?.session {
-                InspectorPill(text: "\(session.agent) holds it", fill: InspectorInk.working.opacity(0.14), ink: InspectorInk.working, size: 11, weight: .semibold, vertical: 4, horizontal: 9, radius: 7).frame(height: compact ? 24 : 26)
+                InspectorPill(text: "\(session.agent) holds it", fill: InspectorInk.working.opacity(0.14), ink: InspectorInk.working, size: 11, weight: .semibold, vertical: 4, horizontal: 9, radius: 7).frame(height: 26)
             }
         }
         .disabled(offline != nil)
@@ -66,7 +57,7 @@ struct TaskChipsRow: View {
     }
 
     @ViewBuilder private func estimate(_ pickers: TaskPickers) -> some View {
-        TaskFieldChip(height: compact ? 24 : 26, help: "Estimate") {
+        TaskFieldChip(height: 26, help: "Estimate") {
             if let e = task.estimateMinutes { Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(.secondary); Text(BoardLogic.duration(minutes: e)) }
             else { Text("Estimate").foregroundStyle(.tertiary) }
         } editor: { close in pickers.estimate(current: task.estimateMinutes, actualSeconds: task.actualSeconds, close: close) }
@@ -74,7 +65,7 @@ struct TaskChipsRow: View {
 
     @ViewBuilder private func due(_ pickers: TaskPickers) -> some View {
         let chip = task.dueAt.flatMap { BoardLogic.dueChip($0, now: now) }
-        TaskFieldChip(height: compact ? 24 : 26, help: "Due") {
+        TaskFieldChip(height: 26, help: "Due") {
             if let due = task.dueAt { Text(chip?.text ?? due.formatted(.dateTime.day().month(.abbreviated))).foregroundStyle(chip?.late == true ? InspectorInk.removed : Color.primary) }
             else { Text("Due").foregroundStyle(.tertiary) }
         } editor: { close in pickers.due(task, close: close) }
@@ -145,30 +136,6 @@ struct TaskRunCard: View {
     }
 
     private var stop: [KeyRow] { desk.shown.rows.filter { $0.id.part == TicketPage.gatePart && TicketGateKeys.action(of: $0.id, part: $0.id.part) == .abort } }
-}
-
-/// The inspector's smaller run strip: "Working · phase 3 of 5 · $1.42 of $5", Open session.
-struct TaskRunStripLine: View {
-    let card: TaskRunWords.Card
-    var live: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            RunRing(status: .working).frame(width: 14, height: 14)
-            Text("\(Text("Working").fontWeight(.semibold)) · \(Self.rest(card))").font(.system(size: 12)).lineLimit(1)
-            Spacer(minLength: 6)
-            if let live { Button("Open session") { live() }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)) }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(hex: BotState.working.hex), lineWidth: 1.5))
-    }
-
-    /// "phase 3 of 5 · $1.42 of $5": the card's phase, and the last part of its line, the spend.
-    nonisolated static func rest(_ card: TaskRunWords.Card) -> String {
-        [card.rest?.components(separatedBy: ",").first, card.line.components(separatedBy: " · ").last.flatMap { $0.contains("$") ? $0 : nil }].compactMap { $0 }.joined(separator: " · ")
-    }
 }
 
 /// What the running stage does now, whole, and how long ago the machine said it: "Rebasing onto main · 3 min ago".
@@ -361,27 +328,6 @@ struct TaskLabelsEditor: View {
     @State private var text = ""
 
     var body: some View { TaskPickers(taskId: task.id, store: store).labels(task, text: $text, close: close) }
-}
-
-/// The inspector's strip for a ticket that waits on you or can't be reached: what it asks, and the way to the page that answers it.
-struct TaskWaitingStrip: View {
-    let text: String
-    var offline = false
-    var onOpen: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: offline ? "exclamationmark.triangle" : "hourglass").font(.system(size: 11)).foregroundStyle(InspectorInk.approval).frame(width: 14)
-            Text("\(Text(offline ? "Can't be reached" : "Waiting on you").fontWeight(.semibold)) · \(text)").font(.system(size: 12)).lineLimit(2)
-            Spacer(minLength: 6)
-            if let onOpen, !offline { Button("Open") { onOpen() }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)) }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(hex: BotState.approval.hex), lineWidth: 1.5))
-        .accessibilityElement(children: .combine)
-    }
 }
 
 /// The digit that jumps to a tab, small and before its name, so it is never read as the count after it.

@@ -3,29 +3,21 @@ import LunaDesign
 import SwiftUI
 import BuddyEngine
 
-/// The description, the acceptance criteria and the subtasks, as the Luna UI Study draws them on the page and in the inspector.
+/// The description, the acceptance criteria and the subtasks, as the Luna UI Study draws them on the page.
 struct TaskBodySections: View {
     let ticket: MachineTicket
     let detail: TicketDetail?
     let task: BoardTask
     let store: BoardStore
     let readOnly: Bool
-    /// The inspector: criteria first, the description cut to three lines.
-    var compact = false
     var editRequest = 0
     var pendingEdit: Binding<Bool>? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 18 : 16) {
-            if compact {
-                TaskCriteria(ticket: ticket, detail: detail, task: task, store: store, readOnly: readOnly, short: true)
-                TaskSubtasks(task: task, ticket: ticket, store: store, readOnly: readOnly, short: true)
-                description
-            } else {
-                description
-                TaskCriteria(ticket: ticket, detail: detail, task: task, store: store, readOnly: readOnly, short: false)
-                TaskSubtasks(task: task, ticket: ticket, store: store, readOnly: readOnly)
-            }
+        VStack(alignment: .leading, spacing: 16) {
+            description
+            TaskCriteria(ticket: ticket, detail: detail, task: task, store: store, readOnly: readOnly)
+            TaskSubtasks(task: task, ticket: ticket, store: store, readOnly: readOnly)
         }
     }
 
@@ -33,7 +25,7 @@ struct TaskBodySections: View {
         if readOnly {
             TicketBlock(title: "Description") { if task.brief.isEmpty { TicketNote("None") } else { TicketText(task.brief) } }
         } else {
-            DescriptionEditor(text: task.brief, lines: compact ? 3 : nil, editRequest: editRequest, pendingEdit: pendingEdit) { v in store.edit(task.id) { $0.brief = v } }.id(task.id)
+            DescriptionEditor(text: task.brief, editRequest: editRequest, pendingEdit: pendingEdit) { v in store.edit(task.id) { $0.brief = v } }.id(task.id)
         }
     }
 }
@@ -45,7 +37,6 @@ struct TaskCriteria: View {
     let task: BoardTask
     let store: BoardStore
     let readOnly: Bool
-    let short: Bool
     @State private var adding = ""
 
     struct Row: Identifiable, Equatable {
@@ -72,19 +63,19 @@ struct TaskCriteria: View {
         let rows = Self.rows(ticket, detail)
         VStack(alignment: .leading, spacing: 8) {
             TaskHeading(title: "Acceptance criteria", count: Self.count(ticket, detail))
-            // The page's rows are 24 apart as the study draws them; beside the board, 22.
-            VStack(alignment: .leading, spacing: short ? 6 : 8.5) {
+            // The page's rows are 24 apart as the study draws them.
+            VStack(alignment: .leading, spacing: 8.5) {
                 ForEach(rows) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         TaskCheck(state: row.verdict == .pass ? .done : row.verdict == .fail ? .failed : .open)
-                        Text(row.text).font(.system(size: short ? 12.5 : 13)).fixedSize(horizontal: false, vertical: true)
+                        Text(row.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 8)
-                        if !short, let stage = row.passedIn { Text("passed in \(stage)").font(.system(size: 11)).foregroundStyle(InspectorInk.added) }
+                        if let stage = row.passedIn { Text("passed in \(stage)").font(.system(size: 11)).foregroundStyle(InspectorInk.added) }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(row.text), \(row.verdict == .pass ? "passed" : row.verdict == .fail ? "failed" : "not judged")")
                 }
-                if !readOnly && !short { TaskAddField(hint: "Add a criterion", text: $adding) { text in store.edit(task.id) { $0.acceptance.append(BoardCheck(text: text)) } } }
+                if !readOnly { TaskAddField(hint: "Add a criterion", text: $adding) { text in store.edit(task.id) { $0.acceptance.append(BoardCheck(text: text)) } } }
             }
         }
     }
@@ -96,7 +87,6 @@ struct TaskSubtasks: View {
     let ticket: MachineTicket
     let store: BoardStore
     let readOnly: Bool
-    var short = false
     @State private var adding = ""
 
     var body: some View {
@@ -111,7 +101,7 @@ struct TaskSubtasks: View {
                 }
                 Spacer(minLength: 0)
             }
-            VStack(alignment: .leading, spacing: short ? 6 : 8.5) {
+            VStack(alignment: .leading, spacing: 8.5) {
                 ForEach(task.checklist) { c in
                     Toggle(isOn: Binding(get: { c.done }, set: { v in store.edit(task.id) { t in if let i = t.checklist.firstIndex(where: { $0.id == c.id }) { t.checklist[i].done = v } } })) {
                         Text(c.text).strikethrough(c.done).foregroundStyle(c.done ? Color.secondary : Color.primary)

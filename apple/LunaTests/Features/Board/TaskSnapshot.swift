@@ -74,7 +74,7 @@ struct TaskSnapshot {
         if let mode { workspace.timelineMode = mode }
         if let section { workspace.pick(section) }
         let order = listed.compactMap { UUID(uuidString: $0.id) }
-        return TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: false, onOpenPage: nil).environment(store)
+        return TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
             .keyRoot(KeyRouter())
     }
 

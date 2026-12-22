@@ -55,7 +55,7 @@ struct TaskCommentsList: View {
     }
 }
 
-/// "Comment, or tell the agent…": the foot of Activity and of the inspector.
+/// "Comment, or tell the agent…": the foot of Activity and of the glance.
 struct TaskCommentBox: View {
     @Binding var text: String
     let canComment: Bool

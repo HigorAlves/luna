@@ -3,7 +3,7 @@ import LunaDesign
 import SwiftUI
 import BuddyEngine
 
-/// The task's Timeline as the Luna UI Study's TaskTimeline and TaskInspectorTimeline draw it: stage by stage, who moved it,
+/// The task's Timeline as the Luna UI Study's TaskTimeline draws it: stage by stage, who moved it,
 /// the machine's own words for each entry, amber bands for the time it waited on you and red lines for a move back.
 
 /// "Stages only" folds each stage to its header; "Everything" lists each entry.
@@ -127,8 +127,6 @@ struct TaskStageBlock: View {
     let stage: TaskTimeline.Stage
     let everything: Bool
     var last = false
-    /// The inspector: the start's day at the right instead of the range and who moved it, as TaskInspectorTimeline draws it.
-    var narrow = false
     var calendar: Calendar = .current
 
     var body: some View {
@@ -140,19 +138,15 @@ struct TaskStageBlock: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(stage.stage).font(.system(size: 13, weight: .semibold))
-                    if !narrow { Text(TaskTimes.range(stage.start, stage.end, calendar: calendar) ?? "").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    Text(TaskTimes.range(stage.start, stage.end, calendar: calendar) ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
                     InspectorPill(text: pill, fill: stage.current ? Color(hex: BotState.working.hex).opacity(0.15) : Color.primary.opacity(0.06),
                                   ink: stage.current ? InspectorInk.working : Color.primary.opacity(0.75), size: 11, weight: .semibold, vertical: 1, horizontal: 7, radius: 9)
                     if !everything, stage.waitingOnYouMs > 0 {
                         InspectorPill(text: "\(TaskTimes.span(stage.waitingOnYouMs)) waiting on you", fill: Color(hex: BotState.approval.hex).opacity(0.18), ink: InspectorInk.waitingLine, size: 10.5, weight: .semibold, vertical: 1, horizontal: 7, radius: 9)
                     }
                     Spacer(minLength: 8)
-                    if narrow {
-                        Text(TaskTimes.day(stage.start, calendar: calendar) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    } else {
-                        TaskAvatar(actor: stage.by, size: 14)
-                        Text(Self.by(stage.by)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    TaskAvatar(actor: stage.by, size: 14)
+                    Text(Self.by(stage.by)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(minHeight: 23)
                 if let summary = stage.summary, !everything {
@@ -354,60 +348,3 @@ enum TaskTimeInk {
     }
 }
 
-/// The inspector's Timeline: the summary row with the bar and its legend, then the vertical timeline.
-struct TaskInspectorTimeline: View {
-    let timeline: TaskTimeline?
-    @Binding var view: TaskTimelineMode
-    var problem: String?
-    let onOpenPage: (() -> Void)?
-    var calendar: Calendar = .current
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let timeline {
-                let went = TaskTimeWent(timeline.totals)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(went.wall).font(.system(size: 12.5, weight: .bold))
-                    Text("since \(TaskTimes.day(timeline.since, calendar: calendar) ?? "")").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Spacer()
-                    ThemedSegments(segments: [.init(id: TaskTimelineMode.stages, label: "Stages"), .init(id: .everything, label: "Everything")], selection: $view, raised: true)
-                        .frame(width: 190, height: 22)
-                }
-                TaskTimeBar(parts: went.parts)
-                HStack(spacing: 10) {
-                    ForEach(went.parts, id: \.kind) { part in
-                        HStack(spacing: 4) {
-                            RoundedRectangle(cornerRadius: 1.5).fill(TaskTimeInk.color(part.kind)).frame(width: 6, height: 6)
-                            Text("\(TaskTimeInk.legend(part.kind)) \(part.time)").font(.system(size: 11)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(timeline.stages.enumerated()), id: \.element.id) { i, stage in
-                        TaskStageBlock(stage: stage, everything: view == .everything, last: i == timeline.stages.count - 1 && timeline.next == nil, narrow: true, calendar: calendar)
-                    }
-                    if let next = timeline.next { TaskNextRow(next: next, after: Array(TaskJourney.stages.drop { $0 != next.stage }.dropFirst())) }
-                }
-                .padding(.top, 6)
-                if let onOpenPage {
-                    Button { onOpenPage() } label: { Text("Every event, with times: Open full page ⤢") }
-                        .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent).padding(.top, 6)
-                }
-            } else {
-                Text(problem ?? "Reading…").font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-extension TaskTimeInk {
-    /// The legend's short names: "agents 53m".
-    static func legend(_ kind: TaskTimeWent.Kind) -> String {
-        switch kind {
-        case .agents: "agents"
-        case .onYou: "on you"
-        case .waitingForStart: "waiting for Start"
-        case .notTriaged: "not triaged"
-        }
-    }
-}

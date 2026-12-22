@@ -115,10 +115,8 @@ struct TaskScreenTests {
         #expect(TaskPRView.facts(local).isEmpty && TaskPRView.state(.merged, draft: false) == "Merged" && TaskPRView.state(.open, draft: true) == "Draft")
     }
 
-    @Test func theStageBlockNamesWhoMovedItAndTheStripKeepsTheCardsPhaseAndSpend() {
+    @Test func theStageBlockNamesWhoMovedIt() {
         #expect(TaskStageBlock.by(.init(kind: .person, name: "you")) == "by you" && TaskStageBlock.by(.init(kind: .system, name: "")) == "by the Harness")
-        #expect(TaskRunStripLine.rest(.init(lead: "Claude Code is working", rest: "phase 3 of 5, implement", line: "Building · 18m · $1.42 of $5")) == "phase 3 of 5 · $1.42 of $5")
-        #expect(TaskRunStripLine.rest(.init(lead: "Codex is working", rest: nil, line: "Writing the test")) == "")
     }
 
     // MARK: Reads

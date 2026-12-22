@@ -6,8 +6,6 @@ import LunaDesign
 /// same text an agent reads as the ticket's brief.
 struct DescriptionEditor: View {
     let text: String
-    /// The inspector shows three lines; a click opens the editor. The page shows it whole.
-    var lines: Int? = nil
     /// Raised by one: the page's edit key writes.
     var editRequest = 0
     /// Set by the page's edit key when the editor wasn't on screen yet: it opens as it appears, and clears it.
@@ -50,15 +48,6 @@ struct DescriptionEditor: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if let lines {
-                // Plain and cut short beside the board, as the study draws it; a click edits.
-                Text(text.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 12.5)).foregroundStyle(.primary.opacity(0.8)).lineSpacing(2)
-                    .lineLimit(lines).truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { begin() }
-                    .help("Click to edit")
             } else {
                 MarkdownView(text: text, baseSize: 12.5, tint: .primary, lineSpacing: 3, codeFill: Color.primary.opacity(0.07))
                     .textSelection(.enabled)
