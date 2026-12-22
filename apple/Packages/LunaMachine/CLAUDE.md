@@ -75,6 +75,7 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `TicketPages.swift`
 - `TicketPatch.swift`
 - `TicketSection.swift`
+- `TicketStack.swift` — a ticket's stack: its parent, its children, the chain and its place in it
 - `TicketsBook.swift`
 - `WireValue.swift`
 
