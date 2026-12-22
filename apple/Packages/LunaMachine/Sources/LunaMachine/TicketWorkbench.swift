@@ -134,6 +134,19 @@ public struct TicketWorkbench: Equatable, Sendable {
         return bench.tabs.contains { $0.tab == wanted } ? wanted : .overview
     }
 
+    /// The tab that shows what a section of the page's tab strip showed; a section with no tab of its own is Overview.
+    public static func tab(for section: TicketSection) -> Tab {
+        switch section {
+        case .review, .plan: .plan
+        case .diff: .changes
+        case .tests: .tests
+        case .evidence, .design: .evidence
+        case .pr, .result: .pr
+        case .runs, .stopped: .runs
+        case .detail, .activity, .timeline, .engines, .question: .overview
+        }
+    }
+
     // MARK: Overview
 
     private static func overview(_ ticket: MachineTicket, _ detail: TicketDetail?, _ timeline: TaskTimeline?) -> Overview {
@@ -207,4 +220,19 @@ public struct TicketWorkbench: Equatable, Sendable {
     }
 
     private static func date(_ text: String?) -> Date { MachineDate.read(text) ?? .distantFuture }
+}
+
+extension TicketStory.Tab {
+    /// The section that picks it. Review stands in for Plan at the plan's gate.
+    public func section(atPlanGate: Bool) -> TicketSection {
+        switch self {
+        case .overview: .detail
+        case .plan: atPlanGate ? .review : .plan
+        case .changes: .diff
+        case .tests: .tests
+        case .evidence: .evidence
+        case .pr: .pr
+        case .runs: .runs
+        }
+    }
 }

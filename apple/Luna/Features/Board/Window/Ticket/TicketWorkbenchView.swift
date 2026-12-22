@@ -1,0 +1,125 @@
+import BuddyEngine
+import LunaDesign
+import LunaMachine
+import SwiftUI
+
+/// The page's right pane: an underline tab bar over what the ticket has (`TicketWorkbench`), and the tab's own view. The tabs show the
+/// views the old page's sections had; Overview is a placeholder until its charts are built.
+struct TicketWorkbenchView: View {
+    let workspace: TicketWorkspace
+    let ticket: MachineTicket
+    let bench: TicketWorkbench
+    let selected: TicketWorkbench.Tab
+    let canAct: Bool
+    let onPick: (TicketWorkbench.Tab) -> Void
+    /// Set when the pane is a sheet: the close button.
+    var onClose: (() -> Void)?
+    let onAsk: (KeyPrompt?) -> Void
+    let onOpenArtifact: (TicketArtifact) -> Void
+    @Namespace private var underline
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(spacing: 0) {
+            tabBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) { content }
+                    .padding(.horizontal, 20).padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .clipped()
+        }
+        // The pull request's tab is read when it shows, whatever opened it.
+        .task(id: selected) { if selected == .pr, workspace.pr == nil, workspace.picked == nil { workspace.loadPR() } }
+    }
+
+    // MARK: Tabs
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(bench.tabs, id: \.tab) { item in
+                        Button { onPick(item.tab) } label: { InspectorTabLabel(title: Self.name(item.tab), count: item.count, on: item.tab == selected, underline: underline) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .animation(Motion.select(reduceMotion), value: selected)
+            }
+            if let onClose { InspectorIconButton(symbol: "xmark", help: "Close the workbench (esc)", action: onClose).padding(.trailing, 14) }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
+    }
+
+    nonisolated static func name(_ tab: TicketWorkbench.Tab) -> String {
+        switch tab {
+        case .overview: "Overview"
+        case .plan: "Plan"
+        case .changes: "Changes"
+        case .tests: "Tests"
+        case .evidence: "Evidence"
+        case .pr: "Pull request"
+        case .runs: "Runs"
+        }
+    }
+
+    // MARK: A tab
+
+    @ViewBuilder private var content: some View {
+        let reading = workspace.detail == nil && workspace.problem == nil && selected != .overview
+        if reading { TicketNote("Reading…") }
+        else if let problem = workspace.problem, workspace.detail == nil { TicketNote(problem) }
+        switch selected {
+        case .overview: overview
+        case .plan:
+            if let page = PlanPage(ticket, workspace.detail) { TicketPlanView(page: page, record: ticket.card.record, review: ticket.atPlanGate, wide: false) }
+            else { TicketNote("No plan yet: triage and the planner write one once the ticket starts.") }
+        case .changes: TicketDiffView(diff: workspace.diff, patch: workspace.patch, file: workspace.file) { workspace.show(file: $0) }
+        case .tests:
+            // The cards first, then the plan's scenarios under their criteria with verifying's verdicts.
+            let cases = TestsPage(ticket, workspace.detail)
+            if let tests = workspace.detail?.tests { TaskTestsView(tests: tests, cases: cases == nil) }
+            if let cases { TicketCasesView(page: cases) }
+        case .evidence:
+            if bench.special == .design, let page = workspace.detail.flatMap(DesignPage.init) {
+                TicketDesignView(page: page, row: workspace.row, canWaive: canAct) { f, kind in onAsk(workspace.verbs.waive(ticket, f, kind)) }
+            }
+            TicketEvidenceView(evidence: ticket.card.evidence, artifacts: workspace.detail?.artifacts ?? [], row: workspace.row, canRate: canAct && ticket.card.evidence != nil,
+                               onRate: { $0 ? workspace.verbs.rate(ticket, useful: true) : onAsk(workspace.verbs.notUseful(ticket)) }, onOpen: onOpenArtifact)
+        case .pr:
+            if bench.special == .result {
+                TicketResultView(page: ResultPage(ticket, workspace.detail), workspace: workspace, canEditReview: canAct && TicketWords.postsReview(ticket),
+                                 onDismiss: { onAsk(workspace.verbs.dismiss(ticket, $0)) }, canDismiss: canAct && ticket.state == "awaiting_ship")
+            }
+            TaskPRView(read: workspace.pr, local: workspace.detail?.pr, ship: workspace.detail?.ship, session: ticket.session, problem: workspace.prProblem) { openURL($0) }
+        case .runs:
+            if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail)) }
+            TicketRunsView(runs: workspace.detail?.runs ?? [], row: workspace.row) { workspace.row = $0 }
+        }
+    }
+
+    /// The question a gate asks sits here; the tiles and charts come next.
+    @ViewBuilder private var overview: some View {
+        if bench.special == .question {
+            TicketQuestionView(page: QuestionPage(ticket, workspace.detail), answers: Bindable(workspace).answers, canAnswer: canAct && ticket.action("answer")?.allowed == true) { workspace.sendAnswers() }
+        }
+        Text("Overview").font(.system(size: 16, weight: .bold))
+        if let totals = workspace.journey?.totals {
+            let went = TaskTimeWent(totals)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Where the time went").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                TaskTimeBar(parts: went.parts, height: 8)
+                HStack(spacing: 14) {
+                    ForEach(went.parts, id: \.kind) { part in
+                        HStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 2).fill(TaskTimeInk.color(part.kind)).frame(width: 8, height: 8)
+                            Text("\(TaskTimeInk.name(part.kind)) \(part.time)").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

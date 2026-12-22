@@ -162,4 +162,54 @@ struct TicketWorkspaceTests {
         let lines = TicketDiffView.lines("diff --git a b\nindex 1..2\n--- a\n+++ b\n@@ -1 +1 @@\n same\n-old\n+new")
         #expect(lines == [DiffLine(mark: .hunk, text: "@@ -1 +1 @@"), DiffLine(mark: .same, text: "same"), DiffLine(mark: .removed, text: "old"), DiffLine(mark: .added, text: "new")])
     }
+
+    // MARK: The pull request's detail
+
+    private static let shipped: [String: WireValue] = ["pr": ["number": 12, "url": "https://github.com/acme/app/pull/12"], "ready": false, "checklist": [], "fixRounds": 0]
+    private static let pull = """
+    {"repo":"acme/app","number":12,"state":"open","facts":{"repo":"acme/app","number":12,"title":"Fix it","url":"https://github.com/acme/app/pull/12","author":"mika","isDraft":false,"headRef":"fix","baseRef":"main","mergeable":"MERGEABLE","mergeState":"CLEAN","unresolvedThreads":1,"checks":{"state":"success","total":0,"passed":0,"failed":[],"all":[]}},"threads":[{"id":"t1","path":"a.swift","line":3,"resolved":false,"outdated":false,"comments":[{"author":"mika","body":"Why?","at":"2026-12-01T12:00:00Z"}]}],"reviews":[],"files":[]}
+    """
+
+    /// Asked once for each version of the ticket that has a pull request, by the page alone: never by a timer, never for a glance.
+    @Test func thePageReadsThePullRequestsDetailOnceForEachVersion() async throws {
+        let rig = MachineBoardRig(tickets: [TicketJSON.wire(gate)])
+        try await rig.live()
+        rig.machine.answer("GET /packs", 200, "[]")
+        rig.machine.answer("GET /engines", 200, "[]")
+        rig.machine.answer("GET /github/prs/acme/app/12", 200, Self.pull)
+        rig.machine.answer("GET \(rig.path)", 200, TicketJSON.text(["task": TicketJSON.wire(gate), "runs": [], "gates": [], "artifacts": [], "events": [], "ship": .object(Self.shipped)]))
+        let store = rig.store
+        let verbs = TicketVerbs(source: rig.domain, store: { store }, approver: { nil })
+        let page = TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: verbs)
+        let glance = TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: verbs, reads: .glance)
+        glance.load()
+        await eventually("glance read") { glance.detail != nil }
+        page.load()
+        page.load()
+        await eventually("pull read") { page.prDetail?.threads.count == 1 }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(rig.machine.count("GET /github/prs/acme/app/12") == 1 && glance.prDetail == nil)
+        page.load()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(rig.machine.count("GET /github/prs/acme/app/12") == 1)
+        rig.machine.answer("GET \(rig.path)", 200, TicketJSON.text(["task": TicketJSON.wire(gate.merging(["seq": 130]) { $1 }), "runs": [], "gates": [], "artifacts": [], "events": [], "ship": .object(Self.shipped)]))
+        rig.says(gate, seq: 130)
+        page.load()
+        await eventually("read again") { rig.machine.count("GET /github/prs/acme/app/12") == 2 }
+    }
+
+    @Test func aTicketWithNoPullRequestAsksNothingOfGitHub() async throws {
+        let (rig, workspace) = try await rig(gate)
+        workspace.load()
+        await eventually("read") { workspace.detail != nil }
+        await eventually("settled") { rig.machine.count("GET /engines") == 1 }
+        #expect(workspace.prDetail == nil && !rig.machine.requests.contains { $0.contains("/github/") })
+    }
+
+    @Test func theRepositoryIsReadFromWhereTheTicketKeepsItsPullRequest() throws {
+        let ticket = TicketJSON.ticket()
+        #expect(TicketWorkspace.pull(of: ticket, nil) == nil)
+        let ship = TicketJSON.ticket(["session": ["sessionId": "s1", "agent": "claude-code", "status": "working", "takenAt": "2026-12-01T10:00:00Z", "pr": ["repo": "github.com/acme/app", "number": 7]]])
+        #expect(TicketWorkspace.pull(of: ship, nil)?.repo == "acme/app" && TicketWorkspace.pull(of: ship, nil)?.number == 7)
+    }
 }

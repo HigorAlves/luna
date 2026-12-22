@@ -186,4 +186,13 @@ struct TicketWorkbenchTests {
         #expect(gantt.map(\.limitMs) == [nil, nil, 600_000, nil] && gantt.map(\.current) == [false, false, false, true])
         #expect(Bench(ticket("implementing"), nil).overview.gantt.isEmpty)
     }
+
+    @Test func aTabAndASectionPointAtEachOther() {
+        for tab in [Bench.Tab.overview, .plan, .changes, .tests, .evidence, .pr, .runs] {
+            #expect(Bench.tab(for: tab.section(atPlanGate: false)) == tab)
+            #expect(Bench.tab(for: tab.section(atPlanGate: true)) == tab)
+        }
+        #expect(Bench.Tab.plan.section(atPlanGate: true) == .review && Bench.Tab.plan.section(atPlanGate: false) == .plan)
+        #expect([TicketSection.result, .stopped, .design, .question, .engines, .activity].map(Bench.tab(for:)) == [.pr, .runs, .evidence, .overview, .overview, .overview])
+    }
 }

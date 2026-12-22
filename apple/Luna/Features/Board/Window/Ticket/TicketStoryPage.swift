@@ -1,0 +1,323 @@
+import LunaMachine
+import LunaDesign
+import SwiftUI
+import BuddyEngine
+
+/// Where the page puts its two panes.
+enum TicketStoryLayout {
+    /// Under this the workbench is a sheet over the story.
+    nonisolated static let sheetBelow: CGFloat = 1300
+
+    nonisolated static func isSheet(width: CGFloat) -> Bool { width < sheetBelow }
+
+    /// The story's share of a page wide enough for both: 46 %, at least 520 pt.
+    nonisolated static func storyWidth(_ width: CGFloat) -> CGFloat { max(520, (width * 0.46).rounded()) }
+
+    /// The sheet's: most of the story's width, never under 520 pt, never the whole page.
+    nonisolated static func sheetWidth(_ width: CGFloat) -> CGFloat { min(max(520, (width * 0.6).rounded()), width - 120) }
+}
+
+/// A ticket of the machine's, whole: the band, then the story on the left and the workbench on the right. Under 1300 pt the workbench
+/// is a sheet over the story. Its keys and the gate's rows are the old page's.
+struct TicketStoryPage: View {
+    let workspace: TicketWorkspace
+    let task: BoardTask
+    let order: [UUID]
+    let onOpenSession: (UUID) -> Void
+    let onBack: () -> Void
+    let onOpen: (UUID) -> Void
+    @Environment(BoardStore.self) var store
+    @Environment(RunController.self) var runs
+    @Environment(GitStore.self) private var git
+    @State var desk = KeyDesk()
+    @State private var filter = TicketStory.Filter.everything
+    @State private var sheet = false
+    @State private var hidden = false
+    @FocusState private var commenting: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+
+    private var board: Board { store.board }
+    private var ticket: MachineTicket? { workspace.ticket }
+    private var offline: String? { workspace.source.refusal }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { g in
+                let narrow = TicketStoryLayout.isSheet(width: g.size.width)
+                VStack(spacing: 0) {
+                    band(narrow: narrow)
+                    ZStack(alignment: .trailing) {
+                        panes(width: g.size.width, narrow: narrow)
+                        if narrow, sheet, let ticket { sheetView(ticket, width: g.size.width) }
+                    }
+                }
+            }
+        }
+        .surfaceKeys(desk, source)
+        .onAppear { workspace.load() }
+        // Opened to be read and answered: the window would give its title's field the cursor.
+        .task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if !Task.isCancelled { desk.refocus() }
+        }
+        .onDisappear { workspace.close() }
+        .onChange(of: ticket?.seq) { _, _ in workspace.load() }
+        // Back from being away: what it shows is read again.
+        .onChange(of: offline) { _, _ in workspace.load() }
+        .modifier(BoardAnswers(store: store, desk: desk))
+    }
+
+    // MARK: - Panes
+
+    @ViewBuilder private func panes(width: CGFloat, narrow: Bool) -> some View {
+        if let ticket {
+            HStack(spacing: 0) {
+                story(ticket).frame(width: narrow || hidden ? nil : TicketStoryLayout.storyWidth(width)).frame(maxWidth: narrow || hidden ? .infinity : nil)
+                if !narrow && !hidden {
+                    Rectangle().fill(WindowChrome.hairline).frame(width: 1)
+                    workbench(ticket, closes: false)
+                }
+            }
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    TicketUnmade(task: task, store: store, offline: offline, desk: desk, onBack: onBack)
+                    TicketOfflineBody(task: task, why: offline)
+                }
+                .padding(.horizontal, 40).padding(.vertical, 22).frame(maxWidth: 1000, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func sheetView(_ ticket: MachineTicket, width: CGFloat) -> some View {
+        ZStack(alignment: .trailing) {
+            Color.black.opacity(0.18).onTapGesture { sheet = false }
+            HStack(spacing: 0) {
+                Rectangle().fill(WindowChrome.hairline).frame(width: 1)
+                workbench(ticket, closes: true).background(SettingsTheme.page)
+            }
+            .frame(width: TicketStoryLayout.sheetWidth(width)).shadow(color: .black.opacity(0.18), radius: 14, x: -3)
+            .transition(.move(edge: .trailing))
+        }
+    }
+
+    private func workbench(_ ticket: MachineTicket, closes: Bool) -> some View {
+        TicketWorkbenchView(workspace: workspace, ticket: ticket, bench: bench(ticket), selected: selectedTab(ticket), canAct: offline == nil, onPick: pick,
+                            onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact)
+    }
+
+    // MARK: - The story
+
+    private func story(_ ticket: MachineTicket) -> some View {
+        let now = Date()
+        let glance = glance(ticket, now: now)
+        let story = TicketStory.make(timeline: workspace.journey, comments: workspace.source.notes.comments(of: ticket.id).filter { $0.kind != .status }, pr: workspace.prDetail, filter: filter)
+        return TicketStoryFeed(story: story, steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) },
+                               title: { TicketTitleField(task: task, store: store, offline: offline) },
+                               gate: { gate(ticket, glance, now: now) }, composer: { commentBox(ticket) })
+    }
+
+    private func gate(_ ticket: MachineTicket, _ glance: TicketGlance, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TicketUnmade(task: task, store: store, offline: offline, desk: desk, onBack: onBack)
+            TicketConflicts(workspace: workspace, task: task)
+            TicketStatusCard(glance: glance, ticket: ticket, desk: desk, offlineLine: offline.map { TicketGlance.offlineLine($0, reachable: workspace.source.failure == nil, readAt: workspace.source.readAt, now: now) },
+                             alsoOff: offline == nil ? [] : TicketGlanceKeys.wanted(facts(online: true)),
+                             live: runs.liveSession(for: task).map { live in { onOpenSession(live.id) } }, onOpenPage: { section in
+                                 if let section { show(section) } else { workspace.picked = nil; revealBench() }
+                             }, now: now)
+        }
+    }
+
+    private func commentBox(_ ticket: MachineTicket) -> some View {
+        TaskCommentBox(text: Bindable(workspace).comment, canComment: offline == nil, toAgent: ticket.execution == .session, onSend: comment, focus: $commenting)
+    }
+
+    private func glance(_ ticket: MachineTicket, now: Date) -> TicketGlance {
+        TicketGlance.make(ticket: ticket, detail: workspace.detail, task: task, journey: workspace.journey, pull: pull, tickets: workspace.source.tickets, offline: offline, now: now)
+    }
+
+    /// The pull request, as GitHub's read has it, when the git store holds it.
+    private var pull: GitPull? { workspace.detail?.pr.flatMap { git.pull("\($0.repo)#\($0.number)") } }
+
+    // MARK: - The workbench
+
+    private func bench(_ ticket: MachineTicket) -> TicketWorkbench {
+        TicketWorkbench(ticket, workspace.detail, timeline: workspace.journey, diffFiles: workspace.diff?.files.count)
+    }
+
+    /// The tab picked, or the one the board asked for, or the one the ticket opens on; Overview when the ticket has not that tab.
+    private func selectedTab(_ ticket: MachineTicket) -> TicketWorkbench.Tab {
+        let bench = bench(ticket)
+        let wanted = workspace.picked.map(TicketWorkbench.tab(for:)) ?? TicketWorkbench.opening(ticket, workspace.detail, timeline: workspace.journey, diffFiles: workspace.diff?.files.count)
+        return bench.tabs.contains { $0.tab == wanted } ? wanted : .overview
+    }
+
+    private func pick(_ tab: TicketWorkbench.Tab) { workspace.pick(tab.section(atPlanGate: ticket?.atPlanGate ?? false)) }
+
+    /// A click in the story: its tab, shown.
+    private func reveal(_ tab: TicketWorkbench.Tab) { pick(tab); revealBench() }
+
+    private func show(_ section: TicketSection) { workspace.pick(section); revealBench() }
+
+    private func revealBench() {
+        hidden = false
+        withAnimation(Motion.open(reduceMotion)) { sheet = true }
+    }
+
+    // MARK: - Top
+
+    private func band(narrow: Bool) -> some View {
+        WindowBand {
+            InspectorIconButton(symbol: "chevron.left", help: "Back to the board (esc)") { onBack() }
+            HStack(spacing: 6) {
+                Button("Board") { onBack() }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Text("/").foregroundStyle(.tertiary)
+                if let p = ticket?.projectRef.map({ ($0.name, $0.hue) }) ?? board.project(task.projectId).map({ ($0.name, $0.hue) }) {
+                    Circle().fill(Color(hex: BoardPalette.hex(p.1))).frame(width: 6, height: 6)
+                    Text(p.0).foregroundStyle(.secondary)
+                    Text("/").foregroundStyle(.tertiary)
+                }
+                Text(board.displayId(of: task) ?? task.title).font(.system(size: 12, weight: .semibold, design: board.displayId(of: task) == nil ? .default : .monospaced)).lineLimit(1)
+            }
+            .font(.system(size: 12.5))
+        } trailing: {
+            HStack(spacing: 8) {
+                if ticket != nil {
+                    InspectorIconButton(symbol: "sidebar.right", help: narrow ? "Workbench" : hidden ? "Show the workbench" : "Hide the workbench") {
+                        withAnimation(Motion.open(reduceMotion)) { if narrow { sheet.toggle() } else { hidden.toggle() } }
+                    }
+                }
+                if let at = TaskWords.position(of: task.id, in: order) { Text(at).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit() }
+                step("chevron.up", "Previous ticket", -1)
+                step("chevron.down", "Next ticket", 1)
+                InspectorIconButton(symbol: "link", help: "Copy link") { copyLink() }
+                InspectorIconButton(symbol: "ellipsis", help: "More (x)") { _ = desk.take(KeyInput(KeyStroke("x"))) }
+            }
+        }
+    }
+
+    private func copyLink() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(BoardTaskPage.copyText(id: board.displayId(of: task), title: task.title), forType: .string)
+    }
+
+    private func step(_ symbol: String, _ help: String, _ by: Int) -> some View {
+        let next = BoardTaskPage.neighbour(of: task.id, in: order, step: by)
+        return InspectorIconButton(symbol: symbol, help: help) { if let next { onOpen(next) } }.disabled(next == nil)
+    }
+
+    private func ask(_ prompt: KeyPrompt?) { if let prompt { desk.ask(prompt) } }
+
+    private func comment() {
+        let text = workspace.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        store.comment(on: task.id, BoardComment(author: .you, body: text))
+        workspace.comment = ""
+    }
+
+    /// A file of the machine's is read with Luna's own token, so it opens once Luna has it, never by a link.
+    private func openArtifact(_ artifact: TicketArtifact) { Task { await workspace.open(artifact, refuse: { store.refuse($0) }) } }
+
+    // MARK: - Keys
+
+    /// `online` reads them as if the Harness answered.
+    private func facts(online: Bool = false) -> TicketKeyFacts {
+        var f = TicketKeyFacts.of(task, workspace: workspace, board: board, runs: runs, onBoard: false)
+        if online { f.offline = nil }
+        return f
+    }
+
+    private var pageFacts: TicketPageKeys.Facts {
+        TicketPageKeys.Facts(ticket: facts(), section: workspace.section.rawValue, sections: workspace.rail.count, hasRows: workspace.rows > 0, hasReferences: !workspace.references.isEmpty, onReference: workspace.reference != nil,
+                             canEdit: false, engines: ticket.map { EnginesPage.canPick(EnginesPage($0, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows) } ?? false, merged: ticket?.card.mergedInto != nil, hasEvidence: ticket?.card.evidence != nil)
+    }
+
+    /// The gate's surface, after the page's own.
+    nonisolated static let gatePart = 1
+
+    private var source: KeySource {
+        KeySource([
+            .surface(TicketPageKeys.self, facts: { pageFacts }, run: run, prompt: prompt),
+            .surface(TicketGateKeys.self, facts: { facts() }, run: { action, _ in runGate(action) }, prompt: { action in ticket.flatMap { workspace.verbs.prompt(action, $0, detail: workspace.detail) } }),
+        ], commands: TicketCommands(verbs: workspace.verbs, ticket: { workspace.ticket }, detail: { workspace.detail }, store: store, onOpen: onOpen, help: {}).commands)
+    }
+
+    private func runGate(_ action: TicketGateKeys.Action) {
+        guard let ticket else { return }
+        switch action {
+        case .answer: show(.question)
+        case .pull: openPR()
+        case .run: if let s = runs.liveSession(for: task) { onOpenSession(s.id) } else { show(.runs) }
+        case .startHere: runs.startHere(task.id)
+        case .openGate, .openExcuse:
+            workspace.picked = nil
+            revealBench()
+        default: workspace.verbs.run(action, ticket)
+        }
+    }
+
+    private func openPR() {
+        let url = workspace.detail?.ship?.pr.flatMap { URL(string: $0.url) } ?? task.pullRequest?.url
+        if let url { openURL(url) }
+    }
+
+    private func prompt(_ action: TicketPageKeys.Action) -> KeyPrompt? {
+        guard let ticket else { return nil }
+        switch action {
+        case .ship: return workspace.verbs.prompt(.ship, ticket, detail: workspace.detail)
+        case .engine:
+            let rows = EnginesPage(ticket, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows
+            return (rows.indices.contains(workspace.row) && workspace.section == .engines ? rows[workspace.row] : rows.first { !$0.isFixed }).map { workspace.verbs.engine(ticket, $0) }
+        case .undoDuplicate: return workspace.verbs.undoDuplicate(ticket)
+        case .notUseful: return workspace.verbs.notUseful(ticket)
+        default: return nil
+        }
+    }
+
+    private func run(_ action: TicketPageKeys.Action, _ stroke: KeyStroke) {
+        guard let ticket else { if action == .close { onBack() }; return }
+        switch action {
+        case .section: if let n = stroke.digit, let s = TicketSection.digit(n, in: workspace.rail) { show(s) }
+        case .nextSection: workspace.step(1)
+        case .previousSection: workspace.step(-1)
+        case .down, .lineDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 1); follow()
+        case .up, .lineUp: workspace.row = max(0, workspace.row - 1); follow()
+        case .first: workspace.row = 0
+        case .last: workspace.row = max(0, workspace.rows - 1)
+        case .halfDown: workspace.row = min(max(0, workspace.rows - 1), workspace.row + 8)
+        case .halfUp: workspace.row = max(0, workspace.row - 8)
+        case .open: if let reference = workspace.reference { open(reference) } else { openRow(ticket) }
+        case .references: workspace.nextReference()
+        case .fold: workspace.foldsReferences.toggle()
+        // Which one is typed; the command asks before it ends this one.
+        case .duplicate: desk.openPalette(text: "dup ")
+        // The description's editor has no place on this page yet.
+        case .edit: break
+        case .comment: commenting = true
+        case .issue: if let url = TicketKeyFacts.issue(ticket) { openURL(url) }
+        case .useful: workspace.verbs.rate(ticket, useful: true)
+        case .close: if sheet { sheet = false } else { onBack() }
+        case .ship, .engine, .undoDuplicate, .notUseful: break
+        }
+    }
+
+    private func open(_ reference: TicketReference) {
+        if let url = reference.url { openURL(url) } else if let id = reference.ticket.flatMap(UUID.init(uuidString:)) { onOpen(id) }
+    }
+
+    private func follow() {
+        if workspace.section == .diff, let files = workspace.diff?.files, files.indices.contains(workspace.row) { workspace.show(file: files[workspace.row].path) }
+    }
+
+    private func openRow(_ ticket: MachineTicket) {
+        switch workspace.section {
+        case .evidence: if let a = workspace.detail?.artifacts, a.indices.contains(workspace.row) { openArtifact(a[workspace.row]) }
+        case .engines:
+            let rows = EnginesPage(ticket, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows
+            if rows.indices.contains(workspace.row), !rows[workspace.row].isFixed { ask(workspace.verbs.engine(ticket, rows[workspace.row])) }
+        default: break
+        }
+    }
+}

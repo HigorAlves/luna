@@ -55,7 +55,7 @@ struct TaskSnapshot {
         return try JSONSerialization.data(withJSONObject: rows)
     }
 
-    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false) async throws -> some View {
+    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false, story: Bool = false, prDetail: PrDetail? = nil) async throws -> AnyView {
         let shown = try tasks(suggesting: suggesting ? key : nil)
         let all = try JSONDecoder().decode([WireValue].self, from: shown)
         let rig = MachineBoardRig(tickets: all)
@@ -70,12 +70,35 @@ struct TaskSnapshot {
                                         ["id": "test_design", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["test_design"]],
                                         ["id": "implementing", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["implementing"]]] as WireValue).decoded()
         let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, reads: TicketHost.reads(compact: false),
-                                        stages: try timeline(key), everything: try timeline(key), pr: pr)
+                                        stages: try timeline(key), everything: try timeline(key), pr: pr, prDetail: prDetail)
         if let mode { workspace.timelineMode = mode }
         if let section { workspace.pick(section) }
         let order = listed.compactMap { UUID(uuidString: $0.id) }
-        return TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
-            .keyRoot(KeyRouter())
+        if story {
+            return AnyView(TicketStoryPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(KeyRouter()))
+        }
+        return AnyView(TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
+            .keyRoot(KeyRouter()))
+    }
+
+    /// A review with its threads, invented, for the Ship group of the story.
+    private func review(at ship: String) throws -> PrDetail {
+        try JSONDecoder().decode(PrDetail.self, from: Data("""
+        {"repo":"acme/ledger","number":12,"state":"open","facts":{"repo":"acme/ledger","number":12,"title":"Fix it","url":"https://github.com/acme/ledger/pull/12","author":"mika","isDraft":false,"headRef":"fix","baseRef":"main","mergeable":"MERGEABLE","mergeState":"CLEAN","unresolvedThreads":1,"checks":{"state":"success","total":0,"passed":0,"failed":[],"all":[]}},
+         "threads":[{"id":"t1","path":"Sources/Retry.swift","line":42,"resolved":false,"outdated":false,"comments":[{"author":"mika","body":"Why not cap the tries here?","at":"\(ship)"},{"author":"agent","body":"It is capped by the caller.","at":"\(ship)"}]},
+                    {"id":"t2","path":"Sources/Store.swift","line":7,"resolved":true,"outdated":false,"comments":[{"author":"mika","body":"Rename this.","at":"\(ship)"}]}],
+         "reviews":[{"author":"mika","state":"CHANGES_REQUESTED","at":"\(ship)"}],"files":[]}
+        """.utf8))
+    }
+
+    /// The story page, in the states of the demo data: a plan gate, working, stopped, shipping with a review, done, and a session.
+    @Test func renderTheStoryPage() async throws {
+        for (key, lane) in [("LED-1", "plan"), ("ATL-3", "build"), ("REL-3", "stopped"), ("LED-3", "ship"), ("ATL-5", "done"), ("REL-2", "session")] {
+            let ship = try timeline(key).stages.last?.start ?? "2026-12-01T10:00:00Z"
+            let pull = key == "LED-3" ? try review(at: ship) : nil
+            try await write("story-1440-\(lane)-\(key)", width: 1440, height: 900) { try await page(key, story: true, prDetail: pull) }
+            try await write("story-1200-\(lane)-\(key)", width: 1200, height: 900) { try await page(key, story: true, prDetail: pull) }
+        }
     }
 
     /// A ticket beside the board, as the glance draws it: a demo ticket with its answers, or one made of the wire's words.

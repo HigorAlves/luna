@@ -21,6 +21,8 @@ final class TicketWorkspace {
     /// The pull request's live facts, read when its tab opens: never polled.
     private(set) var pr: TaskPrRead?
     private(set) var prProblem: String?
+    /// The pull request's threads and reviews, for the story: read once for each version of the ticket, and only by the page.
+    private(set) var prDetail: PrDetail?
     private(set) var packs: [TicketPack] = []
     private(set) var engines: [TicketEngine] = []
     /// The pull request of each part of a split ticket, read with the page.
@@ -53,7 +55,7 @@ final class TicketWorkspace {
     @ObservationIgnored private let artifacts: TicketArtifacts
 
     init(id: UUID, source: any MachineTicketsSource, verbs: TicketVerbs, detail: TicketDetail? = nil, diff: TicketDiff? = nil, packs: [TicketPack] = [], engines: [TicketEngine] = [],
-         reads: Reads = .page, stages: TaskTimeline? = nil, everything: TaskTimeline? = nil, pr: TaskPrRead? = nil,
+         reads: Reads = .page, stages: TaskTimeline? = nil, everything: TaskTimeline? = nil, pr: TaskPrRead? = nil, prDetail: PrDetail? = nil,
          artifacts: TicketArtifacts = .shared, picked: TicketSection? = nil) {
         self.artifacts = artifacts
         self.picked = picked
@@ -63,6 +65,7 @@ final class TicketWorkspace {
         self.stages = stages
         self.everything = everything
         self.pr = pr
+        self.prDetail = prDetail
         self.source = source
         self.verbs = verbs
         self.detail = detail
@@ -182,7 +185,7 @@ final class TicketWorkspace {
             } catch { self?.problem = MachineBacking.words(error) }
             if let read = try? await self?.source.ask({ try await $0.timeline(ticket: id, view: .everything, limit: 200) }) { self?.everything = read }
             self?.loadLazy()
-            if self?.reads == .page { await self?.loadPageReads(id, parts: ticket.card.splitInto, branch: branch) }
+            if self?.reads == .page { await self?.loadPageReads(id, parts: ticket.card.splitInto, branch: branch, pull: Self.pull(of: ticket, self?.detail)) }
             guard let self, !Task.isCancelled else { return }
             reading = nil
             // It moved while it was read.
@@ -190,9 +193,10 @@ final class TicketWorkspace {
         }
     }
 
-    /// What only the page shows: the parts' pull requests, the diff and its first patch, the packs and the engines.
-    private func loadPageReads(_ id: String, parts: [String], branch: String?) async {
+    /// What only the page shows: the parts' pull requests, the pull request's detail, the diff and its first patch, the packs and the engines.
+    private func loadPageReads(_ id: String, parts: [String], branch: String?, pull: (repo: String, number: Int)?) async {
         await loadPartPRs(parts)
+        if let pull { prDetail = try? await source.ask { try await $0.detail(repo: pull.repo, number: pull.number) } } else { prDetail = nil }
         if branch != nil, let diff = try? await source.ask({ try await $0.diff(ticket: id) }) {
             self.diff = diff
             if file == nil { file = diff.files.first?.path }
@@ -212,6 +216,17 @@ final class TicketWorkspace {
                 ?? detail.ship?.pr.flatMap { pr in URL(string: pr.url).map { TicketPart.PR(number: pr.number, url: $0) } }
             partPRs[part] = pr
         }
+    }
+
+    /// The ticket's pull request, as "owner/name" and a number: the detail's, else the ship watch's (its repo is in the link), else the session's.
+    nonisolated static func pull(of ticket: MachineTicket, _ detail: TicketDetail?) -> (repo: String, number: Int)? {
+        if let pr = detail?.pr { return (pr.repo, pr.number) }
+        if let pr = detail?.ship?.pr, let parts = URL(string: pr.url)?.pathComponents.filter({ $0 != "/" }), parts.count >= 2 { return ("\(parts[0])/\(parts[1])", pr.number) }
+        if let pr = ticket.session?.pr {
+            let parts = pr.repo.split(separator: "/").suffix(2)
+            return parts.count == 2 ? (parts.joined(separator: "/"), pr.number) : nil
+        }
+        return nil
     }
 
     func show(file path: String) {

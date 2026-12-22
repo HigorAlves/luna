@@ -17,21 +17,31 @@ struct TicketStageStrip: View {
     let ink: TicketGlance.Ink
     let width: CGFloat
     let onOpen: () -> Void
+    /// The page's feed: each stage is its own button, and the one in view is underlined.
+    var onPick: ((TaskJourney.Step) -> Void)? = nil
+    var inView: String? = nil
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 3) {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
-                        segment(step).padding(.leading, i == 3 || i == 6 ? 3 : 0)
-                    }
-                }
-                if let line { Self.said(line, now: steps.first { $0.state == .now }?.stage).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .contentShape(.rect)
+        if onPick != nil { strip } else {
+            Button(action: onOpen) { strip }
+                .buttonStyle(.plain)
+                .help("Opens the Timeline on the page")
         }
-        .buttonStyle(.plain)
-        .help("Opens the Timeline on the page")
+    }
+
+    private var strip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 3) {
+                ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
+                    Group {
+                        if let onPick { Button { onPick(step) } label: { segment(step).contentShape(.rect) }.buttonStyle(.plain) } else { segment(step) }
+                    }
+                    .padding(.leading, i == 3 || i == 6 ? 3 : 0)
+                }
+            }
+            if let line { Self.said(line, now: steps.first { $0.state == .now }?.stage).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+        }
+        .contentShape(.rect)
         .accessibilityLabel("Stages")
         .accessibilityValue(line ?? steps.first { $0.state == .now }?.stage ?? "")
     }
@@ -51,6 +61,7 @@ struct TicketStageStrip: View {
                 .font(.system(size: 9.5, weight: now ? .bold : .regular))
                 .foregroundStyle(now ? TicketStatusCard.text(ink) : Color.primary.opacity(0.4))
                 .fixedSize(horizontal: now, vertical: false)
+                .overlay(alignment: .bottom) { if inView == step.stage { Rectangle().fill(Color.primary.opacity(0.6)).frame(height: 1.5).offset(y: 3) } }
             } else {
                 Text(" ").font(.system(size: 9.5))
             }
