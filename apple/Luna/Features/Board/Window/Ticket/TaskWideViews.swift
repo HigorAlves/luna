@@ -204,7 +204,7 @@ struct TaskEvidenceWide: View {
                                 Text(media.indices.contains(picked) ? media[picked].label : "No media in this pack").font(.system(size: 12)).foregroundStyle(InspectorInk.terminalText)
                             }
                         }
-                        .overlay(alignment: .topLeading) { if let n = Optional(e.summary), !n.isEmpty { Text(e.summary).font(.system(size: 11)).foregroundStyle(InspectorInk.terminalDim).lineLimit(2).padding(10) } }
+                        .overlay(alignment: .topLeading) { if let n = Optional(e.summary), !n.isEmpty { TicketPreview(e.summary, size: 11).body.foregroundStyle(InspectorInk.terminalDim).lineLimit(2).padding(10) } }
                     HStack(spacing: 8) {
                         ForEach(Array(media.enumerated()), id: \.offset) { i, m in
                             Button { picked = i } label: {

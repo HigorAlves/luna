@@ -667,7 +667,7 @@ public struct MarkdownView: View {
     }
 
     /// Inline code as a chip: monospaced on a faint fill. A text run cannot have a border or padding.
-    nonisolated static func chips(_ text: AttributedString, size: CGFloat, tint: Color) -> AttributedString {
+    public nonisolated static func chips(_ text: AttributedString, size: CGFloat, tint: Color) -> AttributedString {
         var out = text
         for run in text.runs {
             guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }

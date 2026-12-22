@@ -89,7 +89,8 @@ struct TicketStatusCard: View {
 
     private func bodyText(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(text).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(readAll ? nil : 3).fixedSize(horizontal: false, vertical: true)
+            if readAll { TicketText(text).foregroundStyle(.secondary) }
+            else { TicketPreview(text).body.foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
             if ReviewWords.isLong(text) {
                 Button(readAll ? "Show less" : "Read all") { readAll.toggle() }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
             }

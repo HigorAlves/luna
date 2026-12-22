@@ -29,6 +29,50 @@ struct TicketText: View {
     }
 }
 
+/// One line of words with inline Markdown (code as a chip, bold): for the plain spots that are not a whole document.
+struct TicketInline: View {
+    let text: String
+    var size: CGFloat = 12.5
+    var weight: Font.Weight = .regular
+    init(_ text: String, size: CGFloat = 12.5, weight: Font.Weight = .regular) {
+        self.text = text
+        self.size = size
+        self.weight = weight
+    }
+    var body: some View {
+        Text(MarkdownView.chips(MarkdownParser.inline(text), size: size, tint: .primary))
+            .font(.system(size: size, weight: weight)).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The few lines of a long Markdown text, without its block marks: a card's body, a folded review, a quote.
+struct TicketPreview: View {
+    let text: String
+    var size: CGFloat = 12.5
+    init(_ text: String, size: CGFloat = 12.5) { self.text = text; self.size = size }
+    var body: Text {
+        Text(MarkdownView.chips(MarkdownPreview.plain(text), size: size, tint: .primary)).font(.system(size: size))
+    }
+}
+
+/// Lines as a list with real bullets, each with inline Markdown.
+struct TicketBullets: View {
+    let lines: [String]
+    var size: CGFloat = 12.5
+    init(_ lines: [String], size: CGFloat = 12.5) { self.lines = lines; self.size = size }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + size * 0.24 }
+                    TicketInline(line, size: size)
+                }
+            }
+        }
+    }
+}
+
 /// A quiet line: nothing here yet, and why.
 struct TicketNote: View {
     let text: String
@@ -130,7 +174,7 @@ struct TicketQuestionView: View {
             if !page.missing.isEmpty {
                 TicketBlock(title: "It still needs") {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(page.missing, id: \.self) { Text("· \($0.sentence)").font(.system(size: 12.5)) }
+                        TicketBullets(page.missing.map(\.sentence))
                         Text("Give it with :context").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                 }
@@ -152,7 +196,7 @@ struct TicketQuestionView: View {
                     VStack(spacing: 0) { ForEach(Array(page.changes.enumerated()), id: \.offset) { _, c in TicketRow(title: c.pack, detail: c.why, end: c.what) { EmptyView() } } }
                 }
             }
-            if !page.rules.isEmpty { TicketBlock(title: "Rules it would keep", count: "\(page.rules.count)") { VStack(alignment: .leading, spacing: 4) { ForEach(page.rules, id: \.self) { Text("· \($0)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) } } } }
+            if !page.rules.isEmpty { TicketBlock(title: "Rules it would keep", count: "\(page.rules.count)") { TicketBullets(page.rules) } }
             if let config = page.config { TicketBlock(title: "Proposed luna.yaml") { TicketOutput(lines: config.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)) } }
             if let base = page.baseImage {
                 HStack(spacing: 8) {
@@ -216,7 +260,7 @@ struct TicketResultView: View {
                 TicketBlock(title: "Summary") {
                     VStack(alignment: .leading, spacing: 6) {
                         TicketText(what)
-                        if let why = page.why { HStack(alignment: .firstTextBaseline, spacing: 8) { Text("Why").font(.system(size: 11.5)).foregroundStyle(.secondary); Text(why).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) } }
+                        if let why = page.why { HStack(alignment: .firstTextBaseline, spacing: 8) { Text("Why").font(.system(size: 11.5)).foregroundStyle(.secondary); TicketInline(why) } }
                     }
                 }
             }
@@ -234,12 +278,12 @@ struct TicketResultView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 InspectorPill(text: ResultPage.label(f.level).uppercased(), fill: (f.level == "blocker" ? InspectorInk.removed : f.level == "nit" ? Color.secondary : InspectorInk.approval).opacity(0.14),
                               ink: f.level == "blocker" ? InspectorInk.removed : f.level == "nit" ? .secondary : InspectorInk.approval)
-                Text(f.title).font(.system(size: 12.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                TicketInline(f.title, weight: .medium)
                 if f.unsure { Text("unsure").font(.system(size: 11)).foregroundStyle(.secondary) }
                 Spacer(minLength: 8)
                 Button("Dismiss…") { onDismiss(f) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11)).disabled(!canDismiss || f.id.hasPrefix(f.level + "-"))
             }
-            if let body = f.body { Text(body).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let body = f.body { TicketInline(body, size: 12).foregroundStyle(.secondary) }
             HStack(spacing: 8) {
                 if let place = f.place { Text(place).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
                 if let c = f.criterion { Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }

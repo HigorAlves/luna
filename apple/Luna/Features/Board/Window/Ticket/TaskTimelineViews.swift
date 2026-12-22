@@ -223,7 +223,7 @@ struct TaskQuote: View {
     @State private var open = false
 
     var body: some View {
-        Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+        TicketPreview(text, size: 12).body.foregroundStyle(.secondary)
             .lineLimit(open ? nil : 2).fixedSize(horizontal: false, vertical: true)
             .padding(.leading, 8)
             .overlay(alignment: .leading) { Rectangle().fill(tone == .back ? InspectorInk.removed.opacity(0.6) : Color.primary.opacity(0.2)).frame(width: 2) }

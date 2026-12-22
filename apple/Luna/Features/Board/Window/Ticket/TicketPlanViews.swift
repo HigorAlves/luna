@@ -135,7 +135,7 @@ struct TicketPlanView: View {
                     ForEach(page.flags, id: \.self) { flag in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(InspectorInk.approval)
-                            Text(flag).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                            TicketInline(flag)
                         }
                     }
                 }
@@ -148,13 +148,13 @@ struct TicketPlanView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(c.id).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary).frame(width: 26, alignment: .leading)
-                Text(c.text).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                TicketInline(c.text)
             }
             if review {
                 ForEach(c.scenarios) { s in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         InspectorPill(text: [s.kind, s.layer].compactMap { $0 }.joined(separator: " · "), fill: Color.primary.opacity(0.05), ink: .secondary, weight: .regular)
-                        Text(s.title).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        TicketInline(s.title, size: 12).foregroundStyle(.secondary)
                     }
                     .padding(.leading, 34)
                 }
@@ -190,9 +190,7 @@ struct TicketPlanView: View {
     @ViewBuilder private func list(_ title: String, _ lines: [String]) -> some View {
         if !lines.isEmpty {
             labelled(title) {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { Text("· \($0.element)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) }
-                }
+                TicketBullets(lines)
             }
         }
     }
@@ -201,13 +199,13 @@ struct TicketPlanView: View {
         HStack(alignment: .top, spacing: 8) {
             Text("\(i + 1)").font(.system(size: 11)).foregroundStyle(.tertiary).monospacedDigit().frame(width: 18, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
-                Text(step.text).font(.system(size: 12.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                TicketInline(step.text, weight: .semibold)
                 if !step.files.isEmpty { Text(step.files.joined(separator: " · ")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if !step.newFiles.isEmpty { Text("new · " + step.newFiles.joined(separator: " · ")).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if !step.doneWhen.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Done when").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                        ForEach(Array(step.doneWhen.enumerated()), id: \.offset) { Text("· \($0.element)").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
+                        TicketBullets(step.doneWhen, size: 12)
                     }
                 }
                 if let meta = TicketPlanWords.stepMeta(lines: step.lines, needs: step.needs) { Text(meta).font(.system(size: 11)).foregroundStyle(.secondary) }
