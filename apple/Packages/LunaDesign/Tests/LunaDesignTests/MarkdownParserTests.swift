@@ -6,6 +6,9 @@ import Foundation
 /// rule does not error — it quietly renders structure as punctuation.
 struct MarkdownParserTests {
 
+    private func bullet(_ text: String, _ level: Int = 0) -> MarkdownListItem { .init(.bullet, level: level, text: text) }
+    private func number(_ n: Int, _ text: String, _ level: Int = 0) -> MarkdownListItem { .init(.number(n), level: level, text: text) }
+
     // MARK: - Code
 
     @Test func fencedCodeIsOneBlockWithItsLanguage() {
@@ -57,21 +60,21 @@ struct MarkdownParserTests {
 
     @Test func bulletsGroupIntoOneBlock() {
         let blocks = MarkdownParser.parse("- one\n- two\n- three")
-        #expect(blocks == [.bullets(["one", "two", "three"])])
+        #expect(blocks == [.list([bullet("one"), bullet("two"), bullet("three")])])
     }
 
     @Test func allThreeBulletMarkersWork() {
-        #expect(MarkdownParser.parse("- a\n* b\n+ c") == [.bullets(["a", "b", "c"])])
+        #expect(MarkdownParser.parse("- a\n* b\n+ c") == [.list([bullet("a"), bullet("b"), bullet("c")])])
     }
 
     @Test func numberedListsGroupAndKeepOrder() {
-        #expect(MarkdownParser.parse("1. first\n2. second") == [.numbered(["first", "second"])])
-        #expect(MarkdownParser.parse("1) a\n2) b") == [.numbered(["a", "b"])])
+        #expect(MarkdownParser.parse("1. first\n2. second") == [.list([number(1, "first"), number(2, "second")])])
+        #expect(MarkdownParser.parse("1) a\n2) b") == [.list([number(1, "a"), number(2, "b")])])
     }
 
     @Test func switchingListStyleStartsANewBlock() {
         let blocks = MarkdownParser.parse("- a\n1. b")
-        #expect(blocks == [.bullets(["a"]), .numbered(["b"])])
+        #expect(blocks == [.list([bullet("a")]), .list([number(1, "b")])])
     }
 
     /// `*emphasis*` and `---` both start with list-ish characters.
@@ -94,6 +97,100 @@ struct MarkdownParserTests {
     /// Prose often contains a pipe; a table row has one at both ends.
     @Test func proseContainingAPipeIsNotATable() {
         #expect(MarkdownParser.parse("run a | b to pipe") == [.paragraph("run a | b to pipe")])
+    }
+
+    // MARK: - Lists, nested and numbered
+
+    @Test func nestedItemsKeepTheirLevel() {
+        let blocks = MarkdownParser.parse("- top\n  - child\n    - grandchild\n  - child two\n- top two")
+        #expect(blocks == [.list([bullet("top"), bullet("child", 1), bullet("grandchild", 2),
+                                  bullet("child two", 1), bullet("top two")])])
+    }
+
+    @Test func aTabIndentsOneLevel() {
+        #expect(MarkdownParser.parse("- a\n\t- b") == [.list([bullet("a"), bullet("b", 1)])])
+    }
+
+    @Test func anIndentedLineContinuesItsItem() {
+        let blocks = MarkdownParser.parse("- first line\n  second line\n- next")
+        #expect(blocks == [.list([bullet("first line\nsecond line"), bullet("next")])])
+    }
+
+    @Test func taskItemsAreCheckedOrNot() {
+        let blocks = MarkdownParser.parse("- [ ] write\n- [x] ship\n- [X] rest\n- plain")
+        #expect(blocks == [.list([.init(.task(checked: false), level: 0, text: "write"),
+                                  .init(.task(checked: true), level: 0, text: "ship"),
+                                  .init(.task(checked: true), level: 0, text: "rest"),
+                                  bullet("plain")])])
+    }
+
+    @Test func anOrderedListKeepsItsStartNumber() {
+        #expect(MarkdownParser.parse("3. c\n4. d") == [.list([number(3, "c"), number(4, "d")])])
+    }
+
+    @Test func numbersCountOnAcrossBlankLines() {
+        let blocks = MarkdownParser.parse("1. one\n\n2. two\n\n3. three")
+        #expect(blocks == [.list([number(1, "one"), number(2, "two"), number(3, "three")])])
+    }
+
+    @Test func aBlankLineThenProseEndsTheList() {
+        let blocks = MarkdownParser.parse("- a\n\nafter")
+        #expect(blocks == [.list([bullet("a")]), .paragraph("after")])
+    }
+
+    @Test func numbersNestUnderBullets() {
+        let blocks = MarkdownParser.parse("- a\n  1. x\n  2. y")
+        #expect(blocks == [.list([bullet("a"), number(1, "x", 1), number(2, "y", 1)])])
+    }
+
+    // MARK: - Quotes and callouts
+
+    @Test func consecutiveQuoteLinesAreOneQuote() {
+        #expect(MarkdownParser.parse("> one\n> two\n>\n> three") == [.quote("one\ntwo\n\nthree")])
+    }
+
+    @Test func aBlankLineSplitsQuotes() {
+        #expect(MarkdownParser.parse("> a\n\n> b") == [.quote("a"), .quote("b")])
+    }
+
+    @Test func calloutsCarryTheirKindAndBody() {
+        #expect(MarkdownParser.parse("> [!NOTE]\n> Mind the gap.\n> Twice.") == [.callout(kind: .note, body: "Mind the gap.\nTwice.")])
+        for (word, kind) in [("TIP", MarkdownCallout.tip), ("IMPORTANT", .important), ("WARNING", .warning), ("CAUTION", .caution)] {
+            #expect(MarkdownParser.parse("> [!\(word)]\n> x") == [.callout(kind: kind, body: "x")], "\(word)")
+        }
+    }
+
+    @Test func anUnknownMarkerStaysAQuote() {
+        #expect(MarkdownParser.parse("> [!WHATEVER]\n> x") == [.quote("[!WHATEVER]\nx")])
+    }
+
+    // MARK: - Fences, rules, headings, ids
+
+    @Test func tildeFencesAreCode() {
+        #expect(MarkdownParser.parse("~~~sh\nls\n```\n~~~") == [.code(language: "sh", code: "ls\n```")])
+    }
+
+    @Test func aTildeFenceIsNotClosedByBackticks() {
+        #expect(MarkdownParser.parse("```\na\n~~~\nb\n```") == [.code(language: nil, code: "a\n~~~\nb")])
+    }
+
+    @Test func widerRulesAreRules() {
+        for rule in ["----", "***", "* * *", "- - -", "___", "_ _ _ _"] {
+            #expect(MarkdownParser.parse(rule) == [.rule], "\(rule)")
+        }
+        #expect(MarkdownParser.parse("- -") == [.list([bullet("-")])], "two marks are not a rule")
+    }
+
+    @Test func closingHashesAreTrimmed() {
+        #expect(MarkdownParser.parse("## Title ##") == [.heading(level: 2, text: "Title")])
+        #expect(MarkdownParser.parse("# C#") == [.heading(level: 1, text: "C#")])
+    }
+
+    @Test func blockIdsAreUniqueEvenForEqualBlocks() {
+        let blocks = MarkdownParser.parse("---\n\nsame\n\n---\n\nsame")
+        let ids = blocks.enumerated().map { $0.element.id(at: $0.offset) }
+        #expect(blocks.count == 4)
+        #expect(Set(ids).count == 4)
     }
 
     // MARK: - Paragraphs
@@ -154,7 +251,7 @@ struct MarkdownParserTests {
         #expect(blocks.count == 5)
         #expect(blocks[0] == .heading(level: 2, text: "The fix"))
         #expect(blocks[1] == .paragraph("Two things changed:"))
-        #expect(blocks[2] == .bullets(["the container now fills", "markdown renders"]))
+        #expect(blocks[2] == .list([bullet("the container now fills"), bullet("markdown renders")]))
         #expect(blocks[3] == .code(language: "swift", code: "let isTall = true"))
         #expect(blocks[4] == .quote("worth knowing"))
     }
@@ -167,6 +264,20 @@ struct MarkdownTableTests {
         let grid = try #require(MarkdownParser.tableCells(rows))
         #expect(grid.header == ["Event", "Releases", "Since"])
         #expect(grid.rows == [["`Stop`", "Yes, unless", "0.1.9"], ["UserPromptSubmit", "Yes", ""]], "a short row is padded")
+    }
+
+    @Test func theAlignmentRowIsKeptPerColumn() throws {
+        let grid = try #require(MarkdownParser.tableCells(["| a | b | c | d |", "|---|:--|:-:|--:|", "| 1 | 2 | 3 | 4 |"]))
+        #expect(grid.alignments == [.none, .left, .center, .right])
+    }
+
+    @Test func aTableNeedsNoOuterPipes() throws {
+        let md = "a | b\n:-- | --:\n1 | 2\n\nafter"
+        let blocks = MarkdownParser.parse(md)
+        #expect(blocks == [.table(["a | b", ":-- | --:", "1 | 2"]), .paragraph("after")])
+        let grid = try #require(MarkdownParser.tableCells(["a | b", ":-- | --:", "1 | 2"]))
+        #expect(grid.header == ["a", "b"])
+        #expect(grid.alignments == [.left, .right])
     }
 
     @Test func rowsWithoutTheRuleStayAsTheyWere() {
