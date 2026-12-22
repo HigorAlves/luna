@@ -109,7 +109,7 @@ export async function pushBranch(host: Pick<GitPort, "at" | "pushRemote">, exec:
 
 const SHA = /^[0-9a-f]{40,64}$/;
 
-/** The machine's last push of the branch when the branch no longer holds it, as after Build moved a stacked card onto its parent's new tip; else null. */
+/** The machine's last push of the branch when the branch no longer holds it, as after Build moved the card (onto the latest default branch, or onto its parent's new tip); else null. */
 async function rewrittenSincePush(host: Pick<GitPort, "at">, exec: ExecFn, cwd: string, branch: string): Promise<string | null> {
   const pushed = await exec("git", [...HOST_GIT, ...host.at(cwd), "rev-parse", "--verify", "--quiet", `refs/luna/pushed/${branch}^{commit}`]).catch(() => null);
   const sha = pushed && pushed.code === 0 ? pushed.stdout.trim() : "";
@@ -349,8 +349,6 @@ export function deliverRunner(deps: DeliverDeps): StageRunner {
     // A stacked card: what its parent is now decides what is pushed, and what the PR targets.
     let parent: StackFacts | null = null;
     let restacked = false;
-    // A lease on the machine's own last push: Build moved the branch onto the parent's new tip, so a plain push would be refused.
-    let movedLease: string | null = null;
     // A parent the card was just given (`pending`) is the ship watch's to rebase onto: here the card is still on the default branch.
     if (deps.stacked && cardOf(task).base && !cardOf(task).base?.pending) {
       const stackSlug = await slugOf(task.worktreePath);
@@ -424,9 +422,12 @@ export function deliverRunner(deps: DeliverDeps): StageRunner {
             if (failed) return failed;
             restacked = true;
           }
-        } else movedLease = await rewrittenSincePush(deps.git, deps.exec, task.worktreePath, task.branch);
+        }
       }
     }
+    // Build moves a card's branch at the start of a writable run (onto the latest default branch, or a stacked card onto its parent's new tip),
+    // so a branch pushed before can be rewritten here, and a plain push of it is refused: the push leases the machine's own last push.
+    const movedLease = restacked ? null : await rewrittenSincePush(deps.git, deps.exec, task.worktreePath, task.branch);
     const pushError = await pushBranch(deps.git, deps.exec, task.branch, task.worktreePath, restacked ? { force: true } : movedLease ? { force: true, lease: movedLease } : {});
     if (pushError) return pushFailure(pushError);
     const slug = await slugOf(task.worktreePath);
