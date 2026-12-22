@@ -1310,6 +1310,25 @@ describe("the review loop: fixes", () => {
     expect(world.pushes()).toEqual([]);
   });
 
+  it("gives the round back and leaves the review unread when the machine stops the fix on the way (a shutdown)", async () => {
+    const world = loopWorld({ choices: { comment_intent: "change_request" } });
+    const abort = new AbortController();
+    const ran = world.runPack.getMockImplementation()!;
+    world.runPack.mockImplementation(async (pack: string, context: unknown, extra: unknown) => {
+      if (pack !== "addressing") return ran(pack, context, extra);
+      abort.abort();
+      return { outcome: "fail", detail: { error: "aborted" } } as never;
+    });
+    const { run } = review(world, {}, [commentAct()], { abort });
+    await run();
+    // The shutdown drops the stop, so no person is asked: the comment must be read again on the next boot, not wait for an answer.
+    const cursor = (await loadCursor(stateDir, "t1"))!;
+    expect(cursor.fixRounds).toBe(0);
+    expect(cursor.threads.T1?.fixRounds ?? 0).toBe(0);
+    expect(cursor.threads.T1?.stopped).toBeUndefined();
+    expect(cursor.seen).not.toContain("review_comment:1");
+  });
+
   it("gives the round back and leaves the review unread when the review of the fix did not run", async () => {
     const world = loopWorld({ choices: { comment_intent: "change_request", fix_scope: "re_verify_partial" } });
     const ran = world.runPack.getMockImplementation()!;

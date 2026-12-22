@@ -644,8 +644,9 @@ export function shipMonitor(deps: ShipMonitorDeps): ShipMonitor {
       for (const id of round.ids) await bump(id, { fixRounds: 1 });
       const out = await fixRound(fixDeps(), context, { slug, number, threads: round.threads, ...(round.replyable ? { replyable: round.replyable } : {}), scope: round.scope, threadSummary: round.summary, label: String(cursor.fixRounds), postReplies: round.postReplies, pack, named: round.named ?? [] });
       if (!out.ok) {
-        // No fix was attempted (the environment broke before the pack ran): the round and each thread's trip are given back, and the review stays unread.
-        if (out.result.detail?.noFix === true) {
+        // No fix was attempted (the environment broke before the pack ran), or the machine stopped it on the way (a shutdown drops the stop, so no person is
+        // asked): the round and each thread's trip are given back, and the review stays unread.
+        if (out.result.detail?.noFix === true || signal.aborted) {
           cursor.fixRounds = Math.max(0, cursor.fixRounds - 1);
           for (const id of round.ids) await bump(id, { fixRounds: -1 });
           await saveCursor(deps.stateDir, task.id, cursor);
