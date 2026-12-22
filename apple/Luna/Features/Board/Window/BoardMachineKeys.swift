@@ -315,10 +315,18 @@ struct TicketHost: View {
         _workspace = State(initialValue: TicketWorkspace(id: task.id, source: source, verbs: TicketVerbs.live(source: source), reads: Self.reads(compact: compact), picked: section))
     }
 
-    /// What a ticket's workspace reads. The inspector still has the tabs that need the page's reads; the sidebar will take `.glance`.
-    nonisolated static func reads(compact: Bool) -> TicketWorkspace.Reads { .page }
+    /// What a ticket's workspace reads: beside the board, the glance's; the page's otherwise.
+    nonisolated static func reads(compact: Bool) -> TicketWorkspace.Reads { compact ? .glance : .page }
 
     var body: some View {
+        if compact {
+            TicketGlanceView(workspace: workspace, task: task, onOpenSession: onOpenSession, onBack: onBack, onOpenPage: onOpenPage)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         TicketPage(workspace: workspace, task: task, order: order, onOpenSession: onOpenSession, onBack: onBack, onOpen: onOpen, compact: compact, onOpenPage: onOpenPage)
     }
 }

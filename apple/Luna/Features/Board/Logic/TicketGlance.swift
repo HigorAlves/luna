@@ -102,6 +102,23 @@ struct TicketGlance: Equatable, Sendable {
         journey.map { Array(entries($0).prefix(limit)) } ?? []
     }
 
+    /// The card's time: "for 18m" while it runs, "since 14m" while it stays, "3h ago" once it happened.
+    nonisolated static func when(_ card: Card, now: Date) -> String? {
+        guard let since = card.since else { return nil }
+        let span = TaskTimes.span(Int(max(0, now.timeIntervalSince(since)) * 1000))
+        switch card.kind {
+        case .working, .queued: return "for \(span)"
+        case .stopped, .done, .unmade: return "\(span) ago"
+        default: return "since \(span)"
+        }
+    }
+
+    /// The card's offline line: what Luna cannot do, and when it last read.
+    nonisolated static func offlineLine(_ why: String, reachable: Bool, readAt: Date?, now: Date) -> String {
+        guard !reachable else { return why }
+        return "Can't reach the Harness" + (readAt.map { " · last read \(BoardLogic.ago($0, now: now))" } ?? "")
+    }
+
     // MARK: - The pull request, from whichever read has it
 
     private struct PullFacts {
@@ -162,7 +179,7 @@ struct TicketGlance: Equatable, Sendable {
         if ticket.isStopped {
             let page = StoppedPage(ticket, detail)
             let second = [page.how, page.resumesAt.map { "Retry goes back to \($0)" }].compactMap { $0 }.joined(separator: " · ")
-            return Card(kind: .stopped, ink: .error, symbol: "exclamationmark.triangle", eyebrow: "Stopped", headline: page.head, body: page.sentence ?? page.summary,
+            return Card(kind: .stopped, ink: .error, symbol: "exclamationmark.triangle", eyebrow: "Stopped", headline: stoppedHeadline(page.head), body: page.sentence ?? page.summary,
                         second: second.isEmpty ? nil : second, since: updated, clock: gateClock, waits: true)
         }
         if let question = TicketWords.question(ticket, detail), let gate = gate(ticket) {
@@ -202,7 +219,7 @@ struct TicketGlance: Equatable, Sendable {
             let review = facts.flatMap { $0.review == .changes ? "A reviewer asked for changes" : $0.review == .approved ? "Approved" : nil }
             let second = [review, facts.flatMap { $0.threads > 0 ? threadsOpen($0.threads) : nil }].compactMap { $0 }.joined(separator: " · ")
             return Card(kind: .watching, ink: wait?.ready == true ? .finished : .working, symbol: "eye", eyebrow: ticket.state == "ci_watch" ? "Watching checks" : "Watching the PR",
-                        headline: wait.map { $0.ready ? "Ready to merge" : $0.why } ?? (ticket.state == "ci_watch" ? "Watching the checks" : "Watching the pull request"),
+                        headline: wait.map { $0.ready ? "Ready to merge" : $0.why } ?? (ticket.state == "ci_watch" ? "Waiting for the checks" : "Waiting on GitHub"),
                         second: second.isEmpty ? nil : second, chips: chips, since: wait.flatMap { TaskTimes.date($0.at) })
         }
         if ticket.queued, !ticket.running {
@@ -223,6 +240,15 @@ struct TicketGlance: Equatable, Sendable {
                         since: ticket.createdAt.flatMap(TaskTimes.date))
         }
         return Card(kind: .resting, ink: .idle, symbol: "circle", eyebrow: ticket.column.rawValue, headline: TicketWords.state(ticket.state).sentence, waits: ticket.waitingOnYou)
+    }
+
+    /// The card's eyebrow already says "Stopped": the headline starts at the reason.
+    nonisolated static func stoppedHeadline(_ head: String) -> String {
+        for prefix in ["Stopped · ", "Stopped: "] where head.hasPrefix(prefix) {
+            let rest = String(head.dropFirst(prefix.count))
+            return rest.prefix(1).uppercased() + rest.dropFirst()
+        }
+        return head
     }
 
     private nonisolated static func gate(_ ticket: MachineTicket) -> (kind: Card.Kind, ink: Ink, eyebrow: String)? {
@@ -328,13 +354,18 @@ struct TicketGlance: Equatable, Sendable {
             }
         }
 
+        // A case not run is not a failure: "ran" is what passed or failed, and the total is every case.
         let totals = detail?.tests?.totals
-        let ran = totals.map { $0.passed + $0.failed + $0.pending } ?? ticket.card.tests?.total ?? 0
         let passed = totals?.passed ?? ticket.card.tests?.passed ?? 0
+        let failed = totals?.failed ?? 0
+        let pending = totals?.pending ?? 0
+        let all = totals.map { $0.passed + $0.failed + $0.pending } ?? ticket.card.tests?.total ?? 0
+        let ran = totals == nil ? all : passed + failed
         let captures = ticket.evidenceSummary?.count ?? 0
         if ran > 0 || captures > 0 {
-            let value = [ran > 0 ? "\(passed) of \(ran) passed" : nil, captures > 0 ? "\(captures) capture\(captures == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: " · ")
-            out.append(Row(kind: .evidence, label: "Evidence", value: value, tone: (totals?.failed ?? 0) > 0 ? .bad : ran > 0 && passed == ran ? .good : .plain, section: open(.evidence, .tests)))
+            let tests = ran > 0 ? "\(passed) of \(all) passed" + (pending > 0 ? " · \(pending) not run" : "") : nil
+            let value = [tests, captures > 0 ? "\(captures) capture\(captures == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: " · ")
+            out.append(Row(kind: .evidence, label: "Evidence", value: value, tone: failed > 0 ? .bad : ran > 0 && pending == 0 && passed == all ? .good : .plain, section: open(.evidence, .tests)))
         }
 
         if let diff = ticket.card.diff { out.append(Row(kind: .changes, label: "Changes", value: "+\(diff.added) −\(diff.removed)", section: .diff)) }

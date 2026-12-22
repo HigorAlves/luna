@@ -333,7 +333,7 @@ struct TaskPropertiesRail: View {
 }
 
 /// A rail value that opens its list on a click, the design's hover tile.
-private struct RailValue<Label: View, Editor: View>: View {
+struct RailValue<Label: View, Editor: View>: View {
     @ViewBuilder let label: () -> Label
     @ViewBuilder let editor: (_ close: @escaping () -> Void) -> Editor
     @State private var open = false

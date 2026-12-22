@@ -51,24 +51,46 @@ struct TicketBar: View {
         }
     }
 
-    /// The gate's keys as buttons, heaviest last: the registry's own rows, so a button and its key are one.
-    private var buttons: some View {
-        let rows = Self.shown(desk.shown.rows, part: TicketPage.gatePart)
-        return ForEach(rows) { row in
+    private var buttons: some View { TicketGateButtons(desk: desk, ticket: workspace.ticket, height: 28) }
+
+    /// At most three: the gate's own, the primary last.
+    nonisolated static func shown(_ rows: [KeyRow], part: Int) -> [KeyRow] { TicketGateButtons.shown(rows, part: part) }
+}
+
+/// The gate's keys as buttons, heaviest last: the registry's own rows, so a button and its key are one.
+struct TicketGateButtons: View {
+    let desk: KeyDesk
+    let ticket: MachineTicket?
+    var height: CGFloat = 28
+    /// The first words of its label: "Reject…" for "Reject, with a comment…".
+    var short = false
+    /// Rows that are shown though they are off: offline, the buttons stay and say why.
+    var alsoOff: Set<KeyRow.ID> = []
+    /// Which of the shown rows: all, the primary alone, or the others.
+    enum Part { case all, primary, others }
+    var part = Part.all
+
+    var body: some View {
+        let all = Self.shown(desk.shown.rows, part: TicketPage.gatePart, alsoOff: alsoOff)
+        let rows = switch part {
+        case .all: all
+        case .primary: Array(all.suffix(1))
+        case .others: Array(all.dropLast())
+        }
+        ForEach(rows) { row in
             Button { desk.fire(row) } label: {
-                HStack(spacing: 6) { Text(ReviewWords.gateTitle(row.title, ships: TicketGateKeys.action(of: row.id, part: row.id.part) == .ship, ticket: workspace.ticket)); InspectorKeycap(keys: row.keycap, onAccent: row.id == rows.last?.id) }.fixedSize()
+                HStack(spacing: 6) { Text(ReviewWords.gateTitle(short ? TicketGlanceKeys.short(row) : row.title, ships: TicketGateKeys.action(of: row.id, part: row.id.part) == .ship, ticket: ticket)); InspectorKeycap(keys: row.keycap, onAccent: row.id == all.last?.id) }.fixedSize()
             }
-            .buttonStyle(InspectorButtonStyle(tone: row.id == rows.last?.id ? .primary : .grey, height: 28))
+            .buttonStyle(InspectorButtonStyle(tone: row.id == all.last?.id ? .primary : .grey, height: height))
             .disabled(!row.isOn)
             .help(row.reason.map { "Off: \($0)" } ?? row.label)
         }
     }
 
     /// At most three: the gate's own, the primary last.
-    nonisolated static func shown(_ rows: [KeyRow], part: Int) -> [KeyRow] {
-        let gate = rows.filter { $0.group == .gate && $0.id.part == part && TicketGateKeys.action(of: $0.id, part: $0.id.part) != nil && $0.isOn }
-        let wanted = gate.sorted { $0.weight < $1.weight }.suffix(3)
-        return Array(wanted)
+    nonisolated static func shown(_ rows: [KeyRow], part: Int, alsoOff: Set<KeyRow.ID> = []) -> [KeyRow] {
+        let gate = rows.filter { $0.group == .gate && $0.id.part == part && TicketGateKeys.action(of: $0.id, part: $0.id.part) != nil && ($0.isOn || alsoOff.contains($0.id)) }
+        return Array(gate.sorted { $0.weight < $1.weight }.suffix(3))
     }
 }
 

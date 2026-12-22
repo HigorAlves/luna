@@ -71,6 +71,21 @@ struct TicketKeysTests {
         #expect(TicketGlanceKeys.route(.approve, live: false) == .verb)
     }
 
+    /// A button says the first words of its key's label; offline, the buttons that would be on stay, off.
+    @Test func theGlancesButtonsAreShortAndStayOfflineWithTheirReason() {
+        let gate = TicketKeyFacts(ticket: Self.ticket("awaiting_approval", ["approve", "request_changes", "reject"]))
+        let rows = TicketGlanceKeys.table(gate).rows.filter { $0.id.part == TicketGlanceKeys.gatePart && $0.group == .gate && $0.isOn }
+        #expect(rows.map { TicketGlanceKeys.short($0) }.sorted() == ["Approve…", "Reject…", "Send back…"])
+        var away = gate
+        away.offline = "The Harness isn't running"
+        let table = TicketGlanceKeys.table(away)
+        #expect(table.rows.filter { $0.id.part == TicketGlanceKeys.gatePart }.allSatisfy { !$0.isOn })
+        let kept = TicketGlanceKeys.wanted(gate)
+        #expect(Set(rows.map(\.id)).isSubset(of: kept) && TicketGlanceKeys.wanted(away).isEmpty)
+        let shown = TicketGateButtons.shown(table.rows, part: TicketGlanceKeys.gatePart, alsoOff: kept)
+        #expect(Set(shown.map(\.id)) == Set(rows.map(\.id)) && shown.count == 3 && shown.allSatisfy { !$0.isOn && $0.reason == "The Harness isn't running" })
+    }
+
     /// Intake's duplicate question is answered, never approved; on the board it opens the ticket as any gate.
     @Test func aDuplicateQuestionIsAnsweredNotApproved() {
         var f = TicketKeyFacts(ticket: Self.ticket("awaiting_setup", ["approve", "request_changes"]), asksDedup: true)

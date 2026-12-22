@@ -137,7 +137,7 @@ struct TaskScreenTests {
     }
 
     @Test func thePullRequestIsReadWhenItsTabOpensNeverBeforeAndNeverByATimer() async throws {
-        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: true))
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: false))
         workspace.load()
         await eventually("read") { workspace.detail != nil && workspace.everything != nil }
         #expect(rig.machine.count("GET \(rig.path)/pr") == 0, "the pull request waits for its tab")
@@ -179,7 +179,7 @@ struct TaskScreenTests {
     }
 
     @Test func anOpenTabIsReadAgainWhenTheTicketChangesAndAClosedOneIsNot() async throws {
-        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: true))
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: false))
         workspace.load()
         await eventually("read") { workspace.detail != nil }
         workspace.pick(.pr)

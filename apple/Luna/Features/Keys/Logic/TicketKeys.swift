@@ -208,6 +208,17 @@ enum TicketGlanceKeys: KeySurface {
         return KeyTable([rows(facts, part: 0), TicketGateKeys.rows(facts, part: gatePart)])
     }
 
+    /// A button's words: the label up to its first comma or colon, "Reject…" for "reject, with a comment".
+    nonisolated static func short(_ row: KeyRow) -> String {
+        let first = row.label.split(whereSeparator: { $0 == "," || $0 == ":" }).first.map(String.init) ?? row.label
+        return first.sentence + (row.risk == .none ? "" : "…")
+    }
+
+    /// The gate's rows that would be on if the Harness could be reached: offline, their buttons stay, off, and say why.
+    nonisolated static func wanted(_ facts: TicketKeyFacts) -> Set<KeyRow.ID> {
+        Set(table(facts).rows.filter { $0.id.part == gatePart && $0.isOn }.map(\.id))
+    }
+
     nonisolated static func route(_ action: TicketGateKeys.Action, live: Bool) -> Route {
         switch action {
         case .answer: .page(.question)

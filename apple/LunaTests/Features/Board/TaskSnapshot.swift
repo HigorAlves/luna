@@ -55,7 +55,7 @@ struct TaskSnapshot {
         return try JSONSerialization.data(withJSONObject: rows)
     }
 
-    private func page(_ key: String, _ section: TicketSection? = nil, compact: Bool = false, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false) async throws -> some View {
+    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false) async throws -> some View {
         let shown = try tasks(suggesting: suggesting ? key : nil)
         let all = try JSONDecoder().decode([WireValue].self, from: shown)
         let rig = MachineBoardRig(tickets: all)
@@ -69,13 +69,37 @@ struct TaskSnapshot {
         let packs: [TicketPack] = try ([["id": "triage", "kind": "agent", "engines": ["default": "claude:opus", "allowed": ["claude:opus", "claude:haiku", "codex:sol"]], "states": ["triage"]],
                                         ["id": "test_design", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["test_design"]],
                                         ["id": "implementing", "engines": ["default": "claude:sonnet", "allowed": ["claude:sonnet", "claude:opus"]], "states": ["implementing"]]] as WireValue).decoded()
-        let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, reads: TicketHost.reads(compact: compact),
+        let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), diff: diff, packs: packs, reads: TicketHost.reads(compact: false),
                                         stages: try timeline(key), everything: try timeline(key), pr: pr)
-        if compact { workspace.timelineMode = mode ?? .stages } else if let mode { workspace.timelineMode = mode }
+        if let mode { workspace.timelineMode = mode }
         if let section { workspace.pick(section) }
         let order = listed.compactMap { UUID(uuidString: $0.id) }
-        return TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: compact, onOpenPage: compact ? { _ in } : nil).environment(store)
+        return TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: false, onOpenPage: nil).environment(store)
             .keyRoot(KeyRouter())
+    }
+
+    /// A ticket beside the board, as the glance draws it: a demo ticket with its answers, or one made of the wire's words.
+    private func glance(_ key: String, suggesting: Bool = false, away: Bool = false) async throws -> some View {
+        let shown = try tasks(suggesting: suggesting ? key : nil)
+        let rig = MachineBoardRig(tickets: try JSONDecoder().decode([WireValue].self, from: shown))
+        try await rig.live()
+        let listed = try JSONDecoder().decode([MachineTicket].self, from: shown)
+        let ticket = try #require(listed.first { $0.identifier == key })
+        let id = try #require(UUID(uuidString: ticket.id))
+        for comment in try JSONDecoder().decode(MachineList<TicketComment>.self, from: data("comments-\(key)")).items { rig.domain.keep(comment) }
+        let store = rig.store
+        let workspace = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: try detail(key), reads: TicketHost.reads(compact: true),
+                                        stages: try timeline(key), everything: try timeline(key))
+        if away { rig.down() }
+        return TicketGlanceView(workspace: workspace, task: try #require(store.task(id)), onOpenSession: { _ in }, onBack: {}, onOpenPage: { _ in }).environment(store).keyRoot(KeyRouter())
+    }
+
+    private func glance(wire changes: [String: WireValue], others: [WireValue] = []) async throws -> some View {
+        let rig = MachineBoardRig(tickets: [TicketJSON.wire(changes)] + others)
+        try await rig.live()
+        let store = rig.store
+        let workspace = TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), reads: TicketHost.reads(compact: true))
+        return TicketGlanceView(workspace: workspace, task: try #require(store.task(TicketJSON.id)), onOpenSession: { _ in }, onBack: {}, onOpenPage: { _ in }).environment(store).keyRoot(KeyRouter())
     }
 
     /// Each lane of the demo data on its page, opening where the ticket asks.
@@ -99,8 +123,6 @@ struct TaskSnapshot {
             try await write("actors-activity-\(key)", width: 1200, height: 1000) { try await page(key, .activity) }
             try await write("actors-timeline-\(key)", width: 1200, height: 1100) { try await page(key, .timeline, mode: .everything) }
             try await write("actors-timeline-stages-\(key)", width: 1200, height: 900) { try await page(key, .timeline, mode: .stages) }
-            try await write("actors-inspector-activity-\(key)", width: 480, height: 900) { try await page(key, .activity, compact: true) }
-            try await write("actors-inspector-timeline-\(key)", width: 480, height: 1100) { try await page(key, .timeline, compact: true, mode: .everything) }
         }
         try await write("actors-comments-REL-2", width: 1200, height: 1000) { try await page("REL-2", .detail) }
         let actors: [TaskTimeline.Actor] = [.init(kind: .agent, name: "Claude Code", engine: "claude:opus"), .init(kind: .agent, name: "Codex", engine: "codex:sol"),
@@ -117,9 +139,9 @@ struct TaskSnapshot {
         }
     }
 
-    /// Triage's suggestion on a ticket, in the inspector's Details and on the page.
+    /// Triage's suggestion on a ticket, in the sidebar and on the page.
     @Test func renderTheSuggestion() async throws {
-        try await write("suggestion-inspector-ATL-1", width: 480, height: 900) { try await page("ATL-1", compact: true, suggesting: true) }
+        for width in [280.0, 360, 460] { try await write("suggestion-glance-ATL-1-\(Int(width))", width: width, height: 1000) { try await glance("ATL-1", suggesting: true) } }
         try await write("suggestion-page-ATL-1", width: 1200, height: 1000) { try await page("ATL-1", suggesting: true) }
         try await write("suggestion-wide-ATL-1", width: 1800, height: 1000, folder: "ui") { try await page("ATL-1", suggesting: true) }
     }
@@ -139,13 +161,19 @@ struct TaskSnapshot {
         try await write("task-tab-pr-LED-3-unread", width: 1200, height: 800) { try await page("LED-3", .pr) }
     }
 
-    /// The inspector beside the board: Details and Timeline, for three tickets.
-    @Test func renderTheInspector() async throws {
-        for key in ["ATL-3", "LED-1", "REL-3", "ATL-1"] {
-            try await write("task-inspector-details-\(key)", width: 480, height: 900) { try await page(key, compact: true) }
-            try await write("task-inspector-timeline-\(key)", width: 480, height: 900) { try await page(key, .timeline, compact: true) }
+    /// The glance beside the board at its three widths: each kind of card, a stack, a suggestion, and the Harness away.
+    @Test func renderTheGlance() async throws {
+        let parent = "0f8c1d1e-0000-4000-8000-0000000000a1"
+        let demos: [(String, String)] = [("plan-gate", "LED-1"), ("stopped", "ATL-3"), ("verify-stopped", "REL-3"), ("questions", "REL-1"), ("ship", "LED-3"), ("done", "ATL-5"),
+                                         ("cancelled", "LED-4"), ("session", "REL-2"), ("draft", "ATL-1")]
+        let made: [(String, [String: WireValue])] = [("working", ["state": "implementing", "column": "Build", "running": true, "actions": []]),
+                                                      ("watching", ["state": "pr_watch", "column": "Ship", "actions": []]),
+                                                      ("stack", ["state": "implementing", "column": "Build", "running": true, "actions": [], "base": ["card": .string(parent), "branch": "luna/58-audit", "pending": true]])]
+        for width in [280.0, 360, 460] {
+            for (lane, key) in demos { try await write("glance-\(lane)-\(key)-\(Int(width))", width: width, height: 1000) { try await glance(key) } }
+            for (lane, changes) in made { try await write("glance-\(lane)-\(Int(width))", width: width, height: 1000) { try await glance(wire: changes, others: lane == "stack" ? [TicketJSON.wire(["id": .string(parent), "number": 58, "title": "Audit log export", "state": "awaiting_ship", "column": "Ship", "actions": []])] : []) } }
+            try await write("glance-offline-LED-1-\(Int(width))", width: width, height: 1000) { try await glance("LED-1", away: true) }
         }
-        try await write("task-inspector-timeline-everything-REL-3", width: 480, height: 1100) { try await page("REL-3", .timeline, compact: true, mode: .everything) }
     }
 
     /// The wide page: three zones from 1500 pt, the five views at 1800.
@@ -181,7 +209,7 @@ struct TaskSnapshot {
         for height in [680.0, 800, 1000] {
             try await write("task-short-\(Int(height))-page-ATL-3", width: 1200, height: height - 56) { try await page("ATL-3") }
             try await write("task-short-\(Int(height))-wide-ATL-3", width: 1800, height: height - 56) { try await page("ATL-3") }
-            try await write("task-short-\(Int(height))-inspector-ATL-3", width: 480, height: height - 56) { try await page("ATL-3", compact: true) }
+            try await write("task-short-\(Int(height))-glance-ATL-3", width: 360, height: height - 56) { try await glance("ATL-3") }
         }
     }
 }

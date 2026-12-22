@@ -15,18 +15,7 @@ struct TaskActivityList: View {
             let entries = TicketGlance.entries(timeline)
             if entries.isEmpty { TicketNote("Nothing yet.") } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(entries) { entry in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            TaskAvatar(actor: entry.actor, size: 20).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(Text(Self.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
-                                    .foregroundStyle(entry.tone == .back ? InspectorInk.removed : Color.primary)
-                                if let quote = TaskEntryRow.quote(entry) { TaskQuote(text: quote, tone: entry.tone) }
-                            }
-                            Spacer(minLength: 8)
-                            Text(TaskTimes.hour(entry.at) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }
+                    ForEach(entries) { TaskActivityRow(entry: $0) }
                 }
             }
         } else {
@@ -35,6 +24,24 @@ struct TaskActivityList: View {
     }
 
     nonisolated static func who(_ actor: TaskTimeline.Actor) -> String { actor.kind == .person ? "You" : actor.name.isEmpty ? "Harness" : actor.name }
+}
+
+/// One entry of what happened: who, in the machine's own sentence, what was said under it, and when.
+struct TaskActivityRow: View {
+    let entry: TaskTimeline.Entry
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            TaskAvatar(actor: entry.actor, size: 20).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(Text(TaskActivityList.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(entry.tone == .back ? InspectorInk.removed : Color.primary)
+                if let quote = TaskEntryRow.quote(entry) { TaskQuote(text: quote, tone: entry.tone) }
+            }
+            Spacer(minLength: 8)
+            Text(TaskTimes.hour(entry.at) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
 }
 
 /// The comments, newest last, as they were said.

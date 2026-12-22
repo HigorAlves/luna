@@ -108,7 +108,7 @@ import Testing
         let g = try glance(["state": "escalated", "column": "Verify", "waitingOnYou": true, "resumeTo": "verifying", "updatedAt": "2026-12-01T11:00:00Z",
                             "gate": ["id": "g1", "state": "escalated", "requested": asked]])
         #expect(g.card.kind == .stopped && g.card.eyebrow == "Stopped" && g.card.ink == .error && g.card.waits)
-        #expect(g.card.headline == "Stopped · the tests are flaky" && g.card.body == "test_retry_window passed 3 of 5 runs.")
+        #expect(g.card.headline == "The tests are flaky" && g.card.body == "test_retry_window passed 3 of 5 runs.")
         #expect(g.card.second == "82 % sure · judged by the escalation check · Retry goes back to verifying")
         #expect(g.card.since == TaskTimes.date("2026-12-01T11:00:00Z") && g.stageLine == "Verify · stopped 2h ago")
     }
@@ -387,5 +387,48 @@ import Testing
         #expect(TicketGlance.activity(line).map(\.id) == ["d", "c", "a"])
         #expect(TicketGlance.activity(line, limit: 2).map(\.id) == ["d", "c"])
         #expect(TicketGlance.activity(nil).isEmpty)
+    }
+
+    /// The card's time: "for" while it runs, "since" while it stays, "ago" once it happened.
+    @Test func theCardsTimeIsSaidByItsKind() {
+        func card(_ kind: TicketGlance.Card.Kind, _ minutes: Int?) -> TicketGlance.Card {
+            TicketGlance.Card(kind: kind, ink: .idle, symbol: "circle", eyebrow: "", headline: "", since: minutes.map { Self.now.addingTimeInterval(-Double($0) * 60) })
+        }
+        #expect(TicketGlance.when(card(.working, 18), now: Self.now) == "for 18m")
+        #expect(TicketGlance.when(card(.watching, 14), now: Self.now) == "since 14m")
+        #expect(TicketGlance.when(card(.done, 180), now: Self.now) == "3h ago")
+        #expect(TicketGlance.when(card(.working, nil), now: Self.now) == nil)
+    }
+
+    @Test func theOfflineLineSaysWhenItWasLastRead() {
+        let read = Self.now.addingTimeInterval(-300)
+        #expect(TicketGlance.offlineLine("down", reachable: false, readAt: read, now: Self.now) == "Can't reach the Harness · last read 5 min ago")
+        #expect(TicketGlance.offlineLine("down", reachable: false, readAt: nil, now: Self.now) == "Can't reach the Harness")
+        #expect(TicketGlance.offlineLine("This Mac is read only", reachable: true, readAt: read, now: Self.now) == "This Mac is read only")
+    }
+
+    /// Cases that have not run are not failures: the row says how many ran, and leaves out a count of nothing.
+    @Test func evidenceCountsWhatRanAndSaysWhatDidNot() throws {
+        func row(_ passed: Int, _ failed: Int, _ pending: Int) throws -> TicketGlance.Row? {
+            let cases = Array(repeating: ["title": "a", "verdict": "pending"] as WireValue, count: passed + failed + pending)
+            return try glance(["state": "awaiting_ship", "column": "Ship"], detail: ["tests": ["cases": .array(cases), "totals": ["passed": .int(passed), "failed": .int(failed), "pending": .int(pending)]]]).rows.first { $0.kind == .evidence }
+        }
+        #expect(try row(0, 0, 5) == nil)
+        let some = try #require(try row(3, 0, 2))
+        #expect(some.value == "3 of 5 passed · 2 not run" && some.tone == .plain)
+        let failing = try #require(try row(3, 1, 1))
+        #expect(failing.value == "3 of 5 passed · 1 not run" && failing.tone == .bad)
+        #expect(try row(4, 0, 0)?.tone == .good)
+    }
+
+    @Test func theStoppedHeadlineDoesNotRepeatItsEyebrow() throws {
+        #expect(TicketGlance.stoppedHeadline("Stopped · the tests are flaky") == "The tests are flaky")
+        #expect(TicketGlance.stoppedHeadline("Stopped: it broke") == "It broke")
+        #expect(TicketGlance.stoppedHeadline("Build failed") == "Build failed")
+    }
+
+    @Test func aWatchWithNoReasonSaysWhoItWaitsFor() throws {
+        #expect(try glance(["state": "pr_watch", "column": "Ship", "running": true]).card.headline == "Waiting on GitHub")
+        #expect(try glance(["state": "ci_watch", "column": "Verify", "running": true]).card.headline == "Waiting for the checks")
     }
 }

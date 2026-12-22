@@ -51,6 +51,51 @@ struct TaskClickTests {
         #expect(box.section == .some(nil), "from the inspector's button the page opens on no section")
     }
 
+    /// The sidebar's glance of a demo ticket, over the real board's keys.
+    private func glance(_ key: String, router: KeyRouter, box: Box) async throws -> some View {
+        let (rig, id) = try demo(key)
+        try await rig.live()
+        let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
+        let store = rig.store
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, reads: TicketHost.reads(compact: true))
+        return TicketGlanceView(workspace: ws, task: try #require(store.task(id)), onOpenSession: { _ in }, onBack: { box.closed += 1 }, onOpenPage: { box.opened += 1; box.section = $0 })
+            .environment(store).keyRoot(router)
+    }
+
+    /// The glance's ×, its open-page icon, a row, and a gate's button.
+    @Test func theGlanceClosesOpensARowAndAsksBeforeApproving() async throws {
+        let box = Box(), router = KeyRouter()
+        AXWords.on(true)
+        defer { AXWords.on(false) }
+        let w = KeyWindow(try await glance("LED-1", router: router, box: box), width: 460, height: 900)
+        defer { w.close() }
+        await press("Close (esc)", in: w)
+        await w.settle("(the × closed it)") { box.closed == 1 }
+        #expect(box.closed == 1 && box.opened == 0)
+        await press("Open the full page", in: w)
+        await w.settle("(the icon opened it)") { box.opened == 1 }
+        #expect(box.section == .some(nil), "the icon opens the page on no section")
+        await press("Criteria", in: w)
+        await w.settle("(the row opened it)") { box.opened == 2 }
+        #expect(box.section == .some(.review), "at the plan gate the criteria row opens Review")
+        await w.settle("(attached)") { router.front != nil }
+        await press("Approve…", in: w)
+        await w.settle("(Approve asked)") { router.front?.prompt != nil }
+        #expect(router.front?.prompt != nil && box.closed == 1, "Approve asks before it acts")
+    }
+
+    /// A digit is the page's: the glance has no sections to jump to, and the keys it has are heard.
+    @Test func aDigitChangesNothingInTheGlance() async throws {
+        let box = Box(), router = KeyRouter()
+        let w = KeyWindow(try await glance("LED-1", router: router, box: box), width: 460, height: 900)
+        defer { w.close() }
+        await w.settle("(attached)") { router.front != nil }
+        let desk = try #require(router.front)
+        #expect(desk.take(KeyInput(KeyStroke("1"))) == false && box.opened == 0 && box.closed == 0 && desk.prompt == nil)
+        #expect(desk.take(KeyInput(KeyStroke(.return))) && box.opened == 1 && box.section == .some(nil), "↩ opens the full page")
+        #expect(desk.take(KeyInput(KeyStroke(.escape))) && box.closed == 1, "esc closes")
+    }
+
     /// A page made for a section opens on it, while the ticket has it.
     @Test func aWorkspaceMadeForASectionShowsIt() throws {
         let (rig, id) = try demo("ATL-3")

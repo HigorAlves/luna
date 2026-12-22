@@ -82,6 +82,9 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 - `TaskTabViews.swift` — activity, comments and their box; tests, the live pull request, engines
 - `TaskTimelineViews.swift` — Stages only | Everything, the time rail, the inspector's summary
 - `TaskWideViews.swift`
+- `TicketGlanceView.swift` — the sidebar beside the board: one scroll, the comment box pinned; its words are `TicketGlance`'s, its keys `TicketGlanceKeys` over the page's gate
+- `TicketGlanceSections.swift` — the stage strip, a status row, Properties with the Add line, the last of Activity
+- `TicketStatusCard.swift` — the sidebar's one card: what happens, who it waits on, the gate's buttons
 - `TicketPage.swift` — the shell: band, title, keys, the tabs (Detail first: the ticket's own text); `compact` is the inspector
 - `TicketPageParts.swift` — the decision bar, conflicts, references, prompts
 - `TicketReviewViews.swift` — the review a gate would post: the verdict chip, the body (three lines, Read all), each line comment as a card under its hunk, the replies; Edit, Remove, Restore
