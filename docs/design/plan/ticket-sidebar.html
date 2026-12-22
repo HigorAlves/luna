@@ -194,6 +194,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
 .act .t.back { color: var(--i-removed); }
 .act .tm { font-size: 11px; color: var(--w-3); font-variant-numeric: tabular-nums; }
 .gap { height: 14px; }
+.sep { height: 1px; background: var(--w-hair); margin: 10px 16px 0; }
 .foot { border-top: 1px solid var(--w-hair); padding: 10px 16px; }
 .cbox { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--w-raised); border: 1px solid var(--w-ring); font-size: 12px; color: var(--w-3); }
 .cbox .sp { flex: 1; }
@@ -556,7 +557,7 @@ function render() {
       <span class="sp"></span><span class="ibtn" title="Open the full page (↩)">${I.expand}</span><span class="ibtn" title="Close (esc)">${I.close}</span></div>
     <div class="title">${s.title}</div></div>`;
   const foot = `<div class="foot"><div class="cbox">${s.offline ? "Comments wait for the Harness" : "Comment, or tell the agent…"}<span class="sp"></span><span class="kc">↩</span></div></div>`;
-  document.getElementById("sb").innerHTML = `<div class="scroll ${s.offline ? "dim" : ""}">${head}${card(s.card, s.offline)}${strip(s.strip, s.card.ink, narrow)}${rows(s.rows)}${props(s.props)}${activity(s.activity)}<div class="gap"></div></div>${foot}`;
+  document.getElementById("sb").innerHTML = `<div class="scroll ${s.offline ? "dim" : ""}">${head}${card(s.card, s.offline)}${strip(s.strip, s.card.ink, narrow)}${rows(s.rows)}${props(s.props)}<div class="sep"></div>${activity(s.activity)}<div class="gap"></div></div>${foot}`;
   document.getElementById("win").style.setProperty("--side", width + "px");
   document.getElementById("sb").classList.toggle("tight", width < 360);
   document.getElementById("caption").innerHTML = s.caption;

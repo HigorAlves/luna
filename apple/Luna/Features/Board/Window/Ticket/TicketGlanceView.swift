@@ -67,7 +67,8 @@ struct TicketGlanceView: View {
                 }
                 .padding(.horizontal, 8).padding(.top, 10)
                 TicketGlanceProperties(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: offline, now: now).padding(.top, 2)
-                TicketRecentActivity(journey: workspace.journey) { open(.activity) }.padding(.top, 2)
+                Rectangle().fill(WindowChrome.hairline).frame(height: 1).padding(.horizontal, 16).padding(.top, 10)
+                TicketRecentActivity(journey: workspace.journey) { open(.activity) }.padding(.top, 6)
                 Color.clear.frame(height: 14)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
