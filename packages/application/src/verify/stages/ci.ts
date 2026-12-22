@@ -280,7 +280,9 @@ export function ciWatchRunner(deps: CiDeps): StageRunner {
         if (early && !before && failedOf(checks).length > 0) return { kind: "settled", checks };
         if (!checks.some((c) => PENDING.has(String(c.state).toUpperCase()))) {
           const have = new Set(checks.map((c) => c.name));
-          const missing = Date.now() < graceEnds && (await expectedNames()).some((name) => !have.has(name));
+          // No check yet is no answer while the grace runs: GitHub lists a new PR's checks a few seconds after the push, and a repo whose CI runs on pull
+          // requests only gave the parent commit none to expect.
+          const missing = Date.now() < graceEnds && (checks.length === 0 || (await expectedNames()).some((name) => !have.has(name)));
           const rerunUnseen = before
             ? before.some((b) => !have.has(b.name)) || failedOf(checks).some((c) => wasRed.some((b) => b.name === c.name && b.link === c.link))
             : false;
