@@ -26,6 +26,8 @@ struct TicketStoryPage: View {
     let onOpenSession: (UUID) -> Void
     let onBack: () -> Void
     let onOpen: (UUID) -> Void
+    /// Opens with the sheet shown, for a snapshot.
+    var sheetOpen = false
     @Environment(BoardStore.self) var store
     @Environment(RunController.self) var runs
     @Environment(GitStore.self) private var git
@@ -55,7 +57,7 @@ struct TicketStoryPage: View {
             }
         }
         .surfaceKeys(desk, source)
-        .onAppear { workspace.load() }
+        .onAppear { workspace.load(); if sheetOpen { sheet = true } }
         // Opened to be read and answered: the window would give its title's field the cursor.
         .task {
             try? await Task.sleep(for: .milliseconds(50))
@@ -103,7 +105,7 @@ struct TicketStoryPage: View {
     }
 
     private func workbench(_ ticket: MachineTicket, closes: Bool) -> some View {
-        TicketWorkbenchView(workspace: workspace, ticket: ticket, bench: bench(ticket), selected: selectedTab(ticket), canAct: offline == nil, onPick: pick,
+        TicketWorkbenchView(workspace: workspace, ticket: ticket, task: task, store: store, glance: glance(ticket, now: Date()), bench: bench(ticket), selected: selectedTab(ticket), canAct: offline == nil, onPick: pick,
                             onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact)
     }
 

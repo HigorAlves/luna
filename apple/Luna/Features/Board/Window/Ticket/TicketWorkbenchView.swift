@@ -4,10 +4,13 @@ import LunaMachine
 import SwiftUI
 
 /// The page's right pane: an underline tab bar over what the ticket has (`TicketWorkbench`), and the tab's own view. The tabs show the
-/// views the old page's sections had; Overview is a placeholder until its charts are built.
+/// views the old page's sections had; Overview is tiles and a gantt.
 struct TicketWorkbenchView: View {
     let workspace: TicketWorkspace
     let ticket: MachineTicket
+    let task: BoardTask
+    let store: BoardStore
+    let glance: TicketGlance
     let bench: TicketWorkbench
     let selected: TicketWorkbench.Tab
     let canAct: Bool
@@ -22,6 +25,7 @@ struct TicketWorkbenchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            TicketPropertiesRow(glance: glance, task: task, ticket: ticket, workspace: workspace, store: store, offline: canAct ? nil : "offline")
             tabBar
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) { content }
@@ -94,32 +98,19 @@ struct TicketWorkbenchView: View {
                                  onDismiss: { onAsk(workspace.verbs.dismiss(ticket, $0)) }, canDismiss: canAct && ticket.state == "awaiting_ship")
             }
             TaskPRView(read: workspace.pr, local: workspace.detail?.pr, ship: workspace.detail?.ship, session: ticket.session, problem: workspace.prProblem) { openURL($0) }
+            if let detail = workspace.prDetail { TicketPullThreads(detail: detail) }
         case .runs:
-            if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail)) }
+            if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail), card: false) }
+            TicketRunsChart(runs: workspace.detail?.runs ?? [], ceiling: ticket.ceilingUsd)
             TicketRunsView(runs: workspace.detail?.runs ?? [], row: workspace.row) { workspace.row = $0 }
         }
     }
 
-    /// The question a gate asks sits here; the tiles and charts come next.
+    /// The question a gate asks, then the tiles and the gantt.
     @ViewBuilder private var overview: some View {
         if bench.special == .question {
             TicketQuestionView(page: QuestionPage(ticket, workspace.detail), answers: Bindable(workspace).answers, canAnswer: canAct && ticket.action("answer")?.allowed == true) { workspace.sendAnswers() }
         }
-        Text("Overview").font(.system(size: 16, weight: .bold))
-        if let totals = workspace.journey?.totals {
-            let went = TaskTimeWent(totals)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Where the time went").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                TaskTimeBar(parts: went.parts, height: 8)
-                HStack(spacing: 14) {
-                    ForEach(went.parts, id: \.kind) { part in
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2).fill(TaskTimeInk.color(part.kind)).frame(width: 8, height: 8)
-                            Text("\(TaskTimeInk.name(part.kind)) \(part.time)").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-        }
+        TicketOverview(overview: bench.overview, onOpen: onPick)
     }
 }

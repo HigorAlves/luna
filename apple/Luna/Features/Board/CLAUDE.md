@@ -92,7 +92,9 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 - `TicketPlanViews.swift` — the plan, one layout for Review and Plan (brief and guardrails, criteria, steps, history; code map, risk and approvals, triage record; at the gate also what to look at first, each criterion's scenarios and the checks), the Tests tab's cases by criterion; `TicketPlanWords`
 - `TicketStoryPage.swift` — the new page: band, the story left and the workbench right (a sheet under 1300 pt), the page's keys and gate rows
 - `TicketStoryFeed.swift` — the left pane: title, filter, pinned stage strip (jump and spy), the feed of stages, events, cards and folds
-- `TicketWorkbenchView.swift` — the right pane: underline tabs over what the ticket has, each showing the old section's view; Overview is a placeholder
+- `TicketWorkbenchView.swift` — the right pane: properties row, underline tabs over what the ticket has, each tab the old section's view; Runs and the pull request add a chart and the review threads
+- `TicketOverview.swift` — Overview: the Time, Spend, Quality and state tiles and the stage gantt, in Swift Charts
+- `TicketWorkbenchParts.swift` — the properties row, the spend-by-run chart, the pull request's checks bar and threads
 - `TicketSuggestionCard.swift` — triage's suggested hours and labels while some wait to be taken: Accept, a check per value, Dismiss; never applied by itself; TicketHints: its words, the card's chip, "N comments since this plan"
 
 ## Notes carried from the old map

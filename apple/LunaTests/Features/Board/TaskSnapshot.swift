@@ -55,7 +55,7 @@ struct TaskSnapshot {
         return try JSONSerialization.data(withJSONObject: rows)
     }
 
-    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false, story: Bool = false, prDetail: PrDetail? = nil) async throws -> AnyView {
+    private func page(_ key: String, _ section: TicketSection? = nil, mode: TaskTimelineMode? = nil, pr: TaskPrRead? = nil, diff: TicketDiff? = nil, suggesting: Bool = false, story: Bool = false, prDetail: PrDetail? = nil, sheetOpen: Bool = false) async throws -> AnyView {
         let shown = try tasks(suggesting: suggesting ? key : nil)
         let all = try JSONDecoder().decode([WireValue].self, from: shown)
         let rig = MachineBoardRig(tickets: all)
@@ -75,7 +75,7 @@ struct TaskSnapshot {
         if let section { workspace.pick(section) }
         let order = listed.compactMap { UUID(uuidString: $0.id) }
         if story {
-            return AnyView(TicketStoryPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(KeyRouter()))
+            return AnyView(TicketStoryPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, sheetOpen: sheetOpen).environment(store).keyRoot(KeyRouter()))
         }
         return AnyView(TicketPage(workspace: workspace, task: try #require(store.task(id)), order: order, onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
             .keyRoot(KeyRouter()))
@@ -89,6 +89,16 @@ struct TaskSnapshot {
                     {"id":"t2","path":"Sources/Store.swift","line":7,"resolved":true,"outdated":false,"comments":[{"author":"mika","body":"Rename this.","at":"\(ship)"}]}],
          "reviews":[{"author":"mika","state":"CHANGES_REQUESTED","at":"\(ship)"}],"files":[]}
         """.utf8))
+    }
+
+    /// Each workbench tab on a ticket that has it, and the 1200 page with its sheet open.
+    @Test func renderTheWorkbench() async throws {
+        let cases: [(String, TicketSection)] = [("ATL-5", .detail), ("ATL-3", .runs), ("LED-3", .pr), ("LED-1", .review), ("REL-3", .tests), ("ATL-4", .evidence)]
+        for (key, section) in cases {
+            let pull = key == "LED-3" ? try review(at: try timeline(key).stages.last?.start ?? "2026-12-01T10:00:00Z") : nil
+            try await write("bench-\(section.rawValue)-\(key)", width: 1440, height: 900) { try await page(key, section, story: true, prDetail: pull) }
+        }
+        try await write("bench-sheet-1200-LED-1", width: 1200, height: 900) { try await page("LED-1", .review, story: true, sheetOpen: true) }
     }
 
     /// The story page, in the states of the demo data: a plan gate, working, stopped, shipping with a review, done, and a session.

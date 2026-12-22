@@ -212,9 +212,11 @@ struct TicketQuestionView: View {
 
 struct TicketStoppedView: View {
     let page: StoppedPage
+    /// Off where the gate card already says the head and the sentence.
+    var card = true
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
+            if card { VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12.5)).foregroundStyle(InspectorInk.removed)
                     Text(page.head).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
@@ -224,7 +226,7 @@ struct TicketStoppedView: View {
                 if let at = page.resumesAt { Text("Goes on at \(at)").font(.system(size: 11.5)).foregroundStyle(.secondary) }
                 if page.auto { Text(page.held ? "On hold: it waits for you" : "The Harness answers it by itself unless you hold it").font(.system(size: 11.5)).foregroundStyle(.secondary) }
             }
-            .inspectorCard(padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+            .inspectorCard(padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)) }
             if let summary = page.summary { TicketText(summary) }
             ForEach(page.questions) { q in TicketRow(title: q.text, detail: q.recommended) { Image(systemName: "questionmark.circle").font(.system(size: 12)).foregroundStyle(InspectorInk.question) } }
             if !page.output.isEmpty { TicketBlock(title: "Output") { TicketOutput(lines: page.output, earlier: page.earlier) } }
@@ -454,6 +456,7 @@ enum TicketWhen {
     static func ago(_ iso: String, now: Date = Date()) -> String { MachineBoardMap.date(iso).map { BoardLogic.ago($0, now: now) } ?? "" }
     static func took(_ from: String?, _ to: String?, now: Date = Date()) -> String? {
         guard let start = MachineBoardMap.date(from) else { return nil }
-        return Inbox.span((MachineBoardMap.date(to) ?? now).timeIntervalSince(start))
+        let seconds = (MachineBoardMap.date(to) ?? now).timeIntervalSince(start)
+        return seconds < 60 ? "<1m" : Inbox.span(seconds)
     }
 }

@@ -172,7 +172,7 @@ struct TaskPRView: View {
                     Text(p.message).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let problem { TicketNote(problem) }
+            if let problem { TicketNote(Self.plain(problem)) }
             if read == nil && problem == nil && number != nil { TicketNote("Reading its checks…") }
             if let ship {
                 VStack(spacing: 0) { ForEach(ship.checklist, id: \.id) { item in TicketRow(title: TicketWords.checklist(item.id), end: item.detail) { TicketMark(ok: item.ok) } } }
@@ -181,6 +181,11 @@ struct TaskPRView: View {
             }
             if number == nil { TicketNote("No pull request yet.") }
         }
+    }
+
+    /// A refusal that names a route is not for a person: it says the Harness has not read the pull request.
+    nonisolated static func plain(_ problem: String) -> String {
+        problem.contains("GET /") || problem.lowercased().hasPrefix("nothing at") ? "The Harness has not read this pull request yet." : problem
     }
 
     nonisolated static func state(_ state: TaskPr.State, draft: Bool) -> String { draft && state == .open ? "Draft" : state.rawValue.sentence }

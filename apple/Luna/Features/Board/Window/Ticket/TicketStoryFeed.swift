@@ -99,7 +99,8 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
     private var filterChip: some View {
         TaskFieldChip(height: 26, help: "What the story shows") {
             Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11)).foregroundStyle(.secondary)
-            if filter != .everything { Text(Self.name(filter)) }
+            Text(Self.name(filter))
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
         } editor: { close in
             PopoverList(title: "Show", rows: TicketStory.Filter.allCases.map { PopoverListRow(id: $0.rawValue, title: Self.name($0), value: "\(story.counts[$0])") },
                         chosen: filter.rawValue, width: 240) { id in
