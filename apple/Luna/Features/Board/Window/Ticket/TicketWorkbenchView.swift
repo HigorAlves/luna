@@ -23,6 +23,10 @@ struct TicketWorkbenchView: View {
     /// Counts up when the E key asks for the engines: the Runs tab scrolls to them.
     var enginesJump = 0
     var propertiesOpen = false
+    /// Counts up when something asks for the ticket's own text (Read all, e, the sidebar's Subtasks row): Overview scrolls to it.
+    var bodyJump = 0
+    var editRequest = 0
+    var pendingEdit: Binding<Bool>?
     @Namespace private var underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -38,6 +42,8 @@ struct TicketWorkbenchView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .clipped()
+                .task(id: bodyJump) { await jump(proxy, to: Self.ticketId, if: bodyJump > 0) }
+                .task(id: workspace.picked) { await jump(proxy, to: Self.ticketId, if: workspace.picked == .detail) }
                 .task(id: enginesJump) {
                     guard enginesJump > 0 else { return }
                     try? await Task.sleep(for: .milliseconds(80))
@@ -119,6 +125,13 @@ struct TicketWorkbenchView: View {
     }
 
     nonisolated static let enginesId = "engines"
+    nonisolated static let ticketId = "ticket"
+
+    private func jump(_ proxy: ScrollViewProxy, to id: String, if wanted: Bool) async {
+        guard wanted else { return }
+        try? await Task.sleep(for: .milliseconds(80))
+        if !Task.isCancelled { withAnimation(Motion.select(reduceMotion)) { proxy.scrollTo(id, anchor: .top) } }
+    }
 
     /// What each stage's pack was given and ran on, with the picker for the ones not started.
     @ViewBuilder private var enginesSection: some View {
@@ -139,5 +152,11 @@ struct TicketWorkbenchView: View {
             TicketQuestionView(page: QuestionPage(ticket, workspace.detail), answers: Bindable(workspace).answers, canAnswer: canAct && ticket.action("answer")?.allowed == true) { workspace.sendAnswers() }
         }
         TicketOverview(overview: bench.overview, onOpen: onPick)
+        // The ticket's own text: the description with its editor, the criteria and the subtasks.
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Ticket").font(.system(size: 13, weight: .semibold))
+            TaskBodySections(ticket: ticket, detail: workspace.detail, task: task, store: store, readOnly: !canAct, editRequest: editRequest, pendingEdit: pendingEdit)
+        }
+        .id(Self.ticketId)
     }
 }

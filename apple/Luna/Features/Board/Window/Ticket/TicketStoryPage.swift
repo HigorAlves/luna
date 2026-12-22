@@ -38,6 +38,9 @@ struct TicketStoryPage: View {
     @State private var sheet = false
     @State private var hidden = false
     @State private var enginesJump = 0
+    @State private var bodyJump = 0
+    @State private var editRequest = 0
+    @State private var pendingEdit = false
     /// The item j and k stand on, and the folds and threads that are open.
     @State private var cursor: String?
     @State private var expanded: Set<String> = []
@@ -112,7 +115,7 @@ struct TicketStoryPage: View {
 
     private func workbench(_ ticket: MachineTicket, closes: Bool) -> some View {
         TicketWorkbenchView(workspace: workspace, ticket: ticket, task: task, store: store, glance: glance(ticket, now: Date()), bench: bench(ticket), selected: selectedTab(ticket), canAct: offline == nil, onPick: pick,
-                            onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact, onOpenReference: open, enginesJump: enginesJump, propertiesOpen: propertiesOpen)
+                            onClose: closes ? { withAnimation(Motion.close(reduceMotion)) { sheet = false } } : nil, onAsk: ask, onOpenArtifact: openArtifact, onOpenReference: open, enginesJump: enginesJump, propertiesOpen: propertiesOpen, bodyJump: bodyJump, editRequest: editRequest, pendingEdit: $pendingEdit)
     }
 
     // MARK: - The story
@@ -120,9 +123,15 @@ struct TicketStoryPage: View {
     private func story(_ ticket: MachineTicket) -> some View {
         let now = Date()
         let glance = glance(ticket, now: now)
-        return TicketStoryFeed(story: story(of: ticket), steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) }, cursor: cursor, expanded: $expanded,
+        return TicketStoryFeed(story: story(of: ticket), steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) }, opening: opening, onReadAll: readTicket, cursor: cursor, expanded: $expanded,
                                title: { TicketTitleField(task: task, store: store, offline: offline) },
                                gate: { gate(ticket, glance, now: now) }, composer: { commentBox(ticket) })
+    }
+
+    /// The description, as the feed's first card.
+    private var opening: TicketOpening? {
+        let text = task.brief.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : TicketOpening(task: task, jira: ticket?.card.jira?.key, text: text)
     }
 
     private func story(of ticket: MachineTicket) -> TicketStory {
@@ -173,6 +182,9 @@ struct TicketStoryPage: View {
 
     /// A click in the story: its tab, shown.
     private func reveal(_ tab: TicketWorkbench.Tab) { pick(tab); revealBench() }
+
+    /// Overview, scrolled to the ticket's own text.
+    private func readTicket() { workspace.pick(.detail); revealBench(); bodyJump += 1 }
 
     private func show(_ section: TicketSection) { workspace.pick(section); revealBench() }
 
@@ -249,7 +261,7 @@ struct TicketStoryPage: View {
         let at = items.first { $0.id == cursor }
         return TicketPageKeys.Facts(ticket: facts(), section: workspace.section.rawValue, sections: ticket.map { bench($0).tabs.count } ?? 1, hasRows: !items.isEmpty,
                              foldable: at.map { $0.kind == .fold || !$0.threads.isEmpty } ?? false,
-                             canEdit: false, engines: ticket.map { EnginesPage.canPick(EnginesPage($0, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows) } ?? false, merged: ticket?.card.mergedInto != nil, hasEvidence: ticket?.card.evidence != nil)
+                             canEdit: ticket != nil, engines: ticket.map { EnginesPage.canPick(EnginesPage($0, workspace.detail, packs: workspace.packs, engines: workspace.engines).rows) } ?? false, merged: ticket?.card.mergedInto != nil, hasEvidence: ticket?.card.evidence != nil)
     }
 
     /// The gate's surface, after the page's own.
@@ -313,8 +325,13 @@ struct TicketStoryPage: View {
         case .fold: foldCursor()
         // Which one is typed; the command asks before it ends this one.
         case .duplicate: desk.openPalette(text: "dup ")
-        // The description's editor has no place on this page yet.
-        case .edit: break
+        // The description is in Overview: show it, then open its editor (at once if Overview is up, else as it appears).
+        case .edit:
+            let there = selectedTab(ticket) == .overview
+            readTicket()
+            if there { editRequest += 1 }
+            pendingEdit = true
+            Task { try? await Task.sleep(for: .milliseconds(500)); pendingEdit = false }
         case .comment: commenting = true
         case .issue: if let url = TicketKeyFacts.issue(ticket) { openURL(url) }
         case .useful: workspace.verbs.rate(ticket, useful: true)

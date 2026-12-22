@@ -84,6 +84,14 @@ struct TaskSnapshot {
         try await write("bench-runs-engines-ATL-3", width: 1440, height: 1100) { try await page("ATL-3", .runs) }
     }
 
+    /// Overview with the ticket's own text: a draft and a working ticket; the feed's first card.
+    @Test func renderTheTicketSection() async throws {
+        for key in ["ATL-1", "ATL-3"] {
+            try await write("bench-ticket-\(key)", width: 1440, height: 1000) { try await page(key, .detail) }
+        }
+        for key in ["LED-1", "ATL-1"] { try await write("story-opening-\(key)", width: 1440, height: 1000) { try await page(key) } }
+    }
+
     /// A review with its threads, invented, for the Ship group of the story.
     private func review(at ship: String) throws -> PrDetail {
         try JSONDecoder().decode(PrDetail.self, from: Data("""

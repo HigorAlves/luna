@@ -31,6 +31,9 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
     @Binding var filter: TicketStory.Filter
     /// A click on an event or a card opens the tab it belongs to.
     let onOpen: (TicketStory.Tab) -> Void
+    /// The description, as the first card, with Read all.
+    var opening: TicketOpening?
+    var onReadAll: () -> Void = {}
     /// The item the keys stand on, and the folds and threads that are open.
     var cursor: String?
     @Binding var expanded: Set<String>
@@ -54,6 +57,7 @@ struct TicketStoryFeed<Title: View, Gate: View, Composer: View>: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             if story.hasEarlier { earlier }
                             if story.rows.isEmpty { TicketNote(filter == .everything ? "Nothing has happened yet." : "Nothing here with this filter.").padding(.vertical, 12) }
+                            if let opening, filter != .harness { TicketOpeningCard(opening: opening, onReadAll: onReadAll).padding(.bottom, 14) }
                             ForEach(story.rows) { row in
                                 switch row {
                                 case .group(let group): TicketStoryGroup(group: group, flashing: flash == group.id, cursor: cursor, expanded: $expanded, onOpen: onOpen).id(group.id)
@@ -577,5 +581,58 @@ extension View {
     func picked(_ on: Bool) -> some View {
         background(on ? SettingsTheme.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay { if on { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsTheme.accent, lineWidth: 1.5) } }
+    }
+}
+
+// MARK: - The description as the first card
+
+/// What opened the ticket: who, from where, when, and its description.
+struct TicketOpening: Equatable {
+    let who: String
+    let from: String?
+    let at: Date
+    let text: String
+    let actor: TaskTimeline.Actor
+
+    init(task: BoardTask, jira: String?, text: String) {
+        switch task.source {
+        case .jira: who = "Jira"; from = jira.map { "from \($0)" }; actor = .init(kind: .system, name: "Jira")
+        case .github: who = "GitHub"; from = nil; actor = .init(kind: .system, name: "GitHub")
+        case .capture: who = "You"; from = "from Quick Capture"; actor = .init(kind: .person, name: "you")
+        case .event: who = "Luna"; from = "from an event"; actor = .init(kind: .system, name: "Luna")
+        case .template: who = "You"; from = "from a template"; actor = .init(kind: .person, name: "you")
+        case .recurrence: who = "Luna"; from = "from a recurrence"; actor = .init(kind: .system, name: "Luna")
+        case .you, .board: who = "You"; from = nil; actor = .init(kind: .person, name: "you")
+        }
+        at = task.createdAt
+        self.text = text
+    }
+}
+
+/// The description in four lines, with Read all opening the ticket's own text.
+struct TicketOpeningCard: View {
+    let opening: TicketOpening
+    let onReadAll: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            TicketStoryCell { TaskAvatar(actor: opening.actor, size: 22) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    (Text(opening.who).fontWeight(.semibold) + Text(" opened it" + (opening.from.map { " " + $0 } ?? "")).foregroundColor(.secondary)).font(.system(size: 12.5))
+                    Spacer(minLength: 8)
+                    Text(opening.at.formatted(.dateTime.day().month(.abbreviated))).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                VStack(alignment: .leading, spacing: 6) {
+                    TicketPreview(opening.text).body.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    Button("Read all", action: onReadAll).buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(SettingsTheme.accent)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
+            }
+            .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(WindowChrome.hairline))
+        }
     }
 }
