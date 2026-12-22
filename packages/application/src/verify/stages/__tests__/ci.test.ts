@@ -305,11 +305,18 @@ describe("ci_watch", () => {
     expect(runPack).not.toHaveBeenCalled();
   });
 
-  it("passes with a note when no checks are configured", async () => {
-    const { run, context } = setup({ polls: [[]] });
+  it("passes with a note when no checks are configured, once the grace for them to appear is over", async () => {
+    const { run, context } = setup({ polls: [[]], graceMs: 30, realSleepMs: 10 });
     const result = await run(context);
     expect(result.outcome).toBe("pass");
     expect(String(result.detail?.note)).toContain("no CI checks");
+  });
+
+  it("waits for the checks of a new PR to appear, though its parent commit had none (CI that runs on pull requests only)", async () => {
+    const { run, context } = setup({ polls: [[], [], checks(["lint", "PENDING"]), checks(["lint", "SUCCESS"])] });
+    const result = await run(context);
+    expect(result).toMatchObject({ outcome: "pass", detail: { step: "checks" } });
+    expect((result.detail?.checks as Check[]).map((c) => c.name)).toEqual(["lint"]);
   });
 
   it("does not wait for a job that waits for a person's approval in GitHub, and names it", async () => {

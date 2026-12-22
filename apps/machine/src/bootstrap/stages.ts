@@ -136,6 +136,9 @@ export interface RealStagesResult {
   verifyPack: ((context: StageContext, extra?: { blastRadius?: string[]; coverage?: CoverageSummary; image?: string; detectedChecks?: CheckSpec[] }) => Promise<StageResult>) | null;
   /** The card's CI-reproduce checks (`reproduceChecksOf`), which `main.ts` adds to Verify's list for each run; none when stages are stubs. */
   reproduceChecks: (context: StageContext) => Promise<CheckSpec[]>;
+  /** The machine's run of a card's scenario test files and its read of one, which Verify uses to check a reviewer's `env_broken` claim; none when stages are stubs. */
+  runTagged?: NonNullable<Parameters<typeof verifyRunner>[0]["runTagged"]>;
+  readSource?: NonNullable<Parameters<typeof verifyRunner>[0]["readSource"]>;
   /** Runs a project's checks inside the runner image; null when stages are stubs. */
   checksExec: ReturnType<typeof sandboxExecutor> | null;
   /** Where a luna.yaml is proven: a throwaway clone and the browser run's app start; null when stages are stubs. */
@@ -463,6 +466,27 @@ export async function buildRealStages(
     );
   /** What puts a card's worktree back after a check run: the run's own files go, tracked files it changed return to the commit. */
   const putBackTree = { dirtyFiles, restoreFiles, head: headCommit, removeFiles };
+  /** A tagged file the tests step or a stage reads: the path stays inside the worktree, and a link or a big file is never read. */
+  const readSource = async (worktree: string, file: string) => {
+    const path = resolve(worktree, file);
+    if (path !== worktree && !path.startsWith(`${worktree}${sep}`)) return null;
+    return readRegularFile(path, 512 * 1024);
+  };
+  // The tagged files run once through the repo's own test checks, narrowed to them, in the card's sandbox (a run slot each, as the sweep's commands).
+  const runTagged = async (context: StageContext, worktree: string, files: string[]) => {
+    const { task } = context;
+    if (!task.repoPath) return null;
+    const onBlocked = (_check: string, rows: Parameters<typeof blockedPayloads>[0]) => void Promise.all(blockedPayloads(rows, "check").map((payload) => context.emit?.("sandbox.egress_blocked", payload))).catch(() => {});
+    return runTaggedChecks(
+      {
+        exec: checksExec,
+        policy: async (repoPath) => { const policy = await policies.for(repoPath); return { checks: policy.checks, services: policy.services }; },
+        // What the run leaves in the worktree (a coverage report, say) must not reach the tests step's diff.
+        tree: putBackTree,
+      },
+      { worktree, repoPath: task.repoPath, files, env: checkEnv(process.env), trust: trustOf(task), signal: context.signal, onBlocked },
+    );
+  };
   /** The project's checks over what changed since `since` (a commit the machine read): luna.yaml's list, no review pack. */
   const deltaChecks = (context: StageContext, since: string, base?: string, progress?: CheckProgress) =>
     verifyRunner({
@@ -565,26 +589,8 @@ export async function buildRealStages(
         if (path !== worktree && !path.startsWith(`${worktree}${sep}`)) return null;
         return testExcerpt(await readRegularFile(path, 512 * 1024), scenario);
       },
-      readSource: async (worktree, file) => {
-        const path = resolve(worktree, file);
-        if (path !== worktree && !path.startsWith(`${worktree}${sep}`)) return null;
-        return readRegularFile(path, 512 * 1024);
-      },
-      // The tagged files run once through the repo's own test checks, narrowed to them, in the card's sandbox (a run slot each, as the sweep's commands).
-      runTagged: async (context, worktree, files) => {
-        const { task } = context;
-        if (!task.repoPath) return null;
-        const onBlocked = (_check: string, rows: Parameters<typeof blockedPayloads>[0]) => void Promise.all(blockedPayloads(rows, "check").map((payload) => context.emit?.("sandbox.egress_blocked", payload))).catch(() => {});
-        return runTaggedChecks(
-          {
-            exec: checksExec,
-            policy: async (repoPath) => { const policy = await policies.for(repoPath); return { checks: policy.checks, services: policy.services }; },
-            // What the run leaves in the worktree (a coverage report, say) must not reach the tests step's diff.
-            tree: putBackTree,
-          },
-          { worktree, repoPath: task.repoPath, files, env: checkEnv(process.env), trust: trustOf(task), signal: context.signal, onBlocked },
-        );
-      },
+      readSource,
+      runTagged,
       truth: truth ?? null,
       budget: async (context) => (buildDecisions?.budget ? buildDecisions.budget(context.task.id) : undefined),
       sweep: async function sweepCard(context: StageContext, rebaseAllowed = true): Promise<SweepOutcome> {
@@ -1018,7 +1024,7 @@ export async function buildRealStages(
       mergeRound: (context, input) => resolveConflicts!(context, { ...input, slug: input.slug }),
     });
   }
-  return { stubReason: null, compliance, docsDrift, real, resolveConflicts, verifyPack, reproduceChecks: reproduceFor, checksExec, proofRig, shipGateProbe: shipGateProbe({ git: Container.get(GIT), freezePort: Container.get(FREEZE), github, ...(githubWatch?.trustedBots ? { trustedBots: githubWatch.trustedBots } : {}), ...(stack ? { stack: { facts: stack.facts, defaultBranch: stack.defaultBranch } } : {}), policies, evidence: { load: evidenceDeps.load }, stateDir: config.stateDir }), agentDeps: { ...(egress ? { egress } : {}), image: config.runnerImage, approvals, repoImages, imageSource, imageEvents, repoImageOf: async (repoPath: string, signal?: AbortSignal) => (await repoImages.ensure(repoPath, signal)).image, credentials, sandbox: (run: SandboxRun) => Container.get(SANDBOX).runSandbox(run), stateDir: config.stateDir, worktreesDir: config.worktreesDir, policies } };
+  return { stubReason: null, compliance, docsDrift, real, resolveConflicts, verifyPack, reproduceChecks: reproduceFor, runTagged, readSource, checksExec, proofRig, shipGateProbe: shipGateProbe({ git: Container.get(GIT), freezePort: Container.get(FREEZE), github, ...(githubWatch?.trustedBots ? { trustedBots: githubWatch.trustedBots } : {}), ...(stack ? { stack: { facts: stack.facts, defaultBranch: stack.defaultBranch } } : {}), policies, evidence: { load: evidenceDeps.load }, stateDir: config.stateDir }), agentDeps: { ...(egress ? { egress } : {}), image: config.runnerImage, approvals, repoImages, imageSource, imageEvents, repoImageOf: async (repoPath: string, signal?: AbortSignal) => (await repoImages.ensure(repoPath, signal)).image, credentials, sandbox: (run: SandboxRun) => Container.get(SANDBOX).runSandbox(run), stateDir: config.stateDir, worktreesDir: config.worktreesDir, policies } };
 }
 
 /** Packs on demand (`POST /runs`): on whenever agents are, off (undefined, the route's 503) only

@@ -657,7 +657,7 @@ describe("decision truth at the merge", () => {
 });
 
 /** The loop's world: a worktree whose head moves when addressing "commits", decisions by table, and every sub-run recorded. */
-function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; confidence?: number; confidences?: Record<string, number>; addressed?: Record<string, unknown>; checks?: object; ciVerdict?: Record<string, unknown>; ciEscalated?: Record<string, unknown>; replyConfidence?: number; read?: Record<string, unknown>; changedFiles?: string; numstat?: string } = {}) {
+function loopWorld(over: { fresh?: boolean; heads?: string[]; choices?: Record<string, string>; confidence?: number; confidences?: Record<string, number>; addressed?: Record<string, unknown>; checks?: object; ciVerdict?: Record<string, unknown>; ciEscalated?: Record<string, unknown>; replyConfidence?: number; read?: Record<string, unknown>; changedFiles?: string; numstat?: string } = {}) {
   const NEW = "e".repeat(40);
   let head = HEAD;
   const git: string[][] = [];
@@ -683,7 +683,7 @@ function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; co
   const runPack = vi.fn(async (pack: string, _context: unknown, _extra: unknown) => {
     if (pack === "pr_reply") return { outcome: "pass" as const, detail: { answer: { reply: "See scenario 1.", resolves: true, confidence: over.replyConfidence ?? 0.9, ...over.read } } };
     if (pack === "addressing") {
-      head = NEW;
+      head = over.heads?.shift() ?? NEW;
       return { outcome: "pass" as const, detail: over.addressed ?? { answer: { kind: "done", summary: "renamed x", replies: [{ threadId: "T1", body: "Renamed.", resolve: true }] } } };
     }
     if (pack === "ci_watch" && over.ciEscalated) return { outcome: "escalated" as const, detail: over.ciEscalated };
@@ -707,6 +707,9 @@ function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; co
 }
 
 /** The policy with some of the ship section's settings changed. */
+/** The head the fake's first addressing turn leaves, as `loopWorld` names it. */
+const world0 = () => "e".repeat(40);
+
 const shipSettings = (over: Partial<typeof FACTORY_DEFAULTS.ship>) => ({ factory: { ...FACTORY_DEFAULTS, ship: { ...FACTORY_DEFAULTS.ship, ...over } } });
 
 const ACTIVITY_AT = "2026-11-04T12:01:00Z";
@@ -714,6 +717,10 @@ const commentAct = (over: Record<string, unknown> = {}) => ({ id: "review_commen
 const threadOf = (over: Record<string, unknown> = {}) => ({ id: "T1", path: "src/export.ts", line: 12, comments: [{ author: "bo", body: "please rename x", at: ACTIVITY_AT, association: "MEMBER" }], ...over });
 const redNode = () => node({ commits: { nodes: [{ commit: { oid: HEAD, committedDate: "2026-11-03T10:00:00Z", statusCheckRollup: { state: "FAILURE", contexts: { nodes: [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: null }] } } } }] } });
 const failedCheck = (run = 77) => [{ name: "build", state: "FAILURE", link: `https://github.com/o/a/actions/runs/${run}/job/1` }];
+
+let answers = 0;
+/** A person's yes to a stop of the watch, as the gate keeps it: what the stop said is the gate's `requested`. */
+const answered = (stopped: { detail?: Record<string, unknown> }) => [{ id: `answer-${++answers}`, taskId: "t1", kind: "escalated", requested: stopped.detail ?? {}, decision: "approved", reason: null, response: null, createdAt: START, decidedAt: START }] as never;
 
 /** Runs one activity item through the monitor until a person merges. */
 function review(world: ReturnType<typeof loopWorld>, answers: Partial<Given> = {}, activity = [commentAct()], over: Parameters<typeof setup>[1] = {}) {
@@ -833,8 +840,8 @@ describe("the review loop: a decision that was not sure never drops the item", (
     expect(first.memos?.["review_comment:1"]?.fix_scope).toMatchObject({ choice: "re_plan" });
     const scopeAsks = () => world.decide.mock.calls.filter((c) => c[0] === "fix_scope").length;
     expect(scopeAsks()).toBe(1);
-    // The card comes back to the watch: the memo is the decision.
-    expect(await run()).toMatchObject({ outcome: "escalated", detail: { escalation: "plan_wrong" } });
+    // The card comes back to the watch with the approve: the memo is the decision.
+    expect(await review(world, {}, [commentAct()], { approvals: answered(stopped) }).run()).toMatchObject({ outcome: "escalated", detail: { escalation: "plan_wrong" } });
     expect(scopeAsks()).toBe(1);
     const second = await cursorOf();
     expect(second.memos?.["review_comment:1"]?.fix_scope).toBeUndefined();
@@ -848,7 +855,7 @@ describe("the review loop: a decision that was not sure never drops the item", (
     expect(stopped).toMatchObject({ outcome: "escalated", detail: { unsureDecision: true, fault: "change", options: expect.arrayContaining([expect.stringMatching(/go on as the machine read it: treat it as a change request and fix it/)]) } });
     expect(world.runPack.mock.calls.map((c) => c[0])).toEqual(["pr_reply"]);
     expect((await cursorOf()).memos?.["review_comment:1"]?.comment_intent).toMatchObject({ choice: "change_request" });
-    expect(await run()).toMatchObject({ outcome: "pass" });
+    expect(await review(world, {}, [commentAct()], { approvals: answered(stopped) }).run()).toMatchObject({ outcome: "pass" });
     expect(world.decide.mock.calls.filter((c) => c[0] === "comment_intent")).toHaveLength(1);
     expect(world.runPack.mock.calls.map((c) => c[0])).toContain("addressing");
     expect((await cursorOf()).memos?.["review_comment:1"]).toBeUndefined();
@@ -857,10 +864,12 @@ describe("the review loop: a decision that was not sure never drops the item", (
   it("answers an unsure question as a question after the approve", async () => {
     const world = loopWorld({ choices: { comment_intent: "question" }, confidences: { comment_intent: 0.2 } });
     const { run, github } = review(world);
-    expect(await run()).toMatchObject({ outcome: "escalated", detail: { options: expect.arrayContaining([expect.stringContaining("answer it")]) } });
+    const stopped = await run();
+    expect(stopped).toMatchObject({ outcome: "escalated", detail: { options: expect.arrayContaining([expect.stringContaining("answer it")]) } });
     expect(calls(github, "replyToThread")).toEqual([]);
-    await run();
-    expect(calls(github, "replyToThread")).toEqual([["replyToThread", "o/a", "T1", "See scenario 1."]]);
+    const back = review(world, {}, [commentAct()], { approvals: answered(stopped) });
+    await back.run();
+    expect(calls(back.github, "replyToThread")).toEqual([["replyToThread", "o/a", "T1", "See scenario 1."]]);
   });
 
   it("keeps a person's gate, the item unread, when the unsure decision gave no usable choice", async () => {
@@ -879,13 +888,14 @@ describe("the review loop: a decision that was not sure never drops the item", (
 describe("a review is one piece of work", () => {
   const cursorOf = async () => (await loadCursor(stateDir, "t1"))!;
   /** What the decisions say per comment body, whatever the order: `{ "<body>": { intent, scope } }`. */
-  const byBody = (world: ReturnType<typeof loopWorld>, says: Record<string, { intent?: string; scope?: string; confidence?: number }>) => {
+  /** `unsureOf` makes only that pack unsure of its choice; `confidence` sets every pack's. */
+  const byBody = (world: ReturnType<typeof loopWorld>, says: Record<string, { intent?: string; scope?: string; confidence?: number; unsureOf?: string }>) => {
     const key: Record<string, string> = { comment_intent: "intent", fix_scope: "scope", event_class: "event", evidence_valid: "validity" };
     world.decide.mockImplementation(async (pack: string, ship: unknown) => {
       const body = (ship as { comment?: { thread: { comments: Array<{ body: string }> } } }).comment?.thread.comments.at(-1)?.body ?? "";
       const given = says[body.replace(/^a comment by a person who is not a collaborator: /, "")] ?? {};
       const choice = pack === "event_class" ? "comment" : pack === "comment_intent" ? (given.intent ?? "change_request") : pack === "fix_scope" ? (given.scope ?? "in_place") : "refresh_text";
-      return { [key[pack]!]: { choice, confidence: given.confidence ?? 0.95 } };
+      return { [key[pack]!]: { choice, confidence: given.unsureOf === pack ? 0.2 : (given.confidence ?? 0.95) } };
     });
   };
   const inReview = (n: number, over: Record<string, unknown> = {}) => commentAct({ id: `review_comment:${n}`, body: `fix ${n}`, reviewId: "9", at: ACTIVITY_AT, ...over });
@@ -981,9 +991,18 @@ describe("a review is one piece of work", () => {
       const stopped = await back.run();
       expect(stopped).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringMatching(/1 review comment.*no reply.*fix 2/s), options: [expect.stringMatching(/by hand/i)] } });
       expect(String(stopped.detail!.reason)).not.toContain("fix 1");
-      const again = review(world, { prThreads: async () => [threadFor(1), threadFor(2)] as never }, []);
+      const again = review(world, { prThreads: async () => [threadFor(1), threadFor(2)] as never }, [], { approvals: answered(stopped) });
       expect(await again.run()).toMatchObject({ outcome: "pass" });
       expect(threadsOfAddressing(world)).toHaveLength(1);
+    });
+
+    it("answers the other comments it owes when one is left to a person, then asks about that one", async () => {
+      const world = loopWorld({ addressed: addressedFor(["T1"]) });
+      await saveCursor(stateDir, "t1", { ...emptyCursor({ slug: "o/a", number: 3 }), answerTries: { T2: 1 }, threads: { T1: { replies: 0, lastAt: ACTIVITY_AT, acted: true }, T2: { replies: 0, lastAt: ACTIVITY_AT, acted: true } } });
+      const back = review(world, { prThreads: async () => [threadFor(1), threadFor(2)] as never }, []);
+      expect(await back.run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringMatching(/1 review comment has no reply.*fix 2/), options: [expect.stringMatching(/by hand/i)] } });
+      expect(threadsOfAddressing(world)).toEqual([["T1"]]);
+      expect(calls(back.github, "replyToThread")).toEqual([["replyToThread", "o/a", "T1", "Done T1."]]);
     });
 
     it("leaves a thread a person answered or resolved meanwhile, and never answers one it did not act on", async () => {
@@ -1131,18 +1150,93 @@ describe("a review is one piece of work", () => {
     expect((await cursorOf()).reads).toBe(30);
   });
 
-  it("stops on an unsure comment inside a review with nothing dropped: every request is read again after the approve and fixed in one round", async () => {
-    const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T1", "T2", "T3"]), changedFiles: "src/f1.ts\nsrc/f2.ts\nsrc/f3.ts\n" });
-    byBody(world, { "fix 2": { intent: "change_request", confidence: 0.2 } });
-    const { run } = review(world, { prThreads: async () => [threadFor(1), threadFor(2), threadFor(3)], prFiles: async () => [{ path: "src/f1.ts" }, { path: "src/f2.ts" }, { path: "src/f3.ts" }] as never }, [inReview(1), inReview(2), inReview(3)]);
-    expect(await run()).toMatchObject({ outcome: "escalated", detail: { unsureDecision: true } });
-    expect(world.runPack.mock.calls.map((c) => c[0])).not.toContain("addressing");
-    const stopped = await cursorOf();
-    expect(stopped.seen).toEqual([]);
-    expect(stopped.since).toBeNull();
-    expect(await run()).toMatchObject({ outcome: "pass" });
-    expect(threadsOfAddressing(world)).toEqual([["T1", "T2", "T3"]]);
-    expect((await cursorOf()).fixRounds).toBe(1);
+  describe("a comment that needs a person waits alone", () => {
+    const threads = async () => [threadFor(1), threadFor(2), threadFor(3)];
+    const files = async () => [{ path: "src/f1.ts" }, { path: "src/f2.ts" }, { path: "src/f3.ts" }] as never;
+
+    it("fixes the rest of the review, keeps the unsure comment unread, and asks about it once nothing else is left; the answer reads it again", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T1", "T2", "T3"]), changedFiles: "src/f1.ts\nsrc/f2.ts\nsrc/f3.ts\n" });
+      byBody(world, { "fix 2": { intent: "change_request", confidence: 0.2 } });
+      const items = [inReview(1), inReview(2), inReview(3)];
+      const stopped = await review(world, { prThreads: threads, prFiles: files }, items).run();
+      expect(stopped).toMatchObject({ outcome: "escalated", detail: { unsureDecision: true, heldFor: ["review_comment:2"], reason: expect.stringContaining("fix 2") } });
+      expect(threadsOfAddressing(world)).toEqual([["T1", "T3"]]);
+      const held = await cursorOf();
+      expect(held.seen).toEqual(expect.arrayContaining(["review_comment:1", "review_comment:3"]));
+      expect(held.seen).not.toContain("review_comment:2");
+      expect(held.since).toBeNull();
+      // The card comes back with the person's answer to that ask: the comment is read again, as the machine leaned.
+      expect(await review(world, { prThreads: threads, prFiles: files }, items, { approvals: answered(stopped) }).run()).toMatchObject({ outcome: "pass" });
+      expect(threadsOfAddressing(world)).toEqual([["T1", "T3"], ["T2"]]);
+      expect((await cursorOf()).held ?? []).toEqual([]);
+    });
+
+    it("asks again, and reads nothing again, when the card comes back with no answer to the ask", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T1", "T2"]), changedFiles: "src/f1.ts\nsrc/f2.ts\n" });
+      byBody(world, { "fix 2": { intent: "change_request", confidence: 0.2 } });
+      const items = [inReview(1), inReview(2)];
+      await review(world, { prThreads: threads, prFiles: files }, items).run();
+      const judged = world.decide.mock.calls.length;
+      expect(await review(world, { prThreads: threads, prFiles: files }, items).run()).toMatchObject({ outcome: "escalated", detail: { heldFor: ["review_comment:2"] } });
+      expect(world.decide.mock.calls).toHaveLength(judged);
+      expect(threadsOfAddressing(world)).toEqual([["T1"]]);
+    });
+
+    it("goes on with the next review while an earlier one's comment waits for a person", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T2"]), changedFiles: "src/f2.ts\n" });
+      byBody(world, { "fix 1": { intent: "disagreement" } });
+      const later = inReview(2, { reviewId: "10", at: "2026-11-04T12:02:00Z", actor: "cy" });
+      const stopped = await review(world, { prThreads: async () => [threadFor(1), threadFor(2, { comments: [{ author: "cy", body: "fix 2", at: later.at, association: "MEMBER" }] })], prFiles: files }, [inReview(1), later]).run();
+      expect(stopped).toMatchObject({ outcome: "escalated", detail: { options: [], fault: "unknown", reason: expect.stringContaining("a reviewer disagrees"), heldFor: ["review_comment:1"] } });
+      expect(threadsOfAddressing(world)).toEqual([["T2"]]);
+      // A disagreement is settled when it is set aside: the person answers it on GitHub, and it is not read again.
+      expect((await cursorOf()).seen).toEqual(expect.arrayContaining(["review_comment:1", "review_comment:2"]));
+    });
+
+    it("answers the comments it owes before it asks", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" } });
+      byBody(world, { "fix 2": { scope: "re_plan" }, "fix 3": { intent: "change_request", confidence: 0.2 } });
+      const answering = world.runPack.getMockImplementation()!;
+      world.runPack.mockImplementation(async (pack: string, context: unknown, more: unknown) =>
+        pack === "addressing" ? { outcome: "pass" as const, detail: { answer: { kind: "done", summary: "already in the branch", replies: [{ threadId: "T2", body: "Done in the new plan.", resolve: false }] } } } : answering(pack, context, more),
+      );
+      expect(await review(world, { prThreads: threads }, [inReview(2)]).run()).toMatchObject({ outcome: "escalated", detail: { escalation: "plan_wrong" } });
+      // Back at its PR, with a new review whose one comment needs a person: the owed answer goes first, then the ask.
+      const next = inReview(3, { reviewId: "10" });
+      const back = review(world, { prThreads: threads, prActivity: async () => [next] }, []);
+      expect(await back.run()).toMatchObject({ outcome: "escalated", detail: { unsureDecision: true, heldFor: ["review_comment:3"] } });
+      expect(calls(back.github, "replyToThread")).toEqual([["replyToThread", "o/a", "T2", "Done in the new plan."]]);
+    });
+
+    it("asks about several comments in one stop, naming each, and lets the machine answer only when every one is an unsure reading", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T2"]), changedFiles: "src/f2.ts\n" });
+      byBody(world, { "fix 1": { intent: "change_request", confidence: 0.2 }, "fix 3": { scope: "re_plan", unsureOf: "fix_scope" } });
+      const stopped = await review(world, { prThreads: threads, prFiles: files }, [inReview(1), inReview(2), inReview(3)]).run();
+      expect(stopped).toMatchObject({
+        outcome: "escalated",
+        detail: {
+          unsureDecision: true,
+          heldFor: ["review_comment:1", "review_comment:3"],
+          reason: expect.stringMatching(/^2 review comments need you.*fix 1.*fix 3/s),
+          options: expect.arrayContaining([expect.stringContaining("treat it as a change request and fix it"), expect.stringContaining("send the card back to the planner")]),
+        },
+      });
+      expect(threadsOfAddressing(world)).toEqual([["T2"]]);
+      const mixed = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T2"]), changedFiles: "src/f2.ts\n" });
+      byBody(mixed, { "fix 1": { intent: "change_request", confidence: 0.2 }, "fix 3": { intent: "disagreement" } });
+      const asked = await review(mixed, { prThreads: threads, prFiles: files }, [inReview(1), inReview(2), inReview(3)], { task: { id: "t2" } }).run();
+      expect(asked).toMatchObject({ outcome: "escalated", detail: { heldFor: ["review_comment:1", "review_comment:3"] } });
+      expect(asked.detail?.unsureDecision).toBeUndefined();
+    });
+
+    it("sets aside a thread on its third round trip and fixes the rest of the review", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, addressed: addressedFor(["T2"]), changedFiles: "src/f2.ts\n" });
+      await saveCursor(stateDir, "t1", { ...emptyCursor({ slug: "o/a", number: 3 }), threads: { T1: { replies: 0, lastAt: ACTIVITY_AT, fixRounds: 2 } } });
+      const stopped = await review(world, { prThreads: threads, prFiles: files }, [inReview(1), inReview(2)]).run();
+      expect(stopped).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("third round trip on src/f1.ts"), heldFor: ["review_comment:1"] } });
+      expect(threadsOfAddressing(world)).toEqual([["T2"]]);
+      expect((await cursorOf()).seen).not.toContain("review_comment:1");
+    });
   });
 
   it("leaves the whole review unread when the fix round hits the ceiling, and says how to raise it", async () => {
@@ -1181,6 +1275,41 @@ describe("the watch's stops follow the escalation contract", () => {
     expect((await loadCursor(stateDir, "t1"))!.seen).toEqual(["review_comment:1"]);
   });
 
+  describe("a fix whose checks failed gets one more turn with the failure", () => {
+    const FIXED = "a".repeat(40);
+    const red = { outcome: "fail", detail: { failed: [{ name: "ruff format" }], findings: [{ title: "ruff format failed", body: "Would reformat: tests/test_export.py" }] } };
+
+    it("pushes the second turn's commit when the checks then pass, in the same fix round", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, heads: [world0(), FIXED] });
+      world.checks.mockResolvedValueOnce(red as never);
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "pass" });
+      const turns = world.runPack.mock.calls.filter((c) => c[0] === "addressing");
+      expect(turns).toHaveLength(2);
+      expect(turns[1]![2]).toMatchObject({ threads: { threads: [{ id: "checks", comments: [{ body: expect.stringContaining("Would reformat: tests/test_export.py") }] }] } });
+      expect(world.checks).toHaveBeenCalledTimes(2);
+      expect(world.pushes()).toHaveLength(1);
+      const cursor = (await loadCursor(stateDir, "t1"))!;
+      expect(cursor.published?.sha).toBe(FIXED);
+      expect(cursor.fixRounds).toBe(1);
+    });
+
+    it("stops for a person when the checks fail again, naming the check", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, heads: [world0(), FIXED], checks: red });
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("the checks failed after the fix: ruff format failed"), options: [expect.stringContaining("ruff format"), expect.any(String)] } });
+      expect(world.checks).toHaveBeenCalledTimes(2);
+      expect(world.pushes()).toEqual([]);
+    });
+
+    it("stops with the first failure, and runs no checks again, when the second turn commits nothing", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, checks: red });
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("ruff format failed") } });
+      expect(world.checks).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("a fix whose checks failed says whose problem it is and the failing line, resets, and pushes and posts nothing", async () => {
     const world = loopWorld({ choices: { comment_intent: "change_request" }, checks: { outcome: "fail", detail: { error: "lint: 2 errors in src/export.ts" } } });
     const { run, github } = review(world);
@@ -1217,6 +1346,37 @@ describe("the review loop: fixes", () => {
     expect(cursor.threads.T1?.fixRounds ?? 0).toBe(0);
     expect(cursor.seen).not.toContain("review_comment:1");
     expect(world.pushes()).toEqual([]);
+  });
+
+  it("counts a pushed fix that sends Evidence again as acted, not stopped: the thread is answered, and no later approval reads it again", async () => {
+    const world = loopWorld({ choices: { comment_intent: "change_request", evidence_valid: "refresh_media" }, changedFiles: "src/export.ts\nsrc/App.tsx\n" });
+    const { run, github } = review(world, { prFiles: async () => [{ path: "src/export.ts" }, { path: "src/App.tsx" }] as never });
+    expect(await run()).toMatchObject({ outcome: "escalated", detail: { escalation: "head_moved", refresh: "media" } });
+    expect(world.pushes()).toHaveLength(1);
+    expect(calls(github, "replyToThread")).toHaveLength(1);
+    const cursor = (await loadCursor(stateDir, "t1"))!;
+    expect(cursor.threads.T1).toMatchObject({ acted: true });
+    expect(cursor.threads.T1?.stopped).toBeUndefined();
+    expect(cursor.fixes?.map((f) => f.sha)).toEqual([world.NEW]);
+  });
+
+  it("gives the round back and leaves the review unread when the machine stops the fix on the way (a shutdown)", async () => {
+    const world = loopWorld({ choices: { comment_intent: "change_request" } });
+    const abort = new AbortController();
+    const ran = world.runPack.getMockImplementation()!;
+    world.runPack.mockImplementation(async (pack: string, context: unknown, extra: unknown) => {
+      if (pack !== "addressing") return ran(pack, context, extra);
+      abort.abort();
+      return { outcome: "fail", detail: { error: "aborted" } } as never;
+    });
+    const { run } = review(world, {}, [commentAct()], { abort });
+    await run();
+    // The shutdown drops the stop, so no person is asked: the comment must be read again on the next boot, not wait for an answer.
+    const cursor = (await loadCursor(stateDir, "t1"))!;
+    expect(cursor.fixRounds).toBe(0);
+    expect(cursor.threads.T1?.fixRounds ?? 0).toBe(0);
+    expect(cursor.threads.T1?.stopped).toBeUndefined();
+    expect(cursor.seen).not.toContain("review_comment:1");
   });
 
   it("gives the round back and leaves the review unread when the review of the fix did not run", async () => {
@@ -1442,6 +1602,19 @@ describe("the review loop: fixes", () => {
     expect(await run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("third round trip on src/export.ts") } });
     expect(world.decide.mock.calls.map((c) => c[0])).toEqual(["event_class"]);
     expect(world.runPack).not.toHaveBeenCalled();
+  });
+
+  it("reads a held comment again once for each answer: a later start under the same answer only asks", async () => {
+    const world = loopWorld({ choices: { comment_intent: "change_request" } });
+    const thread = threadOf({ comments: [{ author: "bo", body: "please rename x", at: ACTIVITY_AT }, { author: "me", body: "Done.", at: "t" }, { author: "bo", body: "again", at: "t2" }, { author: "me", body: "Done again.", at: "t3" }] });
+    const act = commentAct({ body: "please rename x" });
+    const stopped = await review(world, { prThreads: async () => [thread] }, [act]).run();
+    const answer = answered(stopped);
+    // The answer reads it again; it is still on its third round trip, so it is held and asked again.
+    expect(await review(world, { prThreads: async () => [thread] }, [act], { approvals: answer }).run()).toMatchObject({ outcome: "escalated", detail: { heldFor: ["review_comment:1"] } });
+    expect(world.decide.mock.calls).toHaveLength(2);
+    expect(await review(world, { prThreads: async () => [thread] }, [act], { approvals: answer }).run()).toMatchObject({ outcome: "escalated", detail: { heldFor: ["review_comment:1"] } });
+    expect(world.decide.mock.calls).toHaveLength(2);
   });
 
   it("asks a person when the PR has already had three fix rounds, and says how to raise the limit", async () => {

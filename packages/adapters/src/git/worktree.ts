@@ -272,8 +272,11 @@ export async function probeBaseConflict(
   const tip = (await git("rev-parse", "--verify", `refs/remotes/origin/${name}^{commit}`)).stdout.trim();
   if (!/^[0-9a-f]{40,64}$/.test(tip)) return null;
   if ((await git("merge-base", "--is-ancestor", tip, "HEAD")).code === 0) return { tip, name, conflicts: false };
+  // A stacked card's move replays only its own commits (those after the recorded base) onto the parent's tip, so the probe merges from that base.
+  // From the common ancestor instead, a parent whose branch was rewritten (moved onto a newer default branch) conflicts with its own old commits.
+  const from = recorded.sha && recorded.branch ? ["--merge-base", recorded.sha] : [];
   // Exit 0: merged cleanly; 1: files conflict (the merged tree is written either way); anything else: git could not say.
-  const merged = await git("merge-tree", "--write-tree", "HEAD", tip);
+  const merged = await git("merge-tree", "--write-tree", ...from, "HEAD", tip);
   if (merged.code !== 0 && merged.code !== 1) return null;
   return { tip, name, conflicts: merged.code === 1 };
 }

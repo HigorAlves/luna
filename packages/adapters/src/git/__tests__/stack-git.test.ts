@@ -541,3 +541,33 @@ describe("a card cut from the default branch and put on another card's branch wh
     expect(await stackOf(workspace.path)).toEqual({ sha: null, branch: null });
   });
 });
+
+describe("a move with untracked files in the folder", () => {
+  /** A card cut from the default branch, with one commit of its own and an untracked file; then main moves on origin. */
+  async function cardWith(untracked: string, s = stacked()) {
+    const workspace = workspaceFor(task, s.repo, s.dir);
+    await ensureClone(s.repo, workspace);
+    writeFileSync(join(workspace.path, "c.txt"), "c\n");
+    await commitAll(workspace.path, "feat: c");
+    writeFileSync(join(workspace.path, untracked), "left by a check\n");
+    return { s, workspace };
+  }
+
+  it("keeps an untracked file, such as a check's coverage report, where it is", async () => {
+    const { s, workspace } = await cardWith(".coverage");
+    mainMoves(s, "m.txt", "m\n");
+    expect(await unsigned(() => rebaseOntoDefault(exec, workspace.path, s.repo, undefined, { mergeFallback: false }))).toMatchObject({ ok: true });
+    expect(wgit(workspace.path, "log", "--format=%s", "-n", "2")).toBe("feat: c\nmain changes m.txt");
+    expect(readFileSync(join(workspace.path, ".coverage"), "utf8")).toBe("left by a check\n");
+  });
+
+  it("stops on an untracked file in its way, and changes nothing", async () => {
+    const { s, workspace } = await cardWith("m.txt");
+    mainMoves(s, "m.txt", "m\n");
+    const before = wgit(workspace.path, "rev-parse", "HEAD");
+    expect(await unsigned(() => rebaseOntoDefault(exec, workspace.path, s.repo, undefined, { mergeFallback: false }))).toMatchObject({ ok: false });
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(before);
+    expect(readFileSync(join(workspace.path, "m.txt"), "utf8")).toBe("left by a check\n");
+    expect(wgit(workspace.path, "status", "--porcelain")).toBe("?? m.txt");
+  });
+});

@@ -17,7 +17,10 @@ import type { ApprovalRow, TaskRow } from "@domain/tasks/task.ts";
 /** The packs that read `context.video`. */
 const VIDEO_PACKS: ReadonlySet<PackId> = new Set<PackId>(["video_script", "recording", "video_qa", "video_fix"]);
 
-/** The test checks' run lines for the test writer: only the checks whose line can be read. */
+/** The packs that run test files themselves: each gets the repository's line for a few files, with the setup the suite needs. */
+const TEST_RUN_PACKS: ReadonlySet<PackId> = new Set<PackId>(["build_tests", "implementing", "verifying"]);
+
+/** The test checks' run lines for the packs that run test files: only the checks whose line can be read. */
 function testRunOf(checks: CheckSpec[] | null | undefined): Array<{ check: string; line: string; cwd?: string }> {
   return (checks ?? []).filter(isTestCheck).flatMap((c) => {
     const line = writerRunLine(c);
@@ -464,7 +467,7 @@ export function buildStageInput(opts: {
       graph: opts.graph ?? null,
       ...(opts.plan ? { plan: { ...(reviewed ?? opts.plan), ...(approvedPlan(approvals) ? { approved: true as const } : {}) } } : {}),
       ...(pack === "a11y_audit" ? { a11y: { level: opts.a11yLevel ?? "AA" } } : {}),
-      ...(pack === "build_tests" && testRunOf(opts.checks).length ? { testRun: testRunOf(opts.checks) } : {}),
+      ...(TEST_RUN_PACKS.has(pack) && testRunOf(opts.checks).length ? { testRun: testRunOf(opts.checks) } : {}),
       ...(pack === "build_tests" && opts.machineChecks?.length ? { machineChecks: opts.machineChecks.slice(0, 200).map((id) => safe(id).slice(0, 40)) } : {}),
       ...(pack === "e2e" && opts.parityPlan ? { parityPlan: opts.parityPlan } : {}),
       ...(pack === "design_parity" && opts.parity ? { parity: opts.parity } : {}),

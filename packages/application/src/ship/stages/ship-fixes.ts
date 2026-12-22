@@ -332,7 +332,9 @@ export interface FixInput {
 
 export type FixOutcome =
   | { ok: true; head: string; changed: boolean; textNote?: string; affected?: Array<{ id: string; text: string; result: string }>; replied: number; resolved: number; repliedTo: string[]; resolvedTo: string[]; summary: string; /** The reply the pack wrote to a comment on the PR as a whole (it has no thread): the watch posts it as a comment. */ conversationReply?: string; note?: string }
-  | { ok: false; result: StageResult; checksFailed?: boolean; /** The evidence_valid record and the pack's scenario results, when the answer sent Evidence to run again. */ validity?: { recordId: string; before: Record<string, string> } };
+  | { ok: false; result: StageResult; checksFailed?: boolean; /** The evidence_valid record and the pack's scenario results, when the answer sent Evidence to run again. */ validity?: { recordId: string; before: Record<string, string> };
+      /** The fix is on the PR, and the stop only sends Evidence to run again: what the round pushed and answered, for the watch to count as done. */
+      pushed?: Extract<FixOutcome, { ok: true }> };
 
 const reasonOf = (result: StageResult): string => {
   const d = result.detail ?? {};
@@ -352,6 +354,10 @@ const failedChecksOf = (result: StageResult): string | null => {
   // A test id may hold `>` (vitest's `file > suite > name`); a lone `>` opens no tag once the text is one line, and `<` stays escaped.
   return parts.length > 0 ? postable(parts.join(" | "), 400).replaceAll("&gt;", ">") : null;
 };
+
+/** The first findings of a red run of the checks that have a text (a formatter's "would reformat" line, a lint rule's message). */
+const findingsOf = (result: StageResult): Array<{ body: string }> =>
+  ((result.detail?.findings as Array<{ body?: unknown }> | undefined) ?? result.findings ?? []).flatMap((f) => (typeof f?.body === "string" && f.body ? [{ body: f.body }] : [])).slice(0, 5);
 
 /** The line of an install's or a tool's output that says what went wrong: the first that names an error, else the last. */
 const tellingLine = (tail: string): string | undefined => {
@@ -453,7 +459,7 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   const answer = parsed.data;
   if (answer.kind === "escalated") return stop(escalated(postable(answer.reason || answer.summary || "the addressing pack asked for a person", 400), answer.escalation ?? "other"));
 
-  const after = await headOfWorktree(deps.git, run, work);
+  let after = await headOfWorktree(deps.git, run, work);
   if (!after) return stop(escalated("the worktree's head could not be read after the fix"));
   // A reply or summary that needed redacting is not posted, pushed or published: a person answers.
   if (carriesSecret(answer.summary) || answer.replies.some((r) => carriesSecret(r.body))) return stop(escalated(SECRET_REASON));
@@ -465,10 +471,13 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   const wholePr = new Set(input.threads.map((t) => t.id).filter((id) => !known.has(id)));
   const conversationReply = answer.replies.filter((r) => wholePr.has(r.threadId)).map((r) => postable(r.body)).filter(Boolean).join("\n\n");
 
-  if (after !== before) {
-    // The guard runs on what was committed, before any check: only the PR's own files and test files, no control-plane path, within the size of the scope.
+  // The guard runs on what was committed, before any check: only the PR's own files and test files, no control-plane path, within the size of the scope.
+  const guard = async (head: string) => {
     const prFiles = (await deps.github.prFiles(input.slug, input.number).catch(() => [])).flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path]));
-    const guarded = await guardFix(deps.git, run, work, before, after, { scope: input.scope, prFiles, requests: input.threads.length });
+    return guardFix(deps.git, run, work, before, head, { scope: input.scope, prFiles, requests: input.threads.length });
+  };
+  if (after !== before) {
+    const guarded = await guard(after);
     if (!guarded.ok) return stop(escalated(`${postable(guarded.reason, 400)}; nothing was pushed`, "other", { paths: guarded.paths.slice(0, 10) }));
   }
 
@@ -483,16 +492,32 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   }
 
   // The checks run on exactly what will be pushed: the committed head, with whatever the pack left uncommitted gone.
-  await resetTo(deps.git, run, work, after);
-  const checked = deps.loop.checks ? await deps.loop.checks(subContext(ctxWork, `checks-${input.label}`), before) : null;
+  const runChecks = async (head: string, label: string): Promise<StageResult | null> => {
+    await resetTo(deps.git, run, work, head);
+    return deps.loop.checks ? await deps.loop.checks(subContext(ctxWork, label), before) : null;
+  };
+  let checked = await runChecks(after, `checks-${input.label}`);
   if (!checked) return stop(escalated("no checks runner is wired to prove the fix", "other", { fault: "harness" }));
+  // Checks that never ran (the sandbox, a file the run left behind) say nothing about the fix: no fix round is spent.
+  const unrunOf = (result: StageResult) => (result.detail?.runFailed === true ? packBroken(reasonOf(result), "the checks of the fix") : notAttempted(result));
+  if (checked.outcome !== "pass" && !unrunOf(checked)) {
+    // One more turn for the pack with what failed, as Build gives its agent: a formatter or a lint rule is often all that is left. Its commits are guarded and
+    // checked like the first; a turn that commits nothing, or is refused, stops with the first failure.
+    const failure = [failedChecksOf(checked) ?? reasonOf(checked), ...findingsOf(checked).map((f) => f.body)].join("\n").slice(0, 3000);
+    const body = `The project's checks failed on your commits:\n${failure}\nCorrect your commits so that these checks pass, and keep the fixes of the review threads.`;
+    const again = await deps.loop.runPack("addressing", subContext(ctxWork, `address-${input.label}-checks`), { threads: { pr, threads: [{ id: "checks", path: null, line: null, comments: [{ author: "checks", body, at: new Date().toISOString() }] }] } });
+    const head = again.outcome === "pass" ? await headOfWorktree(deps.git, run, work) : null;
+    if (head && head !== after && (await guard(head)).ok) {
+      const rechecked = await runChecks(head, `checks-${input.label}-again`);
+      if (rechecked) [after, checked] = [head, rechecked];
+    }
+  }
   if (checked.outcome !== "pass") {
-    // Checks that never ran (the sandbox, a file the run left behind) say nothing about the fix: no fix round is spent.
-    const unrun = checked.detail?.runFailed === true ? packBroken(reasonOf(checked), "the checks of the fix") : notAttempted(checked);
+    const unrun = unrunOf(checked);
     if (unrun) return stop(unrun);
     // `checksFailed` is a fact the caller may teach fix_scope with: the fix was not as local as it was judged.
     const named = failedChecksOf(checked);
-    const options = ["fix the failing tests named here, then approve", "approve to run the checks again if they are flaky"];
+    const options = [`fix ${named ?? "the failing checks"} by hand, then approve`, "approve to run the checks again if they are flaky"];
     const stopped = await stop(escalated(`the checks failed after the fix: ${named ?? reasonOf(checked)}`, "other", { fault: "change", failing: (named ?? reasonOf(checked)).slice(0, 200), options, findings: (checked.detail?.findings as Finding[] | undefined) ?? checked.findings ?? [] }));
     return stopped.ok ? stopped : { ...stopped, checksFailed: true };
   }
@@ -552,12 +577,12 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
   };
   const valid = await judgeShip(deps, "evidence_valid", ship, task.repoPath);
   // Unsure whether the pack is still true: Evidence runs again, the safe side.
-  if (!valid.ok) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${valid.reason}, so Evidence runs again`, "head_moved") };
+  if (!valid.ok) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${valid.reason}, so Evidence runs again`, "head_moved") };
   let choice = valid.choice;
   let textNote: string | undefined;
   if (choice === "refresh_media") {
     // Honoured only when a scenario may have changed or a rendered surface did; otherwise it is read as refresh_text, and the note says so.
-    if (affected.length > 0 || touchesRenderedSurface(changedNames)) return { ok: false, ...(valid.recordId ? { validity: { recordId: valid.recordId, before: Object.fromEntries(knownScenarios.map((k) => [k.id, k.result])) } } : {}), result: escalated(`the fix is pushed (${after.slice(0, 7)}) and changes what the scenarios show: the browser runs again at the new head and Evidence re-makes the media`, "head_moved", { refresh: "media" }) };
+    if (affected.length > 0 || touchesRenderedSurface(changedNames)) return { ok: false, pushed: out, ...(valid.recordId ? { validity: { recordId: valid.recordId, before: Object.fromEntries(knownScenarios.map((k) => [k.id, k.result])) } } : {}), result: escalated(`the fix is pushed (${after.slice(0, 7)}) and changes what the scenarios show: the browser runs again at the new head and Evidence re-makes the media`, "head_moved", { refresh: "media" }) };
     choice = "refresh_text";
     textNote = "refresh_media was read as refresh_text: no scenario is affected and no rendered surface changed";
   }
@@ -566,13 +591,13 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
     const diff = await (deps.branchDiff ?? defaultBranchDiff(deps.git))(wt, task.repoPath).catch(() => null);
     const next = refreshPackText(pack, { sha: after, fix: { scope: input.scope, summary: input.threadSummary, at: new Date().toISOString() }, delta, diff, now: new Date().toISOString() });
     const { save, publish, store } = deps.evidence;
-    if (!save || !publish || !store) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); the Evidence Pack cannot be re-published from here, so Evidence runs again`, "head_moved") };
+    if (!save || !publish || !store) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); the Evidence Pack cannot be re-published from here, so Evidence runs again`, "head_moved") };
     const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.dirFor(id, pack.commitSha), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: task.id, repoPath: task.repoPath ?? null }, slug: input.slug, number: input.number, headSha: after, draft: false, pack: next, approved: false }).catch((error: unknown) => ({ published: false as const, reason: `re-publishing the Evidence Pack failed: ${messageOf(error)}` }));
-    if (!done.published) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${done.reason}, so Evidence runs again`, "head_moved") };
+    if (!done.published) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${done.reason}, so Evidence runs again`, "head_moved") };
     if (done.edited) await context.emit?.("evidence.edited", { ...done.edited }).catch(() => {});
     return { ...out, affected, ...(textNote ? { textNote } : {}) };
   }
   const stamped = await restampPack(deps, task.id, input.slug, input.number, pack, after, null, { repoPath: task.repoPath ?? null, emit: context.emit });
-  if (!stamped.ok) return { ok: false, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${stamped.reason}, so Evidence runs again`, "head_moved") };
+  if (!stamped.ok) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${stamped.reason}, so Evidence runs again`, "head_moved") };
   return { ...out, affected };
 }

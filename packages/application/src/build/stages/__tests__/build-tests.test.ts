@@ -1191,6 +1191,55 @@ describe("a writer that answers env_broken after the machine's own run reached t
   });
 });
 
+describe("an implementer that answers env_broken after the machine's own run reached the tests", () => {
+  const taggedPy = (...ids: string[]) => ({ nameStatus: "A\ttests/test_cart.py", diff: ["diff --git a/tests/test_cart.py b/tests/test_cart.py", "--- /dev/null", "+++ b/tests/test_cart.py", "@@ -0,0 +1 @@", ...ids.map((id) => `+# @scenario:${id}`)].join("\n") });
+  const source = ["import pytest", "", "# @scenario:S1", "def test_export_lists_items(cart):", "    result = export(cart)", "    assert result == ['apple']"].join("\n");
+  const reached = ["___ test_export_lists_items ___", "    def test_export_lists_items(cart):", ">       assert x", "E       NameError: name 'export' is not defined", "tests/test_cart.py:5: ProgrammingError", "FAILED tests/test_cart.py::test_export_lists_items - NameError"].join("\n");
+  const broken = (): StageResult => ({ outcome: "escalated", detail: { escalation: "env_broken", reason: "Table 'acme.cases' doesn't exist", options: [] } }) as unknown as StageResult;
+  const words = { S1: "FAIL: AssertionError in the writer's words" };
+  /** The implementer's answers in order, then a pass; each run's prior findings are kept. */
+  const implementing = (f: ReturnType<typeof fakes>, ...answers: StageResult[]) => {
+    const priors: Array<string[]> = [];
+    f.deps.implement = async (c) => {
+      f.calls.push("implement");
+      priors.push((c.priorFindings ?? []).map((p) => p.body));
+      return answers.shift() ?? ({ outcome: "pass" } as StageResult);
+    };
+    return priors;
+  };
+
+  it("runs the tagged files once, then runs the implementer again with the machine's fact", async () => {
+    const ran: string[][] = [];
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async (_c, _w, files) => (f.calls.includes("implement") && ran.push(files), { text: reached }) }, [words]);
+    const priors = implementing(f, broken());
+    const e = { rows: [] as string[], emit: async (kind: string) => void e.rows.push(kind) };
+    const result = await buildTestsStep(f.deps)(context([v2], { emit: e.emit }));
+    expect(ran).toEqual([["tests/test_cart.py"]]);
+    expect(f.calls.filter((c) => c === "implement")).toHaveLength(2);
+    expect(priors[1]!.join(" ")).toMatch(/The machine ran/);
+    expect(priors[1]!.join(" ")).toContain("How to run the tests");
+    expect(e.rows).toContain("build.env_refuted");
+    expect(result.outcome).toBe("pass");
+  });
+
+  it("lets the escalation stand, with the machine's evidence, when the run did not reach the tests", async () => {
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => null }, [words]);
+    implementing(f, broken());
+    const result = await buildTestsStep(f.deps)(context([v2]));
+    expect(f.calls.filter((c) => c === "implement")).toHaveLength(1);
+    expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "none" } });
+  });
+
+  it("lets a second env_broken stand", async () => {
+    let ran = 0;
+    const f = fakes([taggedPy("S1")], { readSource: async () => source, runTagged: async () => (f.calls.includes("implement") && ran++, { text: reached }) }, [words]);
+    implementing(f, broken(), broken());
+    const result = await buildTestsStep(f.deps)(context([v2]));
+    expect(ran).toBe(1);
+    expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "reached" } });
+  });
+});
+
 describe("truth from the implementer's green", () => {
   const learnedBy = () => {
     const facts: Learned[] = [];

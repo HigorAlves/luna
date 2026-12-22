@@ -334,6 +334,10 @@ const OutOfMap = z.array(z.object({ path: z.string(), reason: z.string() }));
 const RETRY_ON_TURN_CAP: ReadonlySet<PackId> = new Set<PackId>(["plan", "verifying", "triage"]);
 const TURN_CAP = /maximum number of turns|max(?:imum)? turns/i;
 
+/** Whether the folder holds work that a move of the card would put at risk: a change to a tracked file. An untracked file (a check's coverage
+ *  report) stays where it is through the rebase, and one in the rebase's way stops it, which changes nothing. */
+const holdsWork = (status: string[]): boolean => status.some((line) => !line.startsWith("??"));
+
 export async function runAgent(deps: AgentDeps, context: StageContext, pack: PackId, extra: AgentExtra = {}): Promise<StageResult> {
   const first = await runAgentOnce(deps, context, pack, extra);
   const why = typeof first.detail?.error === "string" ? first.detail.error : "";
@@ -568,7 +572,9 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // After a restart, the container the last machine started may still be running: its name and
   // the commit it started from come from the run row, and the sandbox waits on it instead.
   const resume = context.resume;
-  const movable = (pack === "implementing" || pack === "build_tests" || pack === "verifying") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn;
+  // Never a verifying run: Verify reviews a clone of the card and brings the reviewer's commits back only as a fast-forward, so a clone the move
+  // rewrote could not come back, and the new base's files read as the reviewer's. Build moves the card before Verify runs.
+  const movable = (pack === "implementing" || pack === "build_tests") && limits.writable && !extra.checkout && !own && !isolated && !resume && !stackedOn;
   const run = (command: string, args: string[], options?: Parameters<ProcessPort["exec"]>[2]) => deps.process.exec(command, args, options);
   /** The card now starts at `base`: the rest of this stage counts its changes from there, and later stages read it from the event (Pipeline.firstInputCommitOf). */
   const startFrom = async ({ from, to, base, testsCommit }: Moved, said: string): Promise<void> => {
@@ -590,9 +596,10 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // Deliver and the ship watch do the same, but a card that Verify keeps sending back to Build never reaches them, and the merged parent's
   // branch lacks every fix merged since. The card's base stays recorded, so Deliver still pushes the moved branch with force and aims its PR
   // at the default branch.
-  if (movable && task.repoPath && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch && (await deps.baseFor(task).catch(() => null))?.state === "merged") {
+  const parent = movable && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch ? ((await deps.baseFor(task).catch(() => null))?.state ?? null) : null;
+  if (movable && task.repoPath && parent === "merged") {
     const from = await deps.git.headCommit(workspace.path);
-    const dirty = (await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"])).length > 0;
+    const dirty = holdsWork(await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"]));
     const moved: RebaseResult | null = dirty ? null : await deps.git.unstack(run, workspace.path, task.repoPath).catch((error: unknown) => ({ ok: false as const, error: (error as Error).message, conflicts: [] }));
     if (moved?.ok) {
       const base = (await deps.git.stackOf(workspace.path).catch(() => null))?.sha;
@@ -605,27 +612,31 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   }
   // Every writable run of a card starts from the latest default branch, so a person never sees in the card changes it did not make (DISCOVER-299
   // and DISCOVER-300 ran on a develop from before a fix their tests needed). A card with no commits of its own is fast-forwarded; one with commits
-  // has them replayed, clean only. Uncommitted work or a conflict leaves it where it is and says why. A stacked card follows its parent instead.
+  // has them replayed, clean only. Uncommitted work or a conflict leaves it where it is and says why. A stacked card whose parent is open follows
+  // the parent's newest pushed commits the same way (the probe and the rebase read the parent's branch), so a fix the parent took reaches it
+  // before Deliver; Deliver then pushes the moved branch, leased on the machine's own last push.
   if (movable && task.repoPath && deps.git.probeBaseConflict) {
     const repoPath = task.repoPath;
-    const stacked = (await deps.git.stackOf(workspace.path).catch(() => ({ sha: "unknown" }))).sha;
-    if (!stacked) {
+    const stack = await deps.git.stackOf(workspace.path).catch(() => null);
+    const follows = Boolean(stack?.sha && stack.branch) && parent === "open";
+    // A card that left its stack keeps its base commit and no parent branch: it moves onto the default branch like any other card.
+    if (stack && (!stack.branch || follows)) {
       const probe = deps.git.probeBaseConflict.bind(deps.git);
       const latest = await onLatestDefault(
-        { hasTestsCommit: Boolean(context.testsCommit) },
+        { hasTestsCommit: Boolean(context.testsCommit), ...(follows ? { onto: "its parent's branch" } : {}) },
         {
           probe: () => probe(run, workspace.path, repoPath),
           holds: async (tip) => {
             const head = await deps.git.headCommit(workspace.path);
             return head === tip || deps.git.isAncestor(workspace.path, tip, head);
           },
-          dirty: async () => (await deps.git.dirtyFiles(workspace.path)).length > 0,
+          dirty: async () => holdsWork(await deps.git.dirtyFiles(workspace.path)),
           head: () => deps.git.headCommit(workspace.path),
           rebase: () => deps.git.rebaseOntoDefault(run, workspace.path, repoPath, undefined, { mergeFallback: false }),
           firstAfter: async (base) => (await deps.git.commitFiles(workspace.path, base, "HEAD"))[0]?.sha ?? null,
         },
       );
-      if (latest && "moved" in latest) await startFrom(latest.moved, "the card moved to the latest default branch");
+      if (latest && "moved" in latest) await startFrom(latest.moved, follows ? "the card moved onto its parent's newest commits" : "the card moved to the latest default branch");
       else if (latest) await stays(latest.stays);
     }
   }
