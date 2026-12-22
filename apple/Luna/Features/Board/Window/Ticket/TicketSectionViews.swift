@@ -24,6 +24,7 @@ struct TicketText: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         MarkdownView(text: text, baseSize: 12.5, tint: .primary, lineSpacing: 2.5, codeFill: Color.primary.opacity(0.05))
+            .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

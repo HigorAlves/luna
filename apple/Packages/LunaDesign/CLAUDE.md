@@ -8,7 +8,7 @@ Local package. The design system: tokens (Motion, OKLCH, BuddyTheme, StateInk), 
 - `CodeFence.swift`
 - `FindHighlight.swift`
 - `MarkdownHooks.swift`
-- `MarkdownView.swift` — + TableGrid
+- `MarkdownView.swift` — blocks (heading, paragraph, nested list with bullet/number/task items, code, quote, callout, table, rule), the parser, MarkdownCache, the view + CodeBlockCard + TableGrid
 - `MermaidFlow.swift` — a ```mermaid flowchart read and laid out by the longest path
 - `MermaidView.swift` — + MermaidCache: a flowchart drawn natively, once per fence
 - `SyntaxHighlighter.swift`

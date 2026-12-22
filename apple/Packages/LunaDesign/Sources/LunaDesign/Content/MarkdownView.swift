@@ -506,10 +506,8 @@ public struct MarkdownView: View {
                 let start = starts.isEmpty ? 0 : starts[i]
                 switch block {
                 case .heading(let level, let text):
-                    Text(lit(page.inline(text), from: start))
-                        .font(.system(size: headingSize(level), weight: .semibold))
-                        .foregroundStyle(tint.opacity(0.95))
-                        .fixedSize(horizontal: false, vertical: true)
+                    heading(level, text: lit(page.inline(text), from: start))
+                        .padding(.top, i == 0 ? 0 : Self.spaceAbove(level, base: baseSize))
 
                 case .paragraph(let text):
                     Text(lit(page.inline(text), from: start))
@@ -525,44 +523,33 @@ public struct MarkdownView: View {
                     codeBlock(language: language, code: code, from: start)
 
                 case .quote(let text):
-                    HStack(alignment: .top, spacing: 6) {
-                        RoundedRectangle(cornerRadius: 1)
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1.5)
                             .fill(tint.opacity(0.25))
-                            .frame(width: 2)
+                            .frame(width: 3)
                         Text(lit(page.inline(text), from: start))
                             .font(.system(size: baseSize))
+                            .lineSpacing(lineSpacing)
                             .foregroundStyle(tint.opacity(0.6))
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
 
                 case .callout(let kind, let body):
-                    HStack(alignment: .top, spacing: 6) {
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(tint.opacity(0.25))
-                            .frame(width: 2)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(kind.rawValue.capitalized)
-                                .font(.system(size: baseSize, weight: .semibold))
-                                .foregroundStyle(tint.opacity(0.7))
-                            Text(lit(page.inline(body), from: start))
-                                .font(.system(size: baseSize))
-                                .foregroundStyle(tint.opacity(0.6))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                case .table(let rows) where codeTools && document.grid(rows) != nil:
-                    TableGrid(grid: document.grid(rows)!, inline: page.inline, size: baseSize, tint: tint)
+                    callout(kind, text: lit(page.inline(body), from: start))
 
                 case .table(let rows):
-                    // Scrolls rather than wrapping — wrapping a table makes it
-                    // unreadable.
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                                Text(row)
-                                    .font(.system(size: baseSize - 1, design: .monospaced))
-                                    .foregroundStyle(tint.opacity(0.7))
+                    if let grid = document.grid(rows) {
+                        TableGrid(grid: grid, inline: { Self.chips(page.inline($0), size: baseSize, tint: tint) }, size: baseSize, tint: tint)
+                    } else {
+                        // No rule row under the header: kept as written, and scrolls rather than wrapping.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                                    Text(row)
+                                        .font(.system(size: baseSize - 1, design: .monospaced))
+                                        .foregroundStyle(tint.opacity(0.7))
+                                }
                             }
                         }
                     }
@@ -571,18 +558,87 @@ public struct MarkdownView: View {
                     Rectangle()
                         .fill(tint.opacity(0.12))
                         .frame(height: 1)
-                        .padding(.vertical, 1)
+                        .padding(.vertical, baseSize * 0.4)
                 }
             }
         }
     }
 
-    private func headingSize(_ level: Int) -> CGFloat {
+    /// The heading scale, from the base size.
+    nonisolated static func headingSize(_ level: Int, base: CGFloat) -> CGFloat {
         switch level {
-        case 1:  return baseSize + 3
-        case 2:  return baseSize + 2
-        default: return baseSize + 1
+        case 1:  return base + 7.5
+        case 2:  return base + 4
+        case 3:  return base + 2
+        default: return base - 0.5
         }
+    }
+
+    /// Room above a heading, so a section starts apart from the one before.
+    nonisolated static func spaceAbove(_ level: Int, base: CGFloat) -> CGFloat {
+        switch level {
+        case 1:  return base * 1.2
+        case 2:  return base * 1.0
+        case 3:  return base * 0.7
+        default: return base * 0.5
+        }
+    }
+
+    @ViewBuilder private func heading(_ level: Int, text: AttributedString) -> some View {
+        if level >= 4 {
+            Text(text)
+                .font(.system(size: Self.headingSize(level, base: baseSize), weight: .semibold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(tint.opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: baseSize * 0.4) {
+                Text(text)
+                    .font(.system(size: Self.headingSize(level, base: baseSize), weight: .semibold))
+                    .foregroundStyle(tint.opacity(0.95))
+                    .fixedSize(horizontal: false, vertical: true)
+                if level == 2 {
+                    Rectangle().fill(tint.opacity(0.12)).frame(height: 1)
+                }
+            }
+        }
+    }
+
+    /// The symbol and state ink of a callout's kind.
+    nonisolated static func calloutLook(_ kind: MarkdownCallout) -> (symbol: String, ink: String) {
+        switch kind {
+        case .note:      return ("info.circle", StateInk.working)
+        case .tip:       return ("lightbulb", StateInk.finished)
+        case .important: return ("exclamationmark.bubble", StateInk.thinking)
+        case .warning:   return ("exclamationmark.triangle", StateInk.approval)
+        case .caution:   return ("exclamationmark.octagon", StateInk.error)
+        }
+    }
+
+    private func callout(_ kind: MarkdownCallout, text: AttributedString) -> some View {
+        let look = Self.calloutLook(kind)
+        let ink = Color(hex: look.ink)
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: look.symbol)
+                .font(.system(size: baseSize + 1, weight: .semibold))
+                .foregroundStyle(ink)
+                .frame(width: baseSize + 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.rawValue.capitalized)
+                    .font(.system(size: baseSize - 0.5, weight: .semibold))
+                    .foregroundStyle(ink)
+                Text(text)
+                    .font(.system(size: baseSize))
+                    .lineSpacing(lineSpacing)
+                    .foregroundStyle(tint.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ink.opacity(0.35)))
     }
 
     /// Where each block's matches start counting, so the current one is lit wherever it falls.
@@ -605,158 +661,188 @@ public struct MarkdownView: View {
     }
 
     private func lit(_ text: AttributedString, from start: Int) -> AttributedString {
+        let text = Self.chips(text, size: baseSize, tint: tint)
         guard find != nil else { return text }
         return FindHighlight.apply(text, query: find, current: findCurrent.map { $0 - start }).text
     }
+
+    /// Inline code as a chip: monospaced on a faint fill. A text run cannot have a border or padding.
+    nonisolated static func chips(_ text: AttributedString, size: CGFloat, tint: Color) -> AttributedString {
+        var out = text
+        for run in text.runs {
+            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
+            out[run.range].font = .system(size: size - 0.5, design: .monospaced)
+            out[run.range].backgroundColor = tint.opacity(0.1)
+        }
+        return out
+    }
+
+    /// How far each level moves in.
+    nonisolated static let indent: CGFloat = 18
+
+    /// A bullet for each level: •, ◦, ▪.
+    nonisolated static func bullet(level: Int) -> String { ["•", "◦", "▪"][level % 3] }
 
     private func list(_ items: [MarkdownListItem], in page: Page, from start: Int = 0) -> some View {
         let document = page.document
         // Each item's matches count on from the ones before it.
         let starts = items.reduce(into: [start]) { $0.append($0.last! + FindHighlight.count(String(document.inline($1.text).characters), query: find)) }
-        return VStack(alignment: .leading, spacing: 2) {
+        // One marker column for the list, wide enough for its longest number, so "9." and "10." line up.
+        let digits = items.reduce(0) { n, item in
+            if case .number(let value) = item.marker { return max(n, String(value).count) }
+            return n
+        }
+        let column = max(baseSize * 1.3, CGFloat(digits) * baseSize * 0.62 + baseSize * 0.7)
+        return VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                HStack(alignment: .top, spacing: 5) {
-                    marker(item.marker)
-                        .frame(minWidth: 10, alignment: .trailing)
+                let done: Bool = { if case .task(true) = item.marker { return true } else { return false } }()
+                HStack(alignment: .top, spacing: 4) {
+                    marker(item)
+                        .frame(width: column, alignment: .trailing)
                     Text(lit(page.inline(item.text), from: starts[i]))
                         .font(.system(size: baseSize))
-                        .foregroundStyle(tint.opacity(0.78))
+                        .lineSpacing(lineSpacing)
+                        .foregroundStyle(tint.opacity(done ? 0.5 : 0.78))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.leading, CGFloat(item.level) * 14)
+                .padding(.leading, CGFloat(item.level) * Self.indent)
             }
         }
     }
 
-    @ViewBuilder private func marker(_ marker: MarkdownListItem.Marker) -> some View {
-        switch marker {
+    @ViewBuilder private func marker(_ item: MarkdownListItem) -> some View {
+        switch item.marker {
         case .bullet:
-            Text("•").font(.system(size: baseSize, weight: .semibold)).foregroundStyle(tint.opacity(0.4))
+            Text(Self.bullet(level: item.level))
+                .font(.system(size: baseSize))
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(tint.opacity(0.4))
         case .number(let n):
-            Text("\(n).").font(.system(size: baseSize, weight: .semibold)).foregroundStyle(tint.opacity(0.4))
+            Text("\(n).")
+                .font(.system(size: baseSize, weight: .semibold).monospacedDigit())
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(tint.opacity(0.4))
         case .task(let checked):
-            Image(systemName: checked ? "checkmark.square" : "square")
-                .font(.system(size: baseSize)).foregroundStyle(tint.opacity(0.4))
+            let side = baseSize * 1.05
+            ZStack {
+                if checked {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(hex: StateInk.finished))
+                    Image(systemName: "checkmark").font(.system(size: side * 0.6, weight: .bold)).foregroundStyle(.white)
+                } else {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tint.opacity(0.4), lineWidth: 1.5)
+                }
+            }
+            .frame(width: side, height: side)
+            .padding(.top, 1.5)
         }
     }
 
     @ViewBuilder private func codeBlock(language: String?, code: String, from start: Int = 0) -> some View {
+        let fence = CodeFence.parse(language)
+        let text = lit(SyntaxText.attributed(block: code, language: .named(language)), from: start)
         if codeTools, language?.lowercased() == "mermaid" {
             // Drawn on the Mac when Luna reads it, and only once finished; else the code, saying why.
             if !streaming, let diagram = MermaidCache.shared.diagram(code) {
                 MermaidView(diagram: diagram, size: baseSize)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    CodeBlockCard(fence: CodeFence.parse(language), code: code, text: lit(SyntaxText.attributed(block: code, language: .named(language)), from: start), size: baseSize - 1)
+                    CodeBlockCard(fence: fence, code: code, text: text, size: baseSize - 1, tools: true, tint: tint, fill: codeFill)
                     if !streaming {
                         Label(MermaidFlow.unsupported, systemImage: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
             }
-        } else if codeTools {
-            let folder = runIn
-            let command = folder != nil && !streaming && MarkdownHooks.terminalOffers(language)
-                ? MarkdownHooks.terminalCommand(code, language) : nil
-            CodeBlockCard(fence: CodeFence.parse(language), code: code, text: lit(SyntaxText.attributed(block: code, language: .named(language)), from: start), size: baseSize - 1,
-                          run: command.flatMap { c in folder.map { f in { MarkdownHooks.runInTerminal(c, f) } } })
         } else {
-            plainCodeBlock(language: language, code: code, from: start)
-        }
-    }
-
-    private func plainCodeBlock(language: String?, code: String, from start: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let language {
-                Text(language.uppercased())
-                    .font(.system(size: baseSize - 3, weight: .bold))
-                    .tracking(0.5)
-                    .foregroundStyle(tint.opacity(0.3))
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(lit(AttributedString(code), from: start))
-                    .font(.system(size: baseSize - 1, design: .monospaced))
-                    .foregroundStyle(tint.opacity(0.8))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(codeFill ?? Color.black.opacity(0.28))
-            )
+            let folder = runIn
+            let command = codeTools && folder != nil && !streaming && MarkdownHooks.terminalOffers(language)
+                ? MarkdownHooks.terminalCommand(code, language) : nil
+            CodeBlockCard(fence: fence, code: code, text: text, size: baseSize - 1, tools: codeTools, tint: tint, fill: codeFill,
+                          run: command.flatMap { c in folder.map { f in { MarkdownHooks.runInTerminal(c, f) } } })
         }
     }
 }
 
-/// A code block in the window (Labs: Session tools), as the thread study draws it: a raised card,
-/// its header naming the language and the file and line, Wrap and Copy.
+/// A code block: a card with a header naming the language (and the file and line), and Copy. In the
+/// window (Labs: Session tools) it also has Wrap and Run in terminal.
 public struct CodeBlockCard: View {
     public let fence: CodeFence
     public let code: String
     /// The code as drawn, find's matches lit.
     public let text: AttributedString
     public let size: CGFloat
+    /// Wrap and Run in terminal; off, the header has Copy only.
+    public var tools = true
+    public var tint: Color = .primary
+    /// The card's fill; nil is the window's raised card.
+    public var fill: Color? = nil
     /// Run in terminal (Labs: Session tools): types the command into your terminal; ↩ is yours. Nil hides it.
     public var run: (() -> Void)? = nil
 
-    public init(fence: CodeFence, code: String, text: AttributedString, size: CGFloat, run: (() -> Void)? = nil) {
+    public init(fence: CodeFence, code: String, text: AttributedString, size: CGFloat, tools: Bool = true, tint: Color = .primary, fill: Color? = nil, run: (() -> Void)? = nil) {
         self.fence = fence
         self.code = code
         self.text = text
         self.size = size
+        self.tools = tools
+        self.tint = tint
+        self.fill = fill
         self.run = run
     }
     @State private var wrap = false
     @State private var copied = false
 
+    private var head: CGFloat { max(9, size - 1.5) }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                Text(fence.header).font(.system(size: 11.5, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Text(fence.header).font(.system(size: head, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
-                if let run {
+                if tools, let run {
                     button("Run in terminal", "apple.terminal", help: "Types the command into your terminal in the session's folder; you press ↩ there", action: run)
                 }
-                button(wrap ? "Unwrap" : "Wrap", "arrow.turn.down.left", help: "Wrap long lines") { wrap.toggle() }
+                if tools {
+                    button(wrap ? "Unwrap" : "Wrap", "arrow.turn.down.left", help: "Wrap long lines") { wrap.toggle() }
+                }
                 button(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", help: "Copy the code") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
                     copied = true
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(tint.opacity(0.55))
             .padding(.leading, 12).padding(.trailing, 6)
-            .frame(height: 30)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1) }
+            .frame(height: head * 2.6)
+            .overlay(alignment: .bottom) { Rectangle().fill(tint.opacity(0.08)).frame(height: 1) }
             Group {
                 if wrap {
                     body(of: text).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) { body(of: text) }
+                    ScrollView(.horizontal, showsIndicators: false) { body(of: text).fixedSize(horizontal: true, vertical: true) }
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
         }
-        .background(WindowChrome.raised, in: .rect(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .background(fill ?? WindowChrome.raised, in: .rect(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.1)))
     }
 
     private func body(of text: AttributedString) -> some View {
-        Text(text).font(.system(size: size, design: .monospaced)).lineSpacing(3).textSelection(.enabled)
+        Text(text).font(.system(size: size, design: .monospaced)).foregroundStyle(tint.opacity(0.85)).lineSpacing(3).textSelection(.enabled)
     }
 
     private func button(_ title: String, _ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.system(size: 11.5))
-                .padding(.horizontal, 7).frame(height: 22).contentShape(.rect)
+            Label(title, systemImage: symbol).font(.system(size: head))
+                .padding(.horizontal, 7).frame(height: head * 1.9).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(help)
     }
 }
 
-/// A GitHub-style table as a grid (Labs: Session tools): the header over a
-/// rule, a hairline under each row; it scrolls sideways rather than wrapping.
+/// A GitHub-style table as a grid: a header on a faint fill, a hairline under each row, each
+/// column aligned as its rule row says. It scrolls sideways only when wider than the column.
 public struct TableGrid: View {
     public let grid: MarkdownDocument.Grid
     public let inline: (String) -> AttributedString
@@ -771,24 +857,45 @@ public struct TableGrid: View {
     }
 
     public var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+        ViewThatFits(in: .horizontal) {
+            table
+            ScrollView(.horizontal, showsIndicators: false) { table }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tint.opacity(0.12)))
+    }
+
+    private func alignment(_ column: Int) -> Alignment {
+        switch column < grid.alignments.count ? grid.alignments[column] : .none {
+        case .right:  return .trailing
+        case .center: return .center
+        default:      return .leading
+        }
+    }
+
+    private var table: some View {
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(Array(grid.header.enumerated()), id: \.offset) { column, cell in
+                    Text(inline(cell)).font(.system(size: size - 0.5, weight: .semibold)).foregroundStyle(tint.opacity(0.6))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: alignment(column))
+                        .background(tint.opacity(0.05))
+                }
+            }
+            Rectangle().fill(tint.opacity(0.12)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+            ForEach(Array(grid.rows.enumerated()), id: \.offset) { r, row in
                 GridRow {
-                    ForEach(Array(grid.header.enumerated()), id: \.offset) { _, cell in
-                        Text(inline(cell)).font(.system(size: size - 1, weight: .semibold)).foregroundStyle(tint.opacity(0.7))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                        Text(inline(cell)).font(.system(size: size - 0.5).monospacedDigit()).foregroundStyle(tint.opacity(0.8))
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: alignment(column))
                     }
                 }
-                Rectangle().fill(tint.opacity(0.12)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(grid.rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(inline(cell)).font(.system(size: size - 1)).foregroundStyle(tint.opacity(0.8))
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                        }
-                    }
-                    Rectangle().fill(tint.opacity(0.05)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                if r < grid.rows.count - 1 {
+                    Rectangle().fill(tint.opacity(0.08)).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                 }
             }
         }
