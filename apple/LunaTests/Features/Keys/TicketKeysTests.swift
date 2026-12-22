@@ -54,6 +54,23 @@ struct TicketKeysTests {
         }
     }
 
+    /// The glance beside the board: four keys, no digits and no movement; its gate is the page's, never the board's.
+    @Test func theGlanceHasFourKeysAndTheGateOfThePage() {
+        let facts = Self.states.map { f in var f = f; f.onBoard = false; return f }
+        #expect(KeyAudit.problems(TicketGlanceKeys.self, facts: facts) == [])
+        let gate = TicketKeyFacts(ticket: Self.ticket("awaiting_approval", ["approve", "request_changes", "reject"]), hasIssue: true)
+        let table = TicketGlanceKeys.table(gate)
+        #expect(label(table, "a") == "approve" && label(table, "c") == "comment" && label(table, "i") == "open the linked issue")
+        #expect(table.resolve(KeyInput(KeyStroke("a"))) != .none)
+        #expect(table.resolve(KeyInput(KeyStroke(.escape))) != .none)
+        for key in "123456789hljk" { #expect(label(table, key) == nil, "\(key)") }
+        #expect(TicketGlanceKeys.bindings.map(\.keys).sorted() == ["c", "enter", "esc", "i"])
+        #expect(TicketGlanceKeys.route(.answer, live: false) == .page(.question))
+        #expect(TicketGlanceKeys.route(.openGate, live: false) == .page(.review) && TicketGlanceKeys.route(.openExcuse, live: false) == .page(.review))
+        #expect(TicketGlanceKeys.route(.run, live: false) == .page(.runs) && TicketGlanceKeys.route(.run, live: true) == .session)
+        #expect(TicketGlanceKeys.route(.approve, live: false) == .verb)
+    }
+
     /// Intake's duplicate question is answered, never approved; on the board it opens the ticket as any gate.
     @Test func aDuplicateQuestionIsAnsweredNotApproved() {
         var f = TicketKeyFacts(ticket: Self.ticket("awaiting_setup", ["approve", "request_changes"]), asksDedup: true)

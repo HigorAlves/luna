@@ -1,4 +1,5 @@
 import Foundation
+import LunaMachine
 
 /// What a ticket's keys read of it, as the machine says it.
 struct TicketKeyFacts: Equatable, Sendable {
@@ -174,4 +175,45 @@ enum TicketPageKeys: KeySurface {
         .init(.notUseful, "n", "the evidence wasn't useful", .item, weight: 65, risk: .confirm, symbol: "hand.thumbsdown") { $0.section == "evidence" ? $0.ticket.needs($0.hasEvidence, or: "no evidence yet") : .hidden },
         .init(.close, "esc", "back to the board", .app, weight: 10, word: "back"),
     ]
+}
+
+/// The glance beside the board: four keys. Its gate is the page's `TicketGateKeys`, built with `onBoard: false`.
+enum TicketGlanceKeys: KeySurface {
+    enum Action: CaseIterable, Hashable, Sendable { case open, comment, issue, close }
+
+    /// Where a gate row goes from the glance.
+    enum Route: Equatable, Sendable {
+        case page(TicketSection)
+        case session
+        case verb
+    }
+
+    static let scope = KeyScope.ticket
+    /// The gate's surface, after the glance's own: the page's number.
+    static let gatePart = 1
+
+    static let bindings: [KeyBinding<Action, TicketKeyFacts>] = [
+        .init(.open, "enter", "open the full page", .move, weight: 35, word: "open") { $0.needs() },
+        .init(.comment, "c", "comment", .item, weight: 55, symbol: "text.bubble") { $0.needs() },
+        .init(.issue, "i", "open the linked issue", .item, weight: 46, symbol: "arrow.up.right.square") { f in
+            f.ticket == nil ? .off("no ticket selected") : f.hasIssue ? .on : .off("no issue linked")
+        },
+        .init(.close, "esc", "close", .app, weight: 10, word: "close"),
+    ]
+
+    /// The glance's keys, then the gate's.
+    nonisolated static func table(_ facts: TicketKeyFacts) -> KeyTable {
+        var facts = facts
+        facts.onBoard = false
+        return KeyTable([rows(facts, part: 0), TicketGateKeys.rows(facts, part: gatePart)])
+    }
+
+    nonisolated static func route(_ action: TicketGateKeys.Action, live: Bool) -> Route {
+        switch action {
+        case .answer: .page(.question)
+        case .openGate, .openExcuse: .page(.review)
+        case .run: live ? .session : .page(.runs)
+        default: .verb
+        }
+    }
 }
