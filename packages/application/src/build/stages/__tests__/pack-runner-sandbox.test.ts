@@ -90,6 +90,14 @@ describe("a writable run starts from the latest default branch", () => {
     }
   });
 
+  it("moves a card whose only leftovers are untracked files, such as a check's coverage report: the rebase keeps them, and stops on one in its way", async () => {
+    const { git, moves } = moving({ dirty: ["?? .coverage", "?? coverage.xml"] });
+    const ctx = building();
+    await runAgent({ ...deps(fakeSandbox(output())), git: git as never }, ctx, "implementing");
+    expect(moves).toHaveLength(1);
+    expect(ctx.firstInputCommit).toBe(latest);
+  });
+
   it("never moves the card in a verifying run: Verify reviews a clone of the card, and a moved clone's commits cannot be brought back", async () => {
     const { git, moves } = moving();
     const ctx = building();
@@ -189,6 +197,14 @@ describe("a writable run starts from the latest default branch", () => {
       expect(moves).toEqual([]);
       expect(ctx.firstInputCommit).toBe(old);
       expect(rows).toContainEqual(["card.base_stays", { why: expect.stringMatching(/conflict with its parent's branch at /) }]);
+    });
+
+    it("leaves its stack when its only leftovers are untracked files", async () => {
+      const { git, unstacked } = stackedCard({ dirty: ["?? .coverage"] });
+      const ctx = building();
+      await runAgent({ ...deps(fakeSandbox(output())), git: git as never, baseFor: async () => ({ state: "merged" as const }) }, ctx, "implementing");
+      expect(unstacked).toHaveLength(1);
+      expect(ctx.firstInputCommit).toBe(latest);
     });
 
     it("stays where it is and says why when it has uncommitted work or its commits do not move cleanly", async () => {

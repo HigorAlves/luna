@@ -334,6 +334,10 @@ const OutOfMap = z.array(z.object({ path: z.string(), reason: z.string() }));
 const RETRY_ON_TURN_CAP: ReadonlySet<PackId> = new Set<PackId>(["plan", "verifying", "triage"]);
 const TURN_CAP = /maximum number of turns|max(?:imum)? turns/i;
 
+/** Whether the folder holds work that a move of the card would put at risk: a change to a tracked file. An untracked file (a check's coverage
+ *  report) stays where it is through the rebase, and one in the rebase's way stops it, which changes nothing. */
+const holdsWork = (status: string[]): boolean => status.some((line) => !line.startsWith("??"));
+
 export async function runAgent(deps: AgentDeps, context: StageContext, pack: PackId, extra: AgentExtra = {}): Promise<StageResult> {
   const first = await runAgentOnce(deps, context, pack, extra);
   const why = typeof first.detail?.error === "string" ? first.detail.error : "";
@@ -595,7 +599,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   const parent = movable && deps.baseFor && (await deps.git.stackOf(workspace.path).catch(() => null))?.branch ? ((await deps.baseFor(task).catch(() => null))?.state ?? null) : null;
   if (movable && task.repoPath && parent === "merged") {
     const from = await deps.git.headCommit(workspace.path);
-    const dirty = (await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"])).length > 0;
+    const dirty = holdsWork(await deps.git.dirtyFiles(workspace.path).catch(() => ["unknown"]));
     const moved: RebaseResult | null = dirty ? null : await deps.git.unstack(run, workspace.path, task.repoPath).catch((error: unknown) => ({ ok: false as const, error: (error as Error).message, conflicts: [] }));
     if (moved?.ok) {
       const base = (await deps.git.stackOf(workspace.path).catch(() => null))?.sha;
@@ -626,7 +630,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
             const head = await deps.git.headCommit(workspace.path);
             return head === tip || deps.git.isAncestor(workspace.path, tip, head);
           },
-          dirty: async () => (await deps.git.dirtyFiles(workspace.path)).length > 0,
+          dirty: async () => holdsWork(await deps.git.dirtyFiles(workspace.path)),
           head: () => deps.git.headCommit(workspace.path),
           rebase: () => deps.git.rebaseOntoDefault(run, workspace.path, repoPath, undefined, { mergeFallback: false }),
           firstAfter: async (base) => (await deps.git.commitFiles(workspace.path, base, "HEAD"))[0]?.sha ?? null,
