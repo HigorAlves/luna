@@ -11,7 +11,7 @@ import LunaDesign
 @MainActor
 @Suite(.serialized, .tags(.ui))
 struct TaskClickTests {
-    @MainActor final class Box { var selected: UUID?; var page: UUID?; var closed = 0; var opened = 0 }
+    @MainActor final class Box { var selected: UUID?; var page: UUID?; var closed = 0; var opened = 0; var section: TicketSection?? }
 
     private static let fixtures = LunaSources.appRoot
         .appending(path: "Packages/LunaMachine/Tests/LunaMachineTests/Fixtures/task-view")
@@ -37,7 +37,7 @@ struct TaskClickTests {
         let box = Box()
         let task = try #require(rig.store.task(id))
         let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { rig.store }), drawsJourney: false)
-        let view = TicketPage(workspace: ws, task: task, order: [id], onOpenSession: { _ in }, onBack: { box.closed += 1 }, onOpen: { _ in }, compact: true, onOpenPage: { box.opened += 1 }).environment(rig.store).keyRoot(KeyRouter())
+        let view = TicketPage(workspace: ws, task: task, order: [id], onOpenSession: { _ in }, onBack: { box.closed += 1 }, onOpen: { _ in }, compact: true, onOpenPage: { box.opened += 1; box.section = $0 }).environment(rig.store).keyRoot(KeyRouter())
         AXWords.on(true)
         defer { AXWords.on(false) }
         let w = KeyWindow(view, width: 480, height: 900)
@@ -48,6 +48,15 @@ struct TaskClickTests {
         await press("Open full page", in: w)
         await w.settle("(Open full page opened it)") { box.opened == 1 }
         #expect(box.closed == 1 && box.opened == 1, "Open full page")
+        #expect(box.section == .some(nil), "from the inspector's button the page opens on no section")
+    }
+
+    /// A page made for a section opens on it, while the ticket has it.
+    @Test func aWorkspaceMadeForASectionShowsIt() throws {
+        let (rig, id) = try demo("ATL-3")
+        let verbs = TicketVerbs(source: rig.domain, store: { rig.store })
+        #expect(TicketWorkspace(id: id, source: rig.domain, verbs: verbs, picked: .runs).picked == .runs)
+        #expect(TicketWorkspace(id: id, source: rig.domain, verbs: verbs).picked == nil)
     }
 
     /// A card on the board.

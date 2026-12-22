@@ -61,7 +61,7 @@ struct TaskPanelHeightTests {
         let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
         let store = rig.store
         let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, drawsJourney: !compact)
-        return TicketPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: compact, onOpenPage: compact ? {} : nil).environment(store)
+        return TicketPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: compact, onOpenPage: compact ? { _ in } : nil).environment(store)
             .keyRoot(KeyRouter())
     }
 

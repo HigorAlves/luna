@@ -300,11 +300,11 @@ struct TicketHost: View {
     let onOpenSession: (UUID) -> Void
     let onBack: () -> Void
     var onOpen: (UUID) -> Void = { _ in }
-    var onOpenPage: (() -> Void)?
+    var onOpenPage: ((TicketSection?) -> Void)?
     @State private var workspace: TicketWorkspace
 
-    init(task: BoardTask, source: any MachineTicketsSource, order: [UUID] = [], compact: Bool = false, onOpenSession: @escaping (UUID) -> Void, onBack: @escaping () -> Void,
-         onOpen: @escaping (UUID) -> Void = { _ in }, onOpenPage: (() -> Void)? = nil) {
+    init(task: BoardTask, source: any MachineTicketsSource, section: TicketSection? = nil, order: [UUID] = [], compact: Bool = false, onOpenSession: @escaping (UUID) -> Void, onBack: @escaping () -> Void,
+         onOpen: @escaping (UUID) -> Void = { _ in }, onOpenPage: ((TicketSection?) -> Void)? = nil) {
         self.task = task
         self.order = order
         self.compact = compact
@@ -312,7 +312,7 @@ struct TicketHost: View {
         self.onBack = onBack
         self.onOpen = onOpen
         self.onOpenPage = onOpenPage
-        _workspace = State(initialValue: TicketWorkspace(id: task.id, source: source, verbs: TicketVerbs.live(source: source)))
+        _workspace = State(initialValue: TicketWorkspace(id: task.id, source: source, verbs: TicketVerbs.live(source: source), picked: section))
     }
 
     var body: some View {

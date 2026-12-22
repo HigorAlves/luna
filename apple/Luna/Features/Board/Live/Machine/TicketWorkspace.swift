@@ -53,8 +53,9 @@ final class TicketWorkspace {
 
     init(id: UUID, source: any MachineTicketsSource, verbs: TicketVerbs, detail: TicketDetail? = nil, diff: TicketDiff? = nil, packs: [TicketPack] = [], engines: [TicketEngine] = [],
          drawsJourney: Bool = true, stages: TaskTimeline? = nil, everything: TaskTimeline? = nil, pr: TaskPrRead? = nil,
-         artifacts: TicketArtifacts = .shared) {
+         artifacts: TicketArtifacts = .shared, picked: TicketSection? = nil) {
         self.artifacts = artifacts
+        self.picked = picked
         self.id = id
         self.drawsJourney = drawsJourney
         timelineMode = drawsJourney ? .everything : .stages

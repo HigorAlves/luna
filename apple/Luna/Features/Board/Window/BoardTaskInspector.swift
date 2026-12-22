@@ -1,3 +1,4 @@
+import LunaMachine
 import SwiftUI
 
 /// A ticket beside the board, as the Luna UI Study's TaskInspector draws it: a ticket of the machine's, nothing else.
@@ -6,7 +7,7 @@ struct BoardTaskInspector: View {
     let onOpenSession: (UUID) -> Void
     let onClose: () -> Void
     /// Opens the ticket's full page.
-    var onOpenPage: (() -> Void)? = nil
+    var onOpenPage: ((TicketSection?) -> Void)? = nil
     @Environment(BoardStore.self) private var store
 
     var body: some View {

@@ -974,7 +974,7 @@ struct BoardView: View {
     /// The ticket's full page, in place of the board (⌘↩, the inspector, the card's menu).
     func openPage(_ id: UUID) {
         selectedTask = nil
-        nav.pageTask = id
+        nav.openPage(id)
     }
 
     func openSession(_ t: BoardTask) {

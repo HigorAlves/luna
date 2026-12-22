@@ -18,7 +18,7 @@ struct TicketPage: View {
     @State var desk = KeyDesk()
     /// Beside the board: one column, no rail.
     var compact = false
-    var onOpenPage: (() -> Void)? = nil
+    var onOpenPage: ((TicketSection?) -> Void)? = nil
     @State private var editRequest = 0
     /// The edit key pressed off the Detail tab: the description opens once Detail is on screen.
     @State private var pendingEdit = false
@@ -141,7 +141,7 @@ struct TicketPage: View {
                             if let card = TaskRunWords.card(ticket, workspace.detail, now: Date()), !ticket.waitingOnYou {
                                 TaskRunStripLine(card: card, live: runs.liveSession(for: task).map { live in { onOpenSession(live.id) } })
                             } else if workspace.status.waits || offline != nil {
-                                TaskWaitingStrip(text: offline ?? workspace.status.text, offline: offline != nil, onOpen: onOpenPage)
+                                TaskWaitingStrip(text: offline ?? workspace.status.text, offline: offline != nil, onOpen: onOpenPage.map { open in { open(nil) } })
                             }
                             if let activity = TaskRunWords.activity(ticket) { TaskActivityLine(activity: activity) }
                         }
@@ -222,7 +222,7 @@ struct TicketPage: View {
                 Text(p.0).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
-            if let onOpenPage { Button { onOpenPage() } label: { Text("Open full page ⤢") }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(SettingsTheme.accent).help("Open full page (↩)") }
+            if let onOpenPage { Button { onOpenPage(nil) } label: { Text("Open full page ⤢") }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(SettingsTheme.accent).help("Open full page (↩)") }
             InspectorIconButton(symbol: "xmark", help: "Close (esc)", action: onBack)
         }
         .frame(height: 22)
@@ -324,7 +324,7 @@ struct TicketPage: View {
             case .activity: TaskActivityList(timeline: workspace.journey, problem: workspace.timelineProblem).padding(.horizontal, 8)
             case .runs: TicketRunsView(runs: workspace.detail?.runs ?? [], row: workspace.row) { workspace.row = $0 }
             case .diff: TicketDiffView(diff: workspace.diff, patch: workspace.patch, file: workspace.file) { workspace.show(file: $0) }
-            case .timeline: TaskInspectorTimeline(timeline: workspace.timeline, view: Bindable(workspace).timelineMode, problem: workspace.timelineProblem, onOpenPage: onOpenPage)
+            case .timeline: TaskInspectorTimeline(timeline: workspace.timeline, view: Bindable(workspace).timelineMode, problem: workspace.timelineProblem, onOpenPage: onOpenPage.map { open in { open(nil) } })
             default: EmptyView()
             }
         }
