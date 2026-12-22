@@ -309,6 +309,29 @@ describe("the entries of a journey", () => {
     expect(order.indexOf("waiting_on_you")).toBe(order.indexOf("question_asked") + 1);
   });
 
+  it("word the machine's notes, steps and blocked calls, and leave out its internal records", () => {
+    const w = world();
+    w.events.push(
+      event(t(1511), "stage.note", { note: 'fixed and pushed c267da3: 2 requests of one review: api/x.py: <!-- bot:v1 --> **<picture><img src="https://x/y.png"></picture> Major**', stage: "awaiting_ship" }),
+      event(t(1512), "stage.note", { note: "waiting: CI is pending", stage: "awaiting_ship" }),
+      event(t(1513), "stage.note", { note: "waiting: CI is pending", stage: "awaiting_ship" }),
+      event(t(1514), "stage.step", { label: "Wire the retry store", n: 3, of: 5 }),
+      event(t(1515), "sandbox.egress_blocked", { host: "pypi.org", port: 443, count: 2 }),
+      event(t(1516), "decision.truth", { pack: "verify", recordId: "r9" }),
+      event(t(1516, 10), "ship.event", { kind: "ci", class: "noise" }),
+      event(t(1517), "stage.activity", { label: "Fixing 2 review comments" }),
+      event(t(1517, 10), "ship.ready", {}),
+    );
+    const late = all(journeyOf(w)).filter((e) => e.at >= t(1511).toISOString());
+    expect(late.map((e) => [e.kind, e.text, e.tone])).toEqual([
+      ["phase", "Fixed and pushed c267da3: 2 requests of one review: api/x.py: Major", "normal"],
+      ["other", "Waiting: CI is pending", "waiting"],
+      ["phase", "Step 3 of 5: Wire the retry store", "normal"],
+      ["other", "Blocked 2 network calls to pypi.org:443", "normal"],
+      ["other", "The pull request is ready to merge", "normal"],
+    ]);
+  });
+
   it("keep an open wait counting to now, and a failed run's error as the quote", () => {
     const w = world();
     w.events.push(event(t(1512), "stage.finished", { stage: "implementing", status: "failed", outcome: "fail", error: "the container never started" }, "r2"));
