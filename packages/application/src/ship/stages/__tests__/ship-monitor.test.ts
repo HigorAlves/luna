@@ -657,7 +657,7 @@ describe("decision truth at the merge", () => {
 });
 
 /** The loop's world: a worktree whose head moves when addressing "commits", decisions by table, and every sub-run recorded. */
-function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; confidence?: number; confidences?: Record<string, number>; addressed?: Record<string, unknown>; checks?: object; ciVerdict?: Record<string, unknown>; ciEscalated?: Record<string, unknown>; replyConfidence?: number; read?: Record<string, unknown>; changedFiles?: string; numstat?: string } = {}) {
+function loopWorld(over: { fresh?: boolean; heads?: string[]; choices?: Record<string, string>; confidence?: number; confidences?: Record<string, number>; addressed?: Record<string, unknown>; checks?: object; ciVerdict?: Record<string, unknown>; ciEscalated?: Record<string, unknown>; replyConfidence?: number; read?: Record<string, unknown>; changedFiles?: string; numstat?: string } = {}) {
   const NEW = "e".repeat(40);
   let head = HEAD;
   const git: string[][] = [];
@@ -683,7 +683,7 @@ function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; co
   const runPack = vi.fn(async (pack: string, _context: unknown, _extra: unknown) => {
     if (pack === "pr_reply") return { outcome: "pass" as const, detail: { answer: { reply: "See scenario 1.", resolves: true, confidence: over.replyConfidence ?? 0.9, ...over.read } } };
     if (pack === "addressing") {
-      head = NEW;
+      head = over.heads?.shift() ?? NEW;
       return { outcome: "pass" as const, detail: over.addressed ?? { answer: { kind: "done", summary: "renamed x", replies: [{ threadId: "T1", body: "Renamed.", resolve: true }] } } };
     }
     if (pack === "ci_watch" && over.ciEscalated) return { outcome: "escalated" as const, detail: over.ciEscalated };
@@ -707,6 +707,9 @@ function loopWorld(over: { fresh?: boolean; choices?: Record<string, string>; co
 }
 
 /** The policy with some of the ship section's settings changed. */
+/** The head the fake's first addressing turn leaves, as `loopWorld` names it. */
+const world0 = () => "e".repeat(40);
+
 const shipSettings = (over: Partial<typeof FACTORY_DEFAULTS.ship>) => ({ factory: { ...FACTORY_DEFAULTS, ship: { ...FACTORY_DEFAULTS.ship, ...over } } });
 
 const ACTIVITY_AT = "2026-11-04T12:01:00Z";
@@ -1270,6 +1273,41 @@ describe("the watch's stops follow the escalation contract", () => {
     expect(result).toMatchObject({ outcome: "escalated", detail: { fault: "harness", reason: expect.stringContaining("a review event could not be handled") } });
     expect(detailOf(result).reason).not.toMatch(/<!channel>|ghp_/);
     expect((await loadCursor(stateDir, "t1"))!.seen).toEqual(["review_comment:1"]);
+  });
+
+  describe("a fix whose checks failed gets one more turn with the failure", () => {
+    const FIXED = "a".repeat(40);
+    const red = { outcome: "fail", detail: { failed: [{ name: "ruff format" }], findings: [{ title: "ruff format failed", body: "Would reformat: tests/test_export.py" }] } };
+
+    it("pushes the second turn's commit when the checks then pass, in the same fix round", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, heads: [world0(), FIXED] });
+      world.checks.mockResolvedValueOnce(red as never);
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "pass" });
+      const turns = world.runPack.mock.calls.filter((c) => c[0] === "addressing");
+      expect(turns).toHaveLength(2);
+      expect(turns[1]![2]).toMatchObject({ threads: { threads: [{ id: "checks", comments: [{ body: expect.stringContaining("Would reformat: tests/test_export.py") }] }] } });
+      expect(world.checks).toHaveBeenCalledTimes(2);
+      expect(world.pushes()).toHaveLength(1);
+      const cursor = (await loadCursor(stateDir, "t1"))!;
+      expect(cursor.published?.sha).toBe(FIXED);
+      expect(cursor.fixRounds).toBe(1);
+    });
+
+    it("stops for a person when the checks fail again, naming the check", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, heads: [world0(), FIXED], checks: red });
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("the checks failed after the fix: ruff format failed"), options: [expect.stringContaining("ruff format"), expect.any(String)] } });
+      expect(world.checks).toHaveBeenCalledTimes(2);
+      expect(world.pushes()).toEqual([]);
+    });
+
+    it("stops with the first failure, and runs no checks again, when the second turn commits nothing", async () => {
+      const world = loopWorld({ choices: { comment_intent: "change_request" }, checks: red });
+      const { run } = review(world);
+      expect(await run()).toMatchObject({ outcome: "escalated", detail: { reason: expect.stringContaining("ruff format failed") } });
+      expect(world.checks).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("a fix whose checks failed says whose problem it is and the failing line, resets, and pushes and posts nothing", async () => {
