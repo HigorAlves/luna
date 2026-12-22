@@ -44,6 +44,7 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 - `DayPlanner.swift`
 - `Rituals.swift` — the rituals' decisions, pure: steps, the buddy's lines, the hour's ritual and prompt, the week's load
 - `TimeInsights.swift` — Usage's Time card
+- `TicketGlance.swift` — the ticket sidebar's words, pure: the one card, the stage strip, the rows that are true, the properties, the activity
 - `TicketParts.swift` — a split ticket's parts, pure: in part order, each with its repository, state, PR and the parts it waits for
 - `TodayPlan.swift` — Today's decisions, pure: the week, Not planned by stage, now · later · earlier · no time, the band's lines
 

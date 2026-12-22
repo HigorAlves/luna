@@ -10,14 +10,9 @@ struct TaskActivityList: View {
     let timeline: TaskTimeline?
     var problem: String?
 
-    /// Every entry of every stage but the waiting bands (the Timeline draws those), newest first.
-    nonisolated static func entries(_ timeline: TaskTimeline) -> [TaskTimeline.Entry] {
-        timeline.stages.flatMap(\.entries).filter { $0.kind != .waitingOnYou && $0.kind != .waitingForStart }.sorted { $0.at > $1.at }
-    }
-
     var body: some View {
         if let timeline {
-            let entries = Self.entries(timeline)
+            let entries = TicketGlance.entries(timeline)
             if entries.isEmpty { TicketNote("Nothing yet.") } else {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(entries) { entry in

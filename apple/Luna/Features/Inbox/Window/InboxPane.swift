@@ -312,7 +312,7 @@ struct InboxPaneView: View {
     /// Three lines; a read that failed or came back empty is one small line of its own, never the error's text.
     @ViewBuilder private var activity: some View {
         if let timeline = workspace?.journey, workspace?.timelineProblem == nil {
-            let entries = Array(TaskActivityList.entries(timeline).prefix(3))
+            let entries = Array(TicketGlance.entries(timeline).prefix(3))
             if entries.isEmpty { quiet("No activity yet.") } else {
                 ForEach(entries) { e in
                     HStack(alignment: .top, spacing: 8) {
