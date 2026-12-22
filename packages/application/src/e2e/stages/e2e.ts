@@ -258,6 +258,25 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
           };
         }
       }
+      // With no browser scenario, an empty partial or fail gives Build no failed scenario to fix, so a person decides. Their approval holds for that head only.
+      if (scenarios.length === 0 && r.outcome === "fail" && (d?.verdict === "partial" || d?.verdict === "fail") && (d.criteria ?? []).length === 0) {
+        const head = worktree ? await (deps.headCommit ?? ((path: string) => deps.git.headCommit(path)))(worktree).catch(() => null) : null;
+        const answer = context.approvals.findLast((a) => a.kind === "escalated");
+        if (head && answer?.decision === "approved" && answer.requested.emptyRunAt === head) {
+          return { ...r, outcome: "pass", detail: { ...r.detail, note: `a person approved a browser run that graded nothing at ${head.slice(0, 7)}` } };
+        }
+        return {
+          ...r,
+          outcome: "escalated",
+          detail: {
+            ...r.detail,
+            escalation: "other",
+            ...(head ? { emptyRunAt: head } : {}),
+            reason: `the e2e agent answered ${d.verdict} with no scenario row, and the plan has no browser scenario, so Build has nothing to fix: ${typeof d.summary === "string" ? d.summary : ""}`.trim(),
+            options: ["check the changed page by hand and approve", "retry the task"],
+          },
+        };
+      }
       if (scenarios.length === 0 || d?.skipped === true || (r.outcome !== "pass" && r.outcome !== "fail")) return r;
       const rows = manifestRows(scenarios, d?.criteria ?? [], typeof d?.summary === "string" ? d.summary : "");
       for (const row of rows) row.artifacts = await boundedArtifacts(row.artifacts, qaDir);

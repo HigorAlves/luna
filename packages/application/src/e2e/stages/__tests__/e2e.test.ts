@@ -229,6 +229,33 @@ describe("e2eRunner", () => {
     expect(result.detail).toMatchObject({ skipped: true });
   });
 
+  describe("a browser run that graded nothing, with no browser scenario", () => {
+    const head = "a".repeat(40);
+    const empty = (verdict: string) => packReturning(answered({ verdict, summary: "drove nothing", criteria: [] }));
+
+    it.each(["partial", "fail"])("asks a person, not Build, on %s: Build has no failed scenario to fix", async (verdict) => {
+      const result = await e2eRunner({ ...ports, runPack: empty(verdict), detectWeb: async () => true, headCommit: async () => head })(context());
+      expect(result.outcome).toBe("escalated");
+      expect(result.detail).toMatchObject({ step: "e2e", escalation: "other", emptyRunAt: head, reason: expect.stringContaining("no browser scenario") });
+      expect(result.detail?.options).toEqual([expect.any(String), expect.any(String)]);
+    });
+
+    it("takes a person's approval of that stop as a pass at the same head, and asks again at a new head", async () => {
+      const ctx = { ...context(), approvals: [{ kind: "escalated", decision: "approved", requested: { emptyRunAt: head } }] } as unknown as StageContext;
+      const same = await e2eRunner({ ...ports, runPack: empty("partial"), detectWeb: async () => true, headCommit: async () => head })(ctx);
+      expect(same.outcome).toBe("pass");
+      expect(same.detail?.note).toEqual(expect.stringContaining("a person approved"));
+      const moved = await e2eRunner({ ...ports, runPack: empty("partial"), detectWeb: async () => true, headCommit: async () => "b".repeat(40) })(ctx);
+      expect(moved.outcome).toBe("escalated");
+    });
+
+    it("keeps a failed row as a fail for Build", async () => {
+      const runPack = packReturning(answered({ verdict: "partial", summary: "s", criteria: [{ text: "modal opens", result: "fail", evidence: [] }] }));
+      const result = await e2eRunner({ ...ports, runPack, detectWeb: async () => true, headCommit: async () => head })(context());
+      expect(result.outcome).toBe("fail");
+    });
+  });
+
   it("keeps a pack failure as is, with the step recorded", async () => {
     const runPack = packReturning({ outcome: "fail", detail: { error: "timed out" } });
     const result = await e2eRunner({ ...ports, runPack, detectWeb: async () => true })(context());
