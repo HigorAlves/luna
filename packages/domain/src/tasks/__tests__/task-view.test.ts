@@ -1,4 +1,4 @@
-import type { TaskReports } from "@hardness/contracts";
+import { CASE_TITLE_MAX, type TaskReports } from "@hardness/contracts";
 import { describe, expect, it } from "vitest";
 
 import { type CardInput, cardFactsOf, criteriaStatusOf, enginesViewOf, planViewOf, questionsViewOf, testsViewOf } from "../task-view.ts";
@@ -108,6 +108,16 @@ describe("a task's tests", () => {
     expect(tests.coverage).toEqual({ added: 10, covered: 8, files: [{ path: "HookServer.swift", added: 10, covered: 8 }] });
     expect(tests.mutation).toEqual({ score: 0.7, min: 0.6 });
     expect(tests.cases[0]!.artifacts).toEqual(["stop.png"]);
+  });
+
+  it("match a verdict whose title copies a cut case title in full, as Verify stored it before it named cases", () => {
+    const then = "A stacked ticket that moves onto its parent's new commits keeps its own commits, and Deliver pushes its branch with a lease on the last push";
+    const cut = then.slice(0, CASE_TITLE_MAX);
+    const approvals = [gate("awaiting_approval", { ...planRequested, cases: [{ title: cut, criterion: "SessionEnd releases the hook", id: "S1" }] }, { decision: "approved" })];
+    const tests = testsViewOf(approvals, [run("verifying", { cases: [{ title: then, ok: true }] })], null);
+    expect(then.length).toBeGreaterThan(CASE_TITLE_MAX);
+    expect(tests.cases.map((c) => [c.title, c.verdict])).toEqual([[cut, "pass"]]);
+    expect(criteriaStatusOf({ criteria: [] }, approvals, tests).find((c) => c.text === "SessionEnd releases the hook")?.verdict).toBe("pass");
   });
 
   it("are empty, not null, for a task with no cases", () => {
