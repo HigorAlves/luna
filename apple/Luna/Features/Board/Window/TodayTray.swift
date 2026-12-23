@@ -43,8 +43,8 @@ struct TodayTray: View {
     @State private var targeted = false
     @FocusState private var addFocused: Bool
 
-    private static let cell: CGFloat = 218
-    private static let gap: CGFloat = 6
+    nonisolated private static let cell: CGFloat = 218
+    nonisolated private static let gap: CGFloat = 6
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -171,10 +171,23 @@ struct TodayTray: View {
         }
     }
 
-    private var columns: Int { max(1, Int((width - 32 + Self.gap) / (Self.cell + Self.gap))) }
+    nonisolated static func columns(width: CGFloat) -> Int { max(1, Int((width - 32 + gap) / (cell + gap))) }
+
+    /// Two rows of cards, until Show all.
+    nonisolated static func shown(_ cards: [BoardTask], columns: Int, showAll: Bool) -> [BoardTask] {
+        showAll ? cards : Array(cards.prefix(columns * 2))
+    }
+
+    /// The tray's toggle: nil when every card already fits in two rows.
+    nonisolated static func showAllWords(count: Int, columns: Int, showAll: Bool) -> String? {
+        guard count > columns * 2 else { return nil }
+        return showAll ? "Show fewer" : "Show all (\(count))"
+    }
+
+    private var columns: Int { Self.columns(width: width) }
 
     private var grid: some View {
-        let shown = showAll ? cards : Array(cards.prefix(columns * 2))
+        let shown = Self.shown(cards, columns: columns, showAll: showAll)
         let cells = LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cell), spacing: Self.gap, alignment: .top)], alignment: .leading, spacing: Self.gap) {
             if reading {
                 skeleton
@@ -191,9 +204,9 @@ struct TodayTray: View {
             } else {
                 cells
             }
-            if !reading, cards.count > columns * 2 {
+            if !reading, let words = Self.showAllWords(count: cards.count, columns: columns, showAll: showAll) {
                 Button { withAnimation(Motion.select(reduceMotion)) { showAll.toggle() } } label: {
-                    Text(showAll ? "Show fewer" : "Show all (\(cards.count))").font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
+                    Text(words).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
                         .padding(.vertical, 2).contentShape(.rect)
                 }
                 .buttonStyle(.plain)

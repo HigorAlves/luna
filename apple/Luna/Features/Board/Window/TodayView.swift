@@ -62,10 +62,12 @@ struct TodayView<Timeline: View>: View {
     nonisolated static var notPlannedWidth: CGFloat { TodayNotPlanned.width }
 
     /// The options fold it, or the inspector does until the user opens it by hand.
-    private var folded: Bool {
+    nonisolated static func isFolded(_ options: TodayViewOptions, inspectorOpen: Bool, openedByHand: Bool) -> Bool {
         if openedByHand { return false }
         return options.notPlanned == .fold || inspectorOpen
     }
+
+    private var folded: Bool { Self.isFolded(options, inspectorOpen: inspectorOpen, openedByHand: openedByHand) }
 
     var body: some View {
         let week = TodayPlan.week(of: day)

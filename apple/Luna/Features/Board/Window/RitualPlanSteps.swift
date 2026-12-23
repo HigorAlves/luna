@@ -360,25 +360,49 @@ struct RitualPlanStep: View {
         Binding(get: { menuRow == id }, set: { menuRow = $0 ? id : nil })
     }
 
-    private func handle(_ key: RitualRowKey) {
-        guard let id = focusedRow else { return }
-        if key == .move { menuRow = id; return }
+    /// What a key does to the focused row.
+    enum RowEffect: Equatable {
+        case openMenu(String)
+        case moveToDay(BoardTask)
+        /// Fit the day's default: the Move menu's first day.
+        case moveToFirstTarget(BoardTask)
+        case add(BoardTask)
+        case moveOff(BoardTask)
+        case estimate(BoardTask, Int)
+    }
+
+    nonisolated static func effect(of key: RitualRowKey, on id: String, step: Int, ctx: RitualContext) -> RowEffect? {
+        if key == .move { return .openMenu(id) }
+        let tasks = dayTasks(ctx)
         switch step {
         case 0:
-            if key == .primary, let t = lookBack.carried.first(where: { $0.id == id })?.task, t.day != day { move([t.id], to: day) }
+            if key == .primary, let t = lookBack(ctx).carried.first(where: { $0.id == id })?.task, t.day != ctx.today { return .moveToDay(t) }
         case 1:
             switch key {
             case .today:
-                if let t = TodayPlan.sections(board).flatMap(\.tasks).first(where: { Self.wire($0) == id }) { add(t) }
+                if let t = TodayPlan.sections(ctx.board).flatMap(\.tasks).first(where: { wire($0) == id }) { return .add(t) }
             case .off:
-                if let t = tasks.first(where: { Self.wire($0) == id }) { move([t.id], to: nil) }
+                if let t = tasks.first(where: { wire($0) == id }) { return .moveOff(t) }
             case .estimate(let m):
-                if let t = tasks.first(where: { Self.wire($0) == id }), !t.isDone { estimate(t, m) }
+                if let t = tasks.first(where: { wire($0) == id }), !t.isDone { return .estimate(t, m) }
             default: break
             }
         case 2:
-            if key == .primary, let t = tasks.first(where: { Self.wire($0) == id }) { move([t.id], to: targets.first?.day) }
+            if key == .primary, let t = tasks.first(where: { wire($0) == id }) { return .moveToFirstTarget(t) }
         default: break
+        }
+        return nil
+    }
+
+    private func handle(_ key: RitualRowKey) {
+        guard let id = focusedRow, let effect = Self.effect(of: key, on: id, step: step, ctx: ctx) else { return }
+        switch effect {
+        case .openMenu(let row): menuRow = row
+        case .moveToDay(let t): move([t.id], to: day)
+        case .moveToFirstTarget(let t): move([t.id], to: targets.first?.day)
+        case .add(let t): add(t)
+        case .moveOff(let t): move([t.id], to: nil)
+        case .estimate(let t, let m): estimate(t, m)
         }
     }
 

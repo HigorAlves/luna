@@ -95,6 +95,22 @@ struct TimeboxRail: View {
         return parts.joined(separator: " · ")
     }
 
+    /// Rows a block has room for under its key row (17 pt; each extra row is 19 pt with its gap).
+    nonisolated static func extraRows(minutes: Int) -> Int {
+        let height = max(20, CGFloat(minutes) / 60 * hourHeight - 2)
+        return height < 28 ? 0 : max(0, Int((height - 22) / 19))
+    }
+
+    /// The drop lands clear of every busy span.
+    nonisolated static func fits(start: Int, minutes: Int, busy: [TodayPlan.Span]) -> Bool {
+        !busy.contains { $0.start < start + minutes && $0.end > start }
+    }
+
+    /// The drop preview's words: its times, and " · fits" when it lands clear.
+    nonisolated static func previewWords(start: Int, minutes: Int, fits: Bool) -> String {
+        previewLabel(start: start, minutes: minutes) + (fits ? " · fits" : "")
+    }
+
     /// The preview's words: "14:15 – 15:00 · 45m".
     nonisolated static func previewLabel(start: Int, minutes: Int) -> String {
         let end = start + minutes
@@ -354,11 +370,11 @@ struct TimeboxRail: View {
     /// the times it will take, and the start in the gutter.
     private func dropPreview(at start: Int, width: CGFloat, dayStart: Int, busy: [TodayPlan.Span]) -> some View {
         let minutes = dropLength
-        let fits = !busy.contains { $0.start < start + minutes && $0.end > start }
+        let fits = Self.fits(start: start, minutes: minutes, busy: busy)
         let height = max(22, CGFloat(minutes) / 60 * Self.hourHeight - 2)
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.previewLabel(start: start, minutes: minutes) + (fits ? " · fits" : ""))
+                Text(Self.previewWords(start: start, minutes: minutes, fits: fits))
                     .font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(SettingsTheme.accent).lineLimit(1)
                 if let t = dragging, height >= 36 {
                     Text(t.title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(height >= 56 ? 2 : 1)
@@ -535,8 +551,7 @@ struct TimeboxRail: View {
         let end = start + minutes
         let height = max(20, CGFloat(minutes) / 60 * Self.hourHeight - 2)
         let short = height < 28
-        // The key row is 17 pt; each extra row is 19 pt with its gap.
-        let room = short ? 0 : max(0, Int((height - 22) / 19))
+        let room = Self.extraRows(minutes: minutes)
         let isNow = isToday && !t.isDone && (nowM.map { $0 >= start && $0 < end } ?? false)
         let focused = (t.focusLog[day] ?? 0) / 60
         let range = "\(TodayPlan.clock(start)) – \(TodayPlan.clock(end))"

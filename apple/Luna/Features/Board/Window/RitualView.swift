@@ -159,11 +159,22 @@ struct RitualView<Timeline: View>: View {
         return f.string(from: date)
     }
 
+    struct Pill: Equatable { let passed: Bool; let skipped: Bool; let title: String }
+
+    /// A step's pill in the band: a Fit the day that was skipped reads as passed, with what it found.
+    nonisolated static func pill(_ i: Int, named name: String, step: Int, ritual: BoardNavigator.Ritual,
+                                 skipsFit: Bool, load: TodayPlan.Load) -> Pill {
+        let passed = i < step
+        let skipped = passed && ritual == .planning && i == 2 && skipsFit
+        return Pill(passed: passed, skipped: skipped, title: skipped ? "\(name) · \(Rituals.fitsWords(load))" : name)
+    }
+
     private var stepper: some View {
         HStack(spacing: 4) {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, name in
-                let passed = i < step
-                let skipped = passed && ritual == .planning && i == 2 && skipsFit
+                let pill = Self.pill(i, named: name, step: step, ritual: ritual, skipsFit: skipsFit, load: load)
+                let passed = pill.passed
+                let skipped = pill.skipped
                 Button { if passed { go(i) } } label: {
                     HStack(spacing: 6) {
                         ZStack {
@@ -177,7 +188,7 @@ struct RitualView<Timeline: View>: View {
                             }
                         }
                         .frame(width: 17, height: 17)
-                        Text(skipped ? "\(name) · \(Rituals.fitsWords(load))" : name)
+                        Text(pill.title)
                             .font(.system(size: 12, weight: i == step ? .semibold : .regular)).lineLimit(1)
                             .foregroundStyle(i == step ? AnyShapeStyle(SettingsTheme.accent) : AnyShapeStyle(.secondary))
                     }
@@ -263,12 +274,15 @@ struct RitualView<Timeline: View>: View {
     }
 
     /// The last step's button: the ritual done for its day. Start the day offers the first block's Focus in the notch.
-    private func finish() {
+    private func finish() { Self.finish(ritual, board: board, today: today, minute: minuteNow, store: store, nav: nav) }
+
+    @MainActor static func finish(_ ritual: BoardNavigator.Ritual, board: Board, today: String, minute: Int,
+                                  store: BoardStore, nav: BoardNavigator) {
         switch ritual {
         case .planning:
             store.markPlanned(on: today)
             // Only on the day itself: a block of a day that has turned is not up next.
-            if today == store.today, let first = Rituals.firstBlock(board, today: today, minute: minuteNow) {
+            if today == store.today, let first = Rituals.firstBlock(board, today: today, minute: minute) {
                 let end = TodayPlan.end(first, snap: board.settings.snapMinutes).map { TodayPlan.date(minute: $0, of: Date()) }
                 nav.say(PlanNudge(kind: .timebox, text: "First up: \(first.title).",
                                   detail: TodayPlan.timeRange(first, on: today, snap: board.settings.snapMinutes), taskId: first.id,

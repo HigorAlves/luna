@@ -66,7 +66,12 @@ struct TodayDayBar: View {
         .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
-    private func isTarget(_ d: String) -> Bool { dragging && d > today && !TodayPlan.isWeekend(d) }
+    /// While a card is dragged, the days after today take it, except weekends.
+    nonisolated static func isTarget(_ d: String, today: String, dragging: Bool) -> Bool {
+        dragging && d > today && !TodayPlan.isWeekend(d)
+    }
+
+    private func isTarget(_ d: String) -> Bool { Self.isTarget(d, today: today, dragging: dragging) }
 
     private func cell(_ d: String) -> some View {
         let on = d == day
@@ -169,8 +174,11 @@ struct TodayLoadBar: View {
         .fixedSize()
     }
 
+    nonisolated static func accessibilityWords(_ load: TodayPlan.Load) -> String {
+        "\(BoardLogic.duration(minutes: load.total)) of \(BoardLogic.duration(minutes: load.workday))"
+    }
+
     private var bar: some View {
-        let dur = BoardLogic.duration(minutes:)
         let scale = CGFloat(max(load.total, load.workday, 1))
         // Over is the end of the total, so the meetings and tasks fill what is left of the workday.
         let within = load.total - load.over
@@ -188,7 +196,7 @@ struct TodayLoadBar: View {
         .background(Color.primary.opacity(0.08))
         .clipShape(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(dur(load.total)) of \(dur(load.workday))")
+        .accessibilityLabel(Self.accessibilityWords(load))
     }
 
     private var wordsView: some View {

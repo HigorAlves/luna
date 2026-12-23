@@ -465,7 +465,7 @@ struct BoardView: View {
             // shutdown hour, or once done), a quiet button still reaches both.
             // ⌘⇧P plans the day from anywhere in the window (`AgentsView`).
             // On Today the prompt over the day carries the hour's ritual: the band keeps the quiet button.
-            if !nav.today, let r = Rituals.offered(b.settings, today: store.today, minute: TodayPlan.minute(of: Date())) {
+            if let r = Self.bandRitual(b.settings, onToday: nav.today, today: store.today, minute: TodayPlan.minute(of: Date())) {
                 Button { nav.open(r, today: store.today) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: r == .planning ? "sunrise" : "moon")
@@ -509,6 +509,17 @@ struct BoardView: View {
     @ViewBuilder private var ritualMenu: some View {
         Button("Plan the day", systemImage: "sunrise") { nav.open(.planning, today: store.today) }
         Button("Shut down the day", systemImage: "moon") { nav.open(.shutdown, today: store.today) }
+    }
+
+    /// The band's hour-fitted ritual button: on the Board tab only. Today's prompt carries it, so the band keeps the quiet one.
+    nonisolated static func bandRitual(_ s: BoardSettings, onToday: Bool, today: String, minute: Int) -> Rituals.Kind? {
+        onToday ? nil : Rituals.offered(s, today: today, minute: minute)
+    }
+
+    /// ← and → on Today: the day beside the shown one; nil is today itself.
+    nonisolated static func steppedDay(from shown: String, today: String, forward: Bool) -> String? {
+        let next = BoardLogic.day(shown, plus: forward ? 1 : -1)
+        return next == today ? nil : next
     }
 
     /// The quiet ritual button's list: both rituals, whatever the hour.
@@ -1235,8 +1246,7 @@ struct BoardView: View {
             focused = grid[p.c][min(grid[p.c].count - 1, p.r + 1)]
         case .focusLeft, .focusRight:
             if nav.today {
-                let next = BoardLogic.day(shownDay(store.today), plus: action == .focusLeft ? -1 : 1)
-                day = next == store.today ? nil : next
+                day = Self.steppedDay(from: shownDay(store.today), today: store.today, forward: action == .focusRight)
                 return
             }
             guard let p = position() else { return focusFirst() }

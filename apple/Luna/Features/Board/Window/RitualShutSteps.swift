@@ -131,7 +131,7 @@ struct RitualShutStep: View {
 
     // MARK: - What's left
 
-    private static func left(_ ctx: RitualContext) -> RitualDays.Left {
+    nonisolated private static func left(_ ctx: RitualContext) -> RitualDays.Left {
         RitualDays.left(ctx.board, day: ctx.today, running: ctx.running)
     }
 
@@ -208,12 +208,23 @@ struct RitualShutStep: View {
     }
 
     /// ↩ does the focused row's default; m, t, ⌫ and 1–4 mean nothing here (MoveControl has no way to open from outside).
+    enum RowEffect: Equatable { case openMenu(String), sendTomorrow(BoardTask) }
+
+    nonisolated static func effect(of key: RitualRowKey, on id: String, step: Int, ctx: RitualContext) -> RowEffect? {
+        guard step == 1 else { return nil }
+        if key == .move { return .openMenu(id) }
+        guard key == .primary, let t = left(ctx).left.first(where: { rowId($0) == id }) else { return nil }
+        return .sendTomorrow(t)
+    }
+
     private func act(on p: RitualKeyPress?) {
         guard let p, step == 1 else { return }
         press = nil
-        if p.key == .move, let id = focusedRow { menuRow = id; return }
-        guard p.key == .primary, let id = focusedRow else { return }
-        if let t = Self.left(ctx).left.first(where: { Self.rowId($0) == id }) { send([t], to: tomorrow) }
+        guard let id = focusedRow, let effect = Self.effect(of: p.key, on: id, step: step, ctx: ctx) else { return }
+        switch effect {
+        case .openMenu(let row): menuRow = row
+        case .sendTomorrow(let t): send([t], to: tomorrow)
+        }
     }
 
     // MARK: - Tomorrow
@@ -259,7 +270,7 @@ struct RitualShutStep: View {
                 HStack(spacing: 8) {
                     Text(step == 0 ? "Today" : "Tomorrow").font(.system(size: 12.5, weight: .semibold)).fixedSize()
                     Text(step == 2 ? TodayPlan.title(day: shown, today: "")
-                                   : "\(TodayPlan.weekday(shown, today: day)) \(TodayPlan.dayNumber(shown))")
+                                   : "\(TodayPlan.weekday(shown, today: "")) \(TodayPlan.dayNumber(shown))")
                         .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
                 }

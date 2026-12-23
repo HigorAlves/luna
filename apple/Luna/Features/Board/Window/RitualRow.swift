@@ -127,8 +127,8 @@ struct MoveControl: View {
     @State private var own = false
 
     private var open: Binding<Bool> { opened ?? $own }
-    private static let cancelId = "cancel"
-    private static let noneId = "none"
+    nonisolated private static let cancelId = "cancel"
+    nonisolated private static let noneId = "none"
 
     var body: some View {
         HStack(spacing: 0) {
@@ -160,15 +160,31 @@ struct MoveControl: View {
         .fixedSize()
     }
 
+    enum Pick: Equatable { case cancel, notPlanned, day(String) }
+
+    /// The menu's rows: each target, then Cancel… only when the machine's verbs allow it. Never Done.
+    nonisolated static func menuRows(targets: [RitualDays.MoveTarget], verbs: [BoardBulk.Verb]) -> [PopoverListRow] {
+        var rows = targets.map { PopoverListRow(id: $0.day ?? noneId, title: $0.title, detail: $0.detail) }
+        if verbs.contains(.cancel) { rows.append(PopoverListRow(id: cancelId, title: "Cancel…", caution: true)) }
+        return rows
+    }
+
+    nonisolated static func pick(_ id: String) -> Pick {
+        switch id {
+        case cancelId: .cancel
+        case noneId: .notPlanned
+        default: .day(id)
+        }
+    }
+
     private var menu: some View {
-        var rows = targets.map { PopoverListRow(id: $0.day ?? Self.noneId, title: $0.title, detail: $0.detail) }
-        if verbs.contains(.cancel) { rows.append(PopoverListRow(id: Self.cancelId, title: "Cancel…", caution: true)) }
+        let rows = Self.menuRows(targets: targets, verbs: verbs)
         return PopoverList(title: nil, rows: rows, chosen: rows.first?.id, width: 232) { id in
             open.wrappedValue = false
-            switch id {
-            case Self.cancelId: onCancel()
-            case Self.noneId: onPick(nil)
-            default: onPick(id)
+            switch Self.pick(id) {
+            case .cancel: onCancel()
+            case .notPlanned: onPick(nil)
+            case .day(let d): onPick(d)
             }
         }
     }
