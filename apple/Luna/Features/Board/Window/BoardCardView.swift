@@ -28,6 +28,8 @@ struct BoardCardView: View {
     var canStart = false
     /// Its stage, said on the card where cards are laid out by day.
     var statusColumn: BoardStage? = nil
+    /// Suggest times' start for it ("✦ 14:00"): a dashed accent chip first in the chips row.
+    var suggested: String? = nil
     let onToggleDone: () -> Void
     let onStart: () -> Void
     var onApprove: () -> Void = {}
@@ -239,7 +241,7 @@ struct BoardCardView: View {
                 if detailed, view.thumbs, !task.isDone, let evidence = task.machine?.evidence, evidence.count > 0 {
                     evidenceRow(evidence, thumbs: task.machine?.thumbs ?? [])
                 }
-                if !chips.isEmpty { chipsRow(chips) }
+                if !chips.isEmpty || suggested != nil { chipsRow(chips) }
             }
             .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, hasFooter ? 8 : 9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -323,8 +325,22 @@ struct BoardCardView: View {
 
     private func chipsRow(_ chips: [BoardCardState.Chip]) -> some View {
         WrapLayout(spacing: 4) {
+            if let suggested { suggestedChip(suggested) }
             ForEach(chips) { chip in chipView(chip) }
         }
+    }
+
+    private func suggestedChip(_ text: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        return HStack(spacing: 4) {
+            Image(systemName: "sparkles").font(.system(size: 9, weight: .semibold))
+            Text(text).font(.system(size: 10.5))
+        }
+        .monospacedDigit().lineLimit(1)
+        .foregroundStyle(SettingsTheme.accent)
+        .padding(.horizontal, 6).frame(height: 18)
+        .overlay(shape.strokeBorder(SettingsTheme.accent, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+        .help("Suggested time")
     }
 
     private func chipView(_ chip: BoardCardState.Chip) -> some View {
