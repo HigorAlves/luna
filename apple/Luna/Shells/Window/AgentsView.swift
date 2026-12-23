@@ -290,7 +290,7 @@ struct AgentsView: View {
             // measured at no width, a line a letter, and the window grows to that height whenever it is on screen.
             .frame(minWidth: Self.minSize.width - Self.sidebarWidth.max)
             .animation(Motion.select(reduceMotion), value: inspector)
-            .animation(Motion.select(reduceMotion), value: git.pick == nil)
+            .animation(Motion.select(reduceMotion), value: gitPick == nil)
             .animation(Motion.select(reduceMotion), value: jiraPick == nil)
         }
         .environment(inspectorSelection)
@@ -337,6 +337,8 @@ struct AgentsView: View {
         // Jira's inspector opens on what was picked there, as the board's does.
         .onChange(of: mode) { _, m in if m == .jira { jiraWindow.open(); inspector = jiraWindow.selected != nil } }
         .onChange(of: jiraWindow.selected) { _, s in if mode == .jira { inspector = s != nil } }
+        .onChange(of: mode) { _, m in if m == .git { inspector = git.selected != nil } }
+        .onChange(of: git.selected) { _, s in if mode == .git { inspector = s != nil } }
         .onChange(of: nav.machineAsks) { _, _ in if nav.takeMachine() { mode = .machine } }
         .onChange(of: nav.inboxAsks) { _, _ in if nav.takeInbox() { mode = .inbox } }
         // A card picked opens the side panel; nothing picked closes it.
