@@ -2,12 +2,11 @@ import SwiftUI
 import LunaDesign
 import AppKit
 
-/// The picked issue beside the list, 400 pt as the study draws it: its type
-/// and key, Open in Jira, the title, the status with priority and due (23:59
-/// in the account's zone); the ticket that carries it (its stage, what Luna
-/// the next move the mapping will make, the branch); the description with its
-/// acceptance criteria; and
-/// Unlink (or Import… and Link to a ticket…) with Comment in Jira at the foot.
+/// The picked issue beside the list, 400 pt as the study draws it: its type,
+/// key and site with Open in Jira and More; the title; the facts (status,
+/// priority, due, assignee); the sync card (Jira's status beside the ticket's,
+/// the next move); the tabs Activity, Comments and Description; and the foot
+/// with the ticket or Import, and Comment in Jira.
 struct JiraInspector: View {
     let row: JiraIssueItem
     let now: Date
@@ -15,35 +14,46 @@ struct JiraInspector: View {
     @Environment(JiraWindow.self) private var window
     @Environment(JiraStore.self) private var jira
     @Environment(BoardStore.self) private var boardStore
+    @Environment(IslandState.self) private var island
     @State private var linking = false
     @State private var linkQuery = ""
+    @State private var more = false
     @State private var failure: String?
-    /// "Show earlier" was pressed for this pick.
-    @State private var allComments = false
+    @State private var tab: Tab = .activity
 
     static let width: CGFloat = 400
 
+    private enum Tab: Hashable { case activity, comments, description }
+
+    /// What the parts of one pass share, worked out once.
+    private struct Facts {
+        let issue: JiraIssue
+        let task: BoardTask?
+        let tag: JiraTicketTag?
+        let settings: JiraProjectSettings
+        let blocked: JiraLink.Block?
+        let run: JiraRun?
+        let next: JiraNextMove?
+    }
+
     var body: some View {
-        let issue = window.issue(for: row)
-        let task = row.ticket.flatMap { boardStore.task($0.id) }
-        let projectId = task?.projectId ?? jira.project(forJiraKey: issue.projectKey)
-        let settings = projectId.map { jira.settings(for: $0) } ?? JiraProjectSettings()
-        VStack(alignment: .leading, spacing: 10) {
-            header(issue)
+        let facts = facts()
+        VStack(alignment: .leading, spacing: 0) {
+            header(facts.issue, task: facts.task)
+            syncCard(facts)
+                .padding(.horizontal, 16)
+            tabs(facts.issue)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let task, let tag = row.ticket { ticketCard(task, tag: tag, issue: issue, settings: settings) }
-                    description(issue)
-                    comments(issue)
-                }
+                tabBody(facts)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14)
             }
             .scrollIndicators(.never)
-            buttons(issue, task: task)
+            foot(facts)
         }
-        .padding(.horizontal, 14).padding(.vertical, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: row.id) {
-            allComments = false
+            tab = .activity
             await window.loadDetail(row.id)
         }
         .alert("Jira", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -51,195 +61,233 @@ struct JiraInspector: View {
         } message: { Text(failure ?? "") }
     }
 
+    private func facts() -> Facts {
+        let issue = window.issue(for: row)
+        let task = row.ticket.flatMap { boardStore.task($0.id) }
+        let projectId = task?.projectId ?? jira.project(forJiraKey: issue.projectKey)
+        let settings = projectId.map { jira.settings(for: $0) } ?? JiraProjectSettings()
+        let blocked = task?.jira?.blocked ?? issue.ticketFacts?.blocked
+        let run = JiraStory.run(of: task)
+        let next = row.ticket.flatMap {
+            JiraStory.nextMove(stage: $0.stage, run: run, refused: blocked != nil, issueStatus: issue.status, settings: settings)
+        }
+        return Facts(issue: issue, task: task, tag: row.ticket, settings: settings, blocked: blocked, run: run, next: next)
+    }
+
     // MARK: Header
 
-    private func header(_ issue: JiraIssue) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func header(_ issue: JiraIssue, task: BoardTask?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 JiraTypeTile(type: issue.issueType, size: 14)
                 Text((issue.issueType ?? "Issue") + " ·")
-                Text(issue.key).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                Text(issue.key).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.primary).textSelection(.enabled)
                 if let site = window.siteTag(of: issue) { JiraSiteTag(name: site) }
                 Spacer(minLength: 4)
-                Button { open(issue.url) } label: {
-                    HStack(spacing: 3) {
-                        Text("Open in Jira")
-                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
-                    }
-                    .foregroundStyle(SettingsTheme.accent)
+                InspectorIconButton(symbol: "arrow.up.right", help: "Open in Jira (o)") { open(issue.url) }
+                Button { more = true } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help(issue.url)
+                .help("More")
+                .accessibilityLabel("More")
+                .popover(isPresented: $more, arrowEdge: .bottom) { moreList(issue, task: task) }
             }
             .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            .frame(height: 22)
             Text(issue.summary).font(.system(size: 15, weight: .semibold)).lineSpacing(1)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                .padding(.top, 2)
-            HStack(spacing: 6) {
-                Button { window.moving = issue } label: {
-                    HStack(spacing: 3) {
-                        JiraLozengeView(status: issue.status, category: issue.statusCategory)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled((sendOff ?? issue.off["transition"]) != nil)
-                .help((sendOff ?? issue.off["transition"]).map(JiraMachineWords.off) ?? "Move it in Jira…")
-                .accessibilityLabel("Move in Jira, from \(issue.status ?? "no status")")
-                Text(JiraInbox.dueLine(priority: issue.priority, dueAt: issue.dueAt, now: now, timeZone: window.timeZone(of: issue),
-                                       city: JiraInbox.city(window.account(of: issue)?.timeZone)))
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.top, 4)
+                .padding(.top, 6).padding(.bottom, 9)
+            factChips(issue)
         }
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
     }
 
-    // MARK: The ticket
+    private func moreList(_ issue: JiraIssue, task: BoardTask?) -> some View {
+        var rows = [PopoverListRow(id: "copy", title: "Copy key")]
+        if JiraUnlink.of(task) == .unlink { rows.append(PopoverListRow(id: "unlink", title: "Unlink")) }
+        return PopoverList(title: nil, rows: rows, chosen: nil, width: 200, foot: false,
+                           onPick: { id in
+                               more = false
+                               switch id {
+                               case "copy":
+                                   NSPasteboard.general.clearContents()
+                                   NSPasteboard.general.setString(issue.key, forType: .string)
+                               case "unlink":
+                                   guard let task else { return }
+                                   runMachine { try await $0.unlink(ticket: task.id) }
+                               default: break
+                               }
+                           }) { EmptyView() }
+    }
 
-    private func ticketCard(_ task: BoardTask, tag: JiraTicketTag, issue: JiraIssue, settings: JiraProjectSettings) -> some View {
-        let next = JiraInbox.nextStep(stage: tag.stage, issueStatus: issue.status, settings: settings)
-        let branch = JiraInbox.branch(ticket: task, issue: issue, settings: settings)
-        return VStack(alignment: .leading, spacing: 6) {
-            Button { onOpenTicket(tag.id) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "rectangle.split.3x1").font(.system(size: 12.5)).foregroundStyle(SettingsTheme.accent).frame(width: 14)
-                    Text(tag.label + " · " + tag.stage.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("Open ticket").font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
+    // MARK: Facts
+
+    private func factChips(_ issue: JiraIssue) -> some View {
+        let sendOff = window.offline ?? issue.off["transition"]
+        let due = issue.dueAt.map { JiraInbox.due($0, now: now, timeZone: window.timeZone(of: issue)) }
+        let me = window.account(of: issue)
+        let assignee = issue.assignee.map { $0 == me?.displayName ? "You" : $0 }
+        return HStack(spacing: 6) {
+            Button { window.moving = issue } label: {
+                chip(trailingPadding: 5) {
+                    JiraLozengeView(status: issue.status, category: issue.statusCategory).padding(.horizontal, -2)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
                 }
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help("The board's ticket for this issue: \(task.title)")
-            if let next {
-                HStack(spacing: 6) {
-                    Image(systemName: "circle").font(.system(size: 8, weight: .semibold)).frame(width: 10)
-                    Text(next).lineLimit(1).truncationMode(.tail)
-                }
-                .font(.system(size: 11.5)).foregroundStyle(GitInk.faint)
-                .padding(.leading, 22)
-                .help("The next move the project's mapping makes in Jira")
+            .disabled(sendOff != nil)
+            .help(sendOff.map(JiraMachineWords.off) ?? "Move it in Jira (m)")
+            .accessibilityLabel("Move in Jira, from \(issue.status ?? "no status")")
+            if let priority = issue.priority?.trimmingCharacters(in: .whitespaces), !priority.isEmpty {
+                chip { Text(priority) }
             }
-            if let branch {
-                HStack(spacing: 4) {
-                    Text("Branch")
-                    Text(branch).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    if branch.contains(issue.key) { Text("· Jira files the PR under the issue").lineLimit(1) }
+            if let due {
+                chip(red: due.tone != .plain) {
+                    Image(systemName: "flag").font(.system(size: 10))
+                    Text("Due " + due.text)
                 }
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .padding(.leading, 22)
-                .help(task.branch == nil ? "The branch the project's pattern names for it, once a run makes one" : "The branch the ticket works on")
+            }
+            if let assignee {
+                chip {
+                    GitAvatar(login: assignee, mine: assignee == "You", size: 14)
+                    Text(assignee).lineLimit(1)
+                }
             }
         }
-        .inspectorCard()
     }
 
-    // MARK: Description
+    private func chip<Content: View>(red: Bool = false, trailingPadding: CGFloat = 8, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 5) { content() }
+            .font(.system(size: 11.5, weight: red ? .semibold : .regular))
+            .foregroundStyle(red ? InspectorInk.removed : Color.secondary)
+            .padding(.leading, 8).padding(.trailing, trailingPadding)
+            .frame(height: 22)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            .fixedSize()
+    }
 
-    @ViewBuilder private func description(_ issue: JiraIssue) -> some View {
-        let criteria = JiraInbox.criteria(issue.description)
-        if !criteria.body.isEmpty || !criteria.checks.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Description").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                if !criteria.body.isEmpty {
-                    // Parsed for this pass, never cached: issue text is held only while shown.
-                    MarkdownView(text: criteria.body, baseSize: 12, tint: .primary, lineSpacing: 2,
-                                 codeFill: Color.primary.opacity(0.07), streaming: true)
-                        .textSelection(.enabled)
+    // MARK: The sync card
+
+    private func syncCard(_ f: Facts) -> some View {
+        let issue = f.issue
+        let kind: JiraSyncCard.Kind = f.tag == nil ? .offBoard : (f.blocked.map(JiraSyncCard.Kind.refused) ?? .linked)
+        // The machine's raw reasons: the card words them itself.
+        let offline = window.offline
+        return JiraSyncCard(
+            kind: kind, issue: issue, tag: f.tag, run: f.run, runWords: f.task.map(JiraStory.runWords(of:)), next: f.next,
+            syncedAt: issue.ticketFacts?.syncedAt.map(Self.clock),
+            comments: f.tag == nil ? nil : JiraStory.commentsLine(f.settings),
+            branch: f.tag == nil ? nil : JiraStory.branchLine(ticket: f.task, issue: issue, settings: f.settings),
+            importing: window.importReading == issue.id,
+            importFailure: window.importFailure.flatMap { $0.id == issue.id ? $0.words : nil },
+            importOff: offline ?? issue.off["import"],
+            linkOff: offline,
+            onMove: { window.moving = issue },
+            onEditMapping: { island.openSettings(at: .projects) },
+            onImport: { Task { await window.startImport(issue) } },
+            onLink: { linking = true })
+            .popover(isPresented: $linking, arrowEdge: .top) { linkList(issue) }
+    }
+
+    nonisolated private static func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+
+    // MARK: Tabs
+
+    private func tabs(_ issue: JiraIssue) -> some View {
+        let count = issue.commentFacts?.count ?? issue.comments.count
+        return ThemedSegments(
+            segments: [ThemedSegment(id: Tab.activity, label: "Activity"),
+                       ThemedSegment(id: Tab.comments, label: count > 0 ? "Comments \(count)" : "Comments"),
+                       ThemedSegment(id: Tab.description, label: "Description")],
+            selection: $tab, labelPadding: 0, labelSize: 11.5)
+            .padding(.horizontal, 16).padding(.top, 14)
+    }
+
+    @ViewBuilder private func tabBody(_ f: Facts) -> some View {
+        let issue = f.issue
+        if let failed = window.detailFailure, failed.id == row.id {
+            Text("Couldn't read the issue: \(failed.words)").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if window.detail?.id != row.id {
+            reading(issue)
+        } else {
+            switch tab {
+            case .activity:
+                JiraActivityList(entries: JiraFeed.issueActivity(issue, next: f.next, accountId: window.account(of: issue)?.accountId, now: now))
+            case .comments:
+                JiraCommentsList(comments: issue.comments, accountId: window.account(of: issue)?.accountId,
+                                 commentOff: window.offline ?? issue.off["comment"], onComment: { window.commenting = issue })
+            case .description:
+                JiraDescriptionCard(description: issue.description)
+            }
+        }
+    }
+
+    /// Still, as every skeleton here is: the ring and the lines never move.
+    private func reading(_ issue: JiraIssue) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1.8)
+                    Circle().trim(from: 0, to: 0.7).stroke(SettingsTheme.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                if let line = criteria.line {
-                    Text(line).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(criteria.checks.enumerated()), id: \.offset) { _, c in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Image(systemName: c.done ? "checkmark.square.fill" : "square")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(c.done ? InspectorInk.added : Color.secondary)
-                                Text(c.text).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+                Text("Reading \(issue.key) from \(issue.site ?? "Jira")…").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 6)
+            ForEach([0.9, 0.7, 0.8], id: \.self) { share in
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.07)).frame(height: 10)
+                    .containerRelativeFrame(.horizontal) { width, _ in width * share }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Foot
+
+    private func foot(_ f: Facts) -> some View {
+        let issue = f.issue
+        let importOff = (window.offline ?? issue.off["import"]).map(JiraMachineWords.off)
+        let commentOff = (window.offline ?? issue.off["comment"]).map(JiraMachineWords.off)
+        return VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 8) {
+                if let tag = f.tag {
+                    Button { onOpenTicket(tag.id) } label: {
+                        HStack(spacing: 6) { Text("Open \(tag.label)").lineLimit(1); ListKeycap("t") }
                     }
-                    .font(.system(size: 12)).foregroundStyle(GitInk.strong)
-                }
-            }
-            .inspectorCard()
-        } else if let failure = window.detailFailure, failure.id == row.id {
-            Text("Couldn't read the issue: \(failure.words)").font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.horizontal, 2)
-        } else if row.ticket != nil, window.detail?.id != row.id {
-            Text("Reading the issue from Jira…").font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.horizontal, 2)
-        }
-    }
-
-    // MARK: Comments
-
-    /// The issue's comments as Jira holds them, the latest few first shown;
-    /// read with the issue when it is picked, never kept.
-    @ViewBuilder private func comments(_ issue: JiraIssue) -> some View {
-        if let title = JiraInbox.commentsTitle(issue.comments.count) {
-            let list = JiraInbox.comments(issue.comments, showAll: allComments)
-            let me = window.account(of: issue)?.accountId
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if list.earlier > 0 {
-                        Button("Show \(list.earlier) earlier") { allComments = true }
-                            .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(SettingsTheme.accent)
+                    .buttonStyle(InspectorButtonStyle(tone: f.blocked == nil ? .primary : .grey, height: 30, fullWidth: true))
+                    .help("The board's ticket for this issue")
+                } else {
+                    Button { Task { await window.startImport(issue) } } label: {
+                        HStack(spacing: 6) { Text(JiraImportWords.button).lineLimit(1); ListKeycap("↩") }
                     }
+                    .buttonStyle(InspectorButtonStyle(tone: .primary, height: 30, fullWidth: true))
+                    .disabled(window.importReading == issue.id || importOff != nil)
+                    .help(importOff ?? JiraImportWords.help)
                 }
-                .padding(.horizontal, 2).padding(.top, 4)
-                ForEach(Array(list.shown.enumerated()), id: \.offset) { _, c in
-                    JiraCommentCard(comment: c, mine: JiraInbox.isMine(c, accountId: me))
+                Button { window.commenting = issue } label: {
+                    HStack(spacing: 6) { Text("Comment in Jira…").lineLimit(1); ListKeycap("c") }
                 }
-            }
-        }
-    }
-
-    // MARK: Buttons
-
-    /// Why it isn't imported from here: what the machine says of it.
-    private func importOff(_ issue: JiraIssue) -> String? { (sendOff ?? issue.off["import"]).map(JiraMachineWords.off) }
-
-    private func buttons(_ issue: JiraIssue, task: BoardTask?) -> some View {
-        let unlink = JiraUnlink.of(task)
-        return HStack(spacing: 6) {
-            switch unlink {
-            case .none:
-                Button(JiraImportWords.button) { Task { await window.startImport(issue) } }
-                    .buttonStyle(InspectorButtonStyle(tone: .primary, height: 30))
-                    .fixedSize()
-                    .disabled(importOff(issue) != nil)
-                    .help(importOff(issue) ?? JiraImportWords.help)
-                Button { linking = true } label: { Text(unlink.title).lineLimit(1) }
-                    .buttonStyle(InspectorButtonStyle(tone: .grey, height: 30, fullWidth: true))
-                    .disabled(sendOff != nil)
-                    .help(sendOff.map(JiraMachineWords.off) ?? unlink.help)
-                    .popover(isPresented: $linking, arrowEdge: .top) { linkList(issue) }
-            case .unlink:
-                Button(unlink.title) {
-                    guard let task else { return }
-                    runMachine { try await $0.unlink(ticket: task.id) }
-                }
-                    .disabled(sendOff != nil)
-                    .buttonStyle(InspectorButtonStyle(tone: .grey, height: 30, fullWidth: true))
-                    .help(unlink.help)
-            case .branchMade:
-                Button(unlink.title) {}
-                    .buttonStyle(InspectorButtonStyle(tone: .plain, height: 30, fullWidth: true, ink: GitInk.faint))
-                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .allowsHitTesting(true)
-                    .help(unlink.help)
-                    .accessibilityHint(unlink.help)
-            }
-            Button { window.commenting = issue } label: { Text("Comment in Jira…").lineLimit(1) }
                 .buttonStyle(InspectorButtonStyle(tone: .grey, height: 30, fullWidth: true))
-                .disabled(!jira.isSetUp || (sendOff ?? issue.off["comment"]) != nil)
-                .help((sendOff ?? issue.off["comment"]).map(JiraMachineWords.off) ?? "Write on the issue in Jira; sent only when you press Comment")
+                .disabled(!jira.isSetUp || commentOff != nil)
+                .help(commentOff ?? "Write on the issue in Jira; sent only when you press Comment")
+            }
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
         }
     }
 
-    /// Why nothing can be sent now; nil when it can.
-    private var sendOff: String? { window.offline }
+    // MARK: Link
 
     /// The open tickets with no issue yet, to link this one to.
     private func linkList(_ issue: JiraIssue) -> some View {
@@ -270,31 +318,5 @@ struct JiraInspector: View {
     private func open(_ url: String) {
         guard let u = URL(string: url), !HookServer.isTestHost else { return }
         NSWorkspace.shared.open(u)
-    }
-}
-
-/// One comment as its own card: the author's initials, name and
-/// when, then the text as markdown, parsed for this pass and never cached.
-struct JiraCommentCard: View {
-    let comment: JiraComment
-    var mine = false
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            GitAvatar(login: comment.author, mine: mine, size: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(comment.author).font(.system(size: 12, weight: .semibold))
-                    if let when = JiraInbox.commentDate(comment.created) {
-                        Text(JiraInbox.when(when, now: Date())).font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                }
-                MarkdownView(text: comment.text, baseSize: 12, tint: .primary, lineSpacing: 2,
-                             codeFill: Color.primary.opacity(0.07), streaming: true)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .inspectorCard()
     }
 }
