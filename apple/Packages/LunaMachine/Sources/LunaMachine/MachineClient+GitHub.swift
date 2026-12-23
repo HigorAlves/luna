@@ -25,6 +25,8 @@ extension MachineClient {
         public static func threads(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("threads") }
         public static let open = MachinePath("github", "pr")
         public static let clone = MachinePath("github", "clone")
+        /// The person's photo, as image bytes. github.com only; a bot's login holds `[` and `]`.
+        public static func avatar(login: String) -> MachinePath { MachinePath("github", "people", login, "avatar") }
     }
 
     // MARK: Accounts
@@ -67,6 +69,15 @@ extension MachineClient {
     /// A new review thread on one line of the diff. 201; 409 `head_moved` when `commitId` is not the head.
     public func lineComment(repo: String, number: Int, _ comment: GitHubLineComment, key: String) async throws -> GitHubPosted {
         try await send("POST", GitHubPaths.threads(repo, number), body: comment, .key(key), accept: [201], wait: Self.writeTimeout)
+    }
+
+    /// The person's photo. Nil when the person has none (404 `no_avatar`) or an older machine has no such route.
+    public func githubAvatar(login: String) async throws -> Data? {
+        do {
+            return try await bytes(GitHubPaths.avatar(login: login)).0
+        } catch let error as MachineError where error.isUnsupported {
+            return nil
+        }
     }
 
     // MARK: What happened on the PRs, and one PR's story and checks
