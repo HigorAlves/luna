@@ -25,7 +25,11 @@ struct BoardView: View {
     @Environment(PomodoroEngine.self) var pomodoro
     @State var focused: UUID?
     @State private var dragging: UUID?
-    @State private var targeted: String?
+    /// Display's changes that are not saved to the view yet. They are dropped when the window closes.
+    @State var viewDraft: BoardViewDraft?
+    /// The lanes you folded, by their ids.
+    @State private var shutLanes: Set<String> = []
+    @State private var boardWidth: CGFloat = 0
     @State var quickAdd: String?
     @State var sheet: NewTaskDraft?
     @State private var showDisplay = false
@@ -72,13 +76,20 @@ struct BoardView: View {
     nonisolated static func groups(board: Board, filter: BoardLogic.Filter, waiting: Set<UUID>, running: Set<UUID>,
                                    now: Date = Date()) -> [Group] {
         let shown = BoardLogic.filtered(board.tasks, board: board, filter: filter, waiting: waiting, running: running, now: now)
+        return groups(board: board, shown: shown, reading: BoardLogic.isReading(board), now: now)
+    }
+
+    /// The columns of tasks that are already filtered.
+    nonisolated static func groups(board: Board, shown: [BoardTask], reading: Bool, now: Date = Date()) -> [Group] {
         let order = board.view.order
         switch board.view.groupBy {
         case .status:
             return BoardStage.allCases.map { st in
                 var rows = shown.filter { BoardLogic.stage(of: $0) == st }
                 if st == .done { rows = rows.filter { BoardLogic.showsInDone($0, window: board.view.doneWindow, now: now) } }
-                return Group(id: st.rawValue, stage: st, collapsed: board.collapsed.contains(st), name: st.name, symbol: st.symbol, tasks: BoardLogic.sorted(rows, by: order))
+                let folded = BoardColumns.folded(st, count: rows.count, collapsed: board.collapsed, opened: board.opened,
+                                                 empty: board.view.emptyStages, reading: reading)
+                return Group(id: st.rawValue, stage: st, collapsed: folded, name: st.name, symbol: st.symbol, tasks: BoardLogic.sorted(rows, by: order))
             }
         case .project:
             let open = shown.filter { !$0.isDone || BoardLogic.showsInDone($0, window: board.view.doneWindow, now: now) }
@@ -119,25 +130,6 @@ struct BoardView: View {
         }
     }
 
-    /// Each open column's width: an equal share of the board's width, never
-    /// under the study's 150 pt (below that the board scrolls sideways).
-    /// Folded columns are rails; 8 pt between items, 16 pt either side.
-    nonisolated static func columnWidth(available: CGFloat, open: Int, rails: Int) -> CGFloat {
-        let minimum = BoardColumnView<EmptyView>.width
-        guard open > 0 else { return minimum }
-        let gaps = CGFloat(max(0, open + rails - 1)) * 8
-        let free = available - 32 - gaps - CGFloat(rails) * BoardColumnView<EmptyView>.railWidth
-        return max(minimum, (free / CGFloat(open)).rounded(.down))
-    }
-
-    /// The header's line on the board: "13 open · 2 waiting on you · 2 agents working".
-    nonisolated static func summary(open: Int, waiting: Int, running: Int) -> String {
-        var parts = ["\(open) open"]
-        if waiting > 0 { parts.append("\(waiting) waiting on you") }
-        if running > 0 { parts.append(running == 1 ? "1 agent working" : "\(running) agents working") }
-        return parts.joined(separator: " · ")
-    }
-
     /// The band switch: Board · Today.
     static var bands: [ThemedSegment<BoardNavigator.Band>] { [ThemedSegment(id: .board, label: "Board"), ThemedSegment(id: .today, label: "Today")] }
 
@@ -161,14 +153,6 @@ struct BoardView: View {
         selection.intersection(groups.flatMap { $0.tasks.map(\.id) })
     }
 
-    /// The stages the bulk bar's Move to lists: those the machine's `moves` let at least one selected card go to.
-    nonisolated static func bulkTargets(_ ids: Set<UUID>, board: Board) -> [BoardStage] {
-        let cards = board.tasks.filter { ids.contains($0.id) }
-        return BoardStage.allCases.filter { st in
-            cards.contains { BoardLogic.stage(of: $0) != st && BoardLogic.moveRefusal($0, to: st, in: board) == nil }
-        }
-    }
-
     /// Quick add's ⇧↩: the sheet, with everything its tokens said.
     nonisolated static func quickDraft(_ title: String, board b: Board, project fallback: UUID?, day: String?) -> NewTaskDraft {
         let p = CaptureParser.parse(title, labels: b.labels.map(\.name), projects: b.projects.map(\.name))
@@ -186,8 +170,23 @@ struct BoardView: View {
                     screenProblem: board.machine?.failure, offersBoardExport: true) { connected }
     }
 
+    /// The board with the options it shows: the draft, else the saved ones. The board layout groups by stage.
+    private var shownBoard: Board {
+        var b = board
+        b.view = b.shownOptions(for: filter.view, draft: viewDraft)
+        if b.view.layout == .board { b.view.groupBy = .status }
+        return b
+    }
+
+    /// Changes what the board shows, as a draft of the view shown: Display, gs, gr, ga and :group use it.
+    func setDraft(_ change: (inout BoardViewOptions) -> Void) {
+        var options = store.board.shownOptions(for: filter.view, draft: viewDraft)
+        change(&options)
+        viewDraft = BoardViewDraft(view: filter.view, options: options)
+    }
+
     @ViewBuilder private var connected: some View {
-        let b = board
+        let b = shownBoard
         let today = store.today
         // A clock turning redraws the cards (clocks are `Date()`-derived).
         let _ = store.clockTick
@@ -211,8 +210,11 @@ struct BoardView: View {
         let needsYou = needs.count
         let shownNeedsYou = filtered && inInbox ? machineRows.count : needsYou
         let inboxTab = InboxMachine.chip(nav.inboxTab)
-        let groups = showsColumns ? Self.groups(board: b, filter: filter, waiting: waiting, running: running) : []
-        let matching = nav.ritual == nil ? BoardLogic.filtered(b.tasks, board: b, filter: filter, waiting: waiting, running: running) : []
+        let reading = BoardLogic.isReading(b)
+        // Filtered once; the look narrows it after, so the strip can count what each look would show.
+        let unlooked = nav.ritual == nil ? BoardLogic.filtered(b.tasks, board: b, filter: filter.unlooked, waiting: waiting, running: running) : []
+        let matching = filter.look.map { k in unlooked.filter { BoardAttention.kinds($0).contains(k) } } ?? unlooked
+        let groups = showsColumns ? Self.groups(board: b, shown: matching, reading: reading) : []
         let dayLine = !inboxMode && nav.ritual == nil && nav.today ? daySummary(b, matching: matching, today: today) : ""
         let shown = matching.count
         let narrows = BoardFilterBar.shows(filter)
@@ -225,26 +227,29 @@ struct BoardView: View {
             // A ritual is a mode of Today: its steps in place of the band and the columns.
             ritualView(r, b, today: today, running: running)
           } else {
-            header(b, today: today, running: running.count, waiting: waiting.count, groups: groups,
-                   matching: matching.filter { !$0.isDone }.count, dayLine: dayLine, inbox: shownNeedsYou,
-                   needsYou: needsYou)
-            if narrows {
+            header(b, today: today, groups: groups, matching: matching.filter { !$0.isDone }.count, dayLine: dayLine,
+                   inbox: shownNeedsYou, needsYou: needsYou, reading: reading)
+            if showsColumns {
+                BoardStrip(filter: $filter, board: b, counts: BoardAttention.counts(unlooked.filter { !$0.isDone }), reading: reading,
+                           waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
+            } else if narrows {
                 BoardFilterBar(filter: $filter, board: b, waiting: waiting, running: running, headerOpen: showFilter)
                 Divider()
             }
             HStack(spacing: 0) {
                 if inInbox { machineInboxView(machineRows, b, needs.facts, tab: inboxTab) }
                 else if nav.today, !inboxMode { todayView(b, matching: matching, today: today, running: running) }
+                else if !reading, b.tasks.isEmpty { emptyBoard }
                 else if b.view.layout == .list { list(groups, b) }
-                else { columns(groups, b, today: today) }
+                else { columns(groups, b, reading: reading) }
             }
             .overlay {
                 // Columns stay; the board says so once, with a way out.
                 if !inboxMode, shown == 0, narrows || !filter.query.isEmpty, !b.tasks.isEmpty { noMatch }
             }
-            if !narrows, !inboxMode, BoardLogic.hiddenLine(total: b.tasks.count, shown: shown) != nil {
-                Divider()
-                footer(b, shown: shown)
+            if showsColumns, !reading, !b.tasks.isEmpty {
+                let left = BoardLogic.hidden(b, filter: filter, shownOpen: matching.filter { !$0.isDone }.count)
+                if !left.isEmpty { footer(left, b) }
             }
           }
         }
@@ -293,7 +298,7 @@ struct BoardView: View {
     private func sheets<V: View>(_ page: V, _ m: Mode) -> some View {
         let (b, keyed, machineKeyed, registryKeys) = (m.b, m.keyed, m.machineKeyed, m.registryKeys)
         return page
-        .modifier(BoardAnswers(store: store, desk: keyed || machineKeyed ? keys : nil, onAnswered: { hasFocus = !registryKeys }))
+        .modifier(BoardAnswers(store: store, desk: keyed || machineKeyed ? keys : nil, drawsRefusal: false, onAnswered: { hasFocus = !registryKeys }))
         .sheet(item: $sheet) { d in NewTaskSheet(board: b, draft: d, onCreate: create) }
         .alert("Could not start", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorOffer = nil } })) {
             if let offer = errorOffer {
@@ -349,9 +354,9 @@ struct BoardView: View {
 
     // MARK: - Pieces
 
-    private func header(_ b: Board, today: String, running: Int, waiting: Int, groups: [Group], matching: Int, dayLine: String,
-                        inbox: Int, needsYou: Int) -> some View {
-        let open = b.tasks.filter { !$0.isDone }.count
+    private func header(_ b: Board, today: String, groups: [Group], matching: Int, dayLine: String,
+                        inbox: Int, needsYou: Int, reading: Bool) -> some View {
+        let open = BoardLogic.open(b, filter: filter)
         let filtering = filter.activeCount > 0 || !filter.query.isEmpty
         let inInbox = inboxMode
         return WindowBand {
@@ -360,8 +365,10 @@ struct BoardView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Text(inInbox ? Inbox.summary(count: inbox, of: filtering ? needsYou : nil)
                              : nav.today ? dayLine
-                             : filtering ? Self.summary(matching: matching, open: open)
-                             : Self.summary(open: open, waiting: waiting, running: running))
+                             : reading ? "Reading the board…"
+                             : filtering ? Self.summary(matching: matching, open: open.count)
+                             : BoardLogic.summary(open: open.count, working: open.filter { $0.machine?.running == true }.count,
+                                                  onYou: open.filter { BoardAttention.kinds($0).contains(.onYou) }.count))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
@@ -377,7 +384,7 @@ struct BoardView: View {
         if !inboxMode {
             ThemedSegments(segments: Self.bands, selection: Binding(get: { nav.band }, set: { nav.band = $0 }), raised: true)
                 .fixedSize()
-                .help("Board: every task by its stage (F toggles Today). Today: the days, every task on the day you put it.")
+                .help("Board · Today (\(BoardKeySurface.keycap(.byToday) ?? "")). Board: every ticket by its stage. Today: the days, every ticket on the day you put it.")
         }
         filterAndModes(b, groups: groups)
     }
@@ -419,11 +426,22 @@ struct BoardView: View {
                 }
             }
         } else {
-            ComposerChip(open: showDisplay, help: "Layout, grouping, order, what cards show", chevron: false, action: { showDisplay.toggle() }) {
-                Label("Display", systemImage: "line.3.horizontal")
+            // The saved board, not the shown one: `b` already carries the draft.
+            let shownOptions = store.board.shownOptions(for: filter.view, draft: viewDraft)
+            let saved = store.board.savedOptions(for: filter.view)
+            ComposerChip(open: showDisplay, help: "Layout, rows, order, what cards show", chevron: false, action: { showDisplay.toggle() }) {
+                HStack(spacing: 6) {
+                    Label("Display", systemImage: "line.3.horizontal")
+                    if shownOptions != saved {
+                        Circle().fill(SettingsTheme.accent).frame(width: 6, height: 6).accessibilityLabel("Changed, not saved")
+                    }
+                }
             }
             .popover(isPresented: $showDisplay, arrowEdge: .bottom) {
-                BoardDisplayMenu(view: Binding(get: { store.board.view }, set: { store.setView($0) }))
+                BoardDisplayMenu(view: Binding(get: { shownOptions }, set: { viewDraft = BoardViewDraft(view: filter.view, options: $0) }),
+                                 saved: saved, viewName: Self.title(filter: filter, board: b), sample: displaySample(b),
+                                 onReset: { viewDraft = nil },
+                                 onSave: { store.saveViewOptions(shownOptions, to: filter.view); viewDraft = nil })
             }
         }
         if b.settings.rituals, !inboxMode {
@@ -469,7 +487,7 @@ struct BoardView: View {
         }
         .buttonStyle(InspectorButtonStyle(tone: .primary))
         .keyboardShortcut("n", modifiers: .command)
-        .help("New task, into Intake (⌘N, or C on the board)")
+        .help("New ticket, into Intake (\(BoardKeySurface.keycap(.new) ?? ""))")
     }
 
     @ViewBuilder private var ritualMenu: some View {
@@ -504,19 +522,6 @@ struct BoardView: View {
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Color(hex: hex).opacity(0.18), in: Capsule())
             .foregroundStyle(Color(hex: hex))
-    }
-
-    private func column(_ g: Group, _ b: Board, today: String, width: CGFloat = BoardColumnView<EmptyView>.width) -> some View {
-        let st = g.stage!
-        return BoardColumnView(id: g.id, name: g.name, symbol: g.symbol, stage: st, collapsed: g.collapsed, tasks: g.tasks, dragLine: dragLine(for: st, b), canReorder: b.view.order.takesDrops,
-                               quickAdd: $quickAdd,
-                               onQuickAdd: { title, open in quickCreate(title, openSheet: open) },
-                               onDragStart: { dragging = $0 },
-                               onDrop: { id, before in drop(id, to: st, before: before) },
-                               onTargeted: { on in if on { targeted = g.id } else if targeted == g.id { targeted = nil } },
-                               onCollapse: { on in store.setCollapsed(.done, on) },
-                               width: width,
-                               onDropTemplate: { tpl in focused = store.use(template: tpl)?.id }) { t in card(t, b) }
     }
 
     /// The day Today shows.
@@ -615,49 +620,57 @@ struct BoardView: View {
         focused = nil; selectedTask = nil; selection = []
     }
 
-    private func columns(_ groups: [Group], _ b: Board, today: String) -> some View {
-        // Under a GeometryReader the columns' width is theirs alone: a bare
-        // horizontal ScrollView reports its content as the window's minimum.
-        GeometryReader { geo in
-        let width = Self.columnWidth(available: geo.size.width, open: groups.filter { !$0.collapsed }.count,
-                                     rails: groups.filter(\.collapsed).count)
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 8) {
-                if b.view.groupBy == .status {
-                    // Plan · Make · Ship, each over its stages; Done's rail sits in Ship.
-                    ForEach(BoardStage.Group.allCases, id: \.self) { stageGroup in
-                        VStack(alignment: .leading, spacing: 8) {
-                            groupHeader(stageGroup.label)
-                            HStack(alignment: .top, spacing: 8) {
-                                ForEach(groups.filter { $0.stage?.group == stageGroup }) { g in column(g, b, today: today, width: width) }
-                            }
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                } else {
-                    ForEach(groups) { g in
-                        BoardColumnView(id: g.id, name: g.name, symbol: g.symbol, tasks: g.tasks, dragLine: nil, canReorder: false,
-                                        quickAdd: .constant(nil), onQuickAdd: { _, _ in }, onDragStart: { _ in }, onDrop: { _, _ in false },
-                                        onTargeted: { _ in }, onCollapse: { _ in }, editable: false, width: width) { t in card(t, b) }
-                    }
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .animation(Motion.select(reduceMotion), value: Self.layoutKey(groups))
-        }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { deselect() }
+    /// What the empty page offers: a ticket, or Jira's issues.
+    private var emptyBoard: some View {
+        BoardEmptyPage(newKey: BoardKeySurface.keycap(.new),
+                       onNew: { sheet = NewTaskDraft(project: filter.project) },
+                       onImport: { nav.showJira() })
     }
 
-    private func groupHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 10, weight: .bold)).tracking(0.7).foregroundStyle(.tertiary)
-            .padding(.horizontal, 4).padding(.bottom, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1) }
-            .accessibilityAddTraits(.isHeader)
+    /// Display's preview card: the focused ticket, else the first one at work; nil leaves Display its own sample.
+    private func displaySample(_ b: Board) -> (task: BoardTask, context: BoardCardView.Context)? {
+        let pick = focused.flatMap { id in b.tasks.first { $0.id == id } } ?? b.tasks.first { $0.machine?.running == true && !$0.isDone }
+        return pick.map { ($0, BoardCardView.Context($0, in: b)) }
+    }
+
+    private func columns(_ groups: [Group], _ b: Board, reading: Bool) -> some View {
+        let cols = groups.compactMap { g in g.stage.map { BoardColumns.Column(stage: $0, count: g.tasks.count, folded: g.collapsed) } }
+        let width = BoardColumns.width(available: boardWidth, open: cols.filter { !$0.folded }.count, rails: cols.filter(\.folded).count,
+                                       size: b.view.cardSize)
+        var byStage: [BoardStage: [BoardTask]] = [:]
+        for g in groups { if let st = g.stage { byStage[st] = g.tasks } }
+        let working = byStage.mapValues { $0.filter { $0.machine?.running == true }.count }
+        var drops: [BoardStage: BoardColumns.Drop] = [:]
+        if let dragged = dragging.flatMap({ id in b.tasks.first { $0.id == id } }) {
+            for st in BoardStage.allCases { if let d = BoardColumns.drop(dragged, on: st, in: b) { drops[st] = d } }
+        }
+        return BoardGrid(columns: cols, width: width, size: b.view.cardSize, tasks: byStage,
+                         lanes: BoardLanes.lanes(groups.flatMap(\.tasks), by: b.view.rows, board: b),
+                         shutLanes: $shutLanes, reading: reading, working: working, drops: drops, canReorder: b.view.order.takesDrops,
+                         quickAdd: $quickAdd,
+                         onQuickAdd: { title, open in quickCreate(title, openSheet: open) },
+                         onNew: { sheet = NewTaskDraft(project: filter.project) },
+                         onDragStart: { dragging = $0 },
+                         onDrop: { id, stage, before in drop(id, to: stage, before: before) },
+                         onDropTemplate: { tpl in focused = store.use(template: tpl)?.id },
+                         onFold: { stage, on in store.setCollapsed(stage, on) },
+                         onSelectAll: { stage in selection.formUnion(byStage[stage]?.map(\.id) ?? []) },
+                         onShowOnly: { filter.stages = [$0.rawValue] }) { t in card(t, b) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boardWidth = $0 }
+            .animation(Motion.select(reduceMotion), value: Self.layoutKey(groups))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { deselect() }
+            // A cancelled drag has no drop: the session's end, or a pointer moving with no button down, ends it.
+            .onDragSessionUpdated { session in
+                switch session.phase {
+                case .ended, .dataTransferCompleted: dragging = nil
+                default: break
+                }
+            }
+            .onContinuousHover { phase in
+                if case .active = phase, dragging != nil, NSEvent.pressedMouseButtons == 0 { dragging = nil }
+            }
     }
 
     /// The list: each group's header over its rows. The window's own rows,
@@ -679,7 +692,6 @@ struct BoardView: View {
     }
 
     private func listRow(_ t: BoardTask, _ b: Board) -> some View {
-        let s = runs.liveSession(for: t)
         let on = selectedTask == t.id || selection.contains(t.id)
         return HStack(spacing: 8) {
             Button { store.setDone(t.id, !t.isDone) } label: {
@@ -694,11 +706,12 @@ struct BoardView: View {
             Text(t.title).font(.system(size: 12.5)).strikethrough(t.isDone).lineLimit(1)
             Spacer()
             if let time = BoardCardView.timeChip(t) { Text(time).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary) }
-            if !t.runs.isEmpty {
-                RunRing(status: s?.status)
-                Text(BoardCardView.runLine(task: t, session: s, state: runs.state(of: t))).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            if let needs = BoardCardState.needs(t) {
+                Text(needs.text).font(.system(size: 11)).foregroundStyle(Self.ink(needs.tone)).lineLimit(1)
+                Text(needs.verb).font(.system(size: 11, weight: .semibold)).foregroundStyle(SettingsTheme.accent)
+            } else if let line = BoardCardState.line(t) {
+                Text(b.view.activity ? line.text : line.short).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let pr = t.pullRequest { Text(BoardLogic.prChip(pr).text).font(.system(size: 10.5)).foregroundStyle(.secondary) }
             PriorityGlyph(priority: t.effectivePriority)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -706,19 +719,20 @@ struct BoardView: View {
         .background(on ? SettingsTheme.accentWash : focused == t.id ? Color.primary.opacity(0.05) : Color.clear,
                     in: .rect(cornerRadius: 7, style: .continuous))
         .contentShape(.rect)
+        .onTapGesture(count: 2) { openPage(t.id) }
         .onTapGesture { pick(t.id) }
         .contextMenu { cardMenu(t, b) }
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// A click on a card or a row: ⇧ or ⌘ adds it to the selection; a
-    /// second click on the open one closes it; else it is focused and opened.
+    /// A click on a card or a row: ⇧ or ⌘ adds it to the selection; else it is
+    /// focused and opened. A second click on the open one leaves it open.
     private func pick(_ id: UUID) {
         if NSEvent.modifierFlags.contains(.shift) || NSEvent.modifierFlags.contains(.command) {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else if selectedTask == id {
             selection = []
-            focused = nil; selectedTask = nil
+            focused = id
         } else {
             selection = []
             focused = id; selectedTask = id
@@ -740,27 +754,47 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 
-    private func footer(_ b: Board, shown: Int) -> some View {
-        HStack(spacing: 10) {
-            if let hidden = BoardLogic.hiddenLine(total: b.tasks.count, shown: shown) {
-                Text(hidden)
-                Button("Clear") { filter.query = "" }.buttonStyle(.link)
+    /// The study's hidline: one line for each thing that is left out, and the way to bring it back.
+    private func footer(_ left: [BoardLogic.Hidden], _ b: Board) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(left.enumerated()), id: \.offset) { _, hidden in
+                HStack(spacing: 8) {
+                    if case .paused = hidden { Image(systemName: "pause.circle").font(.system(size: 11)) }
+                    Text(BoardLogic.words(hidden)).lineLimit(1)
+                    switch hidden {
+                    case .paused:
+                        Button("Show them") { filter.projects = Set(b.projects.filter { !$0.archived }.map(\.id)) }
+                            .help("Adds every project to the Filter, the paused ones too")
+                    case .narrowed:
+                        Button("Show all") { filter = filter.cleared; filter.query = "" }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                .buttonStyle(BoardFootLinkStyle())
+                .padding(.horizontal, 16).frame(height: 26)
+                .overlay(alignment: .top) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
             }
-            Spacer()
         }
-        .font(.system(size: 11)).foregroundStyle(.secondary)
-        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
+    /// The tone's ink on a card's words: amber asks, red fails, green is ready.
+    private static func ink(_ tone: BoardCardState.Needs.Tone) -> Color {
+        Color(hex: tone == .warn ? StateInk.approval : tone == .bad ? StateInk.error : StateInk.finished)
     }
 
     private func card(_ t: BoardTask, _ b: Board) -> some View {
         let canStart = runs.canStart(t)
         return BoardCardView(task: t, context: .init(t, in: b), view: b.view, session: runs.liveSession(for: t), runState: runs.state(of: t),
-                      focused: focused == t.id, selected: selection.contains(t.id), canStart: canStart,
+                      focused: focused == t.id, selected: selection.contains(t.id), open: selectedTask == t.id,
+                      ghost: dragging == t.id, canStart: canStart,
                       statusColumn: nav.today && !inboxMode ? BoardLogic.stage(of: t) : nil,
                       onToggleDone: { store.setDone(t.id, !t.isDone) },
                       onStart: { start(t.id) }, onApprove: { store.approve(t.id) },
                       onEdit: { focused = t.id; selectedTask = t.id },
-                      onOpenSession: { openSession(t) }, onOpenPullRequest: { openPR(t) })
+                      onOpenSession: { openSession(t) }, onOpenPullRequest: { openPR(t) },
+                      onActions: { focused = t.id; keys.openMenu() })
+            .onTapGesture(count: 2) { openPage(t.id) }
             .onTapGesture { pick(t.id) }
             .contextMenu { cardMenu(t, b) }
             .matchedGeometryEffect(id: t.id, in: cards)
@@ -804,34 +838,34 @@ struct BoardView: View {
         Button("Delete", systemImage: "trash", role: .destructive) { delete([t.id]) }
     }
 
+    /// The toasts in one stack: what the store refused, the plan's undo, then the bulk bar.
     private func toasts(_ b: Board) -> some View {
-        ZStack {
-            if !selection.isEmpty { bulkBar(b) }
+        let picked = b.tasks.filter { selection.contains($0.id) }
+        let ids = picked.map(\.id)
+        return VStack(spacing: 8) {
+            BoardRefusalToast(store: store)
             if let undo = planUndo { planUndoToast(undo) }
+            if !picked.isEmpty {
+                BoardBulkBar(title: BoardBulk.title(picked), verbs: BoardBulk.verbs(picked, board: b), count: picked.count, labels: b.labels,
+                             common: Self.commonLabels(picked),
+                             onStart: { store.startAll(ids); selection = [] },
+                             onPriority: { store.setPriority($0, of: ids) },
+                             onLabel: { name in store.setLabel(name, on: !Self.commonLabels(picked).contains(name), of: ids) },
+                             onCancel: { if store.placeAll(ids, to: .done) { selection = [] } },
+                             onClear: { selection = [] })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .padding(.bottom, 44)
         .animation(Motion.pop(reduceMotion), value: selection.isEmpty)
     }
 
-    /// ⇧-clicked cards: complete, move or delete them together.
-    private func bulkBar(_ b: Board) -> some View {
-        HStack(spacing: 10) {
-            Text("\(selection.count) selected").font(.system(size: 12, weight: .semibold))
-            Button("Complete", systemImage: "checkmark.circle") { for id in selection { store.setDone(id, true) }; selection = [] }
-            // Each card goes through the gate: one it can't take stays where it is.
-            Menu {
-                ForEach(Self.bulkTargets(selection, board: b), id: \.self) { st in
-                    Button { for id in selection { store.place(id, to: st) }; selection = [] } label: { Label(st.name, systemImage: st.symbol) }
-                }
-            } label: { Label("Move to", systemImage: "arrow.right") }
-            .fixedSize()
-            Button("Delete", systemImage: "trash", role: .destructive) { delete(Array(selection)) }
-            Button { selection = [] } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Clear the selection (esc)")
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .padding(.bottom, 40)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+    /// The labels that every card has, by the board's own spelling.
+    nonisolated static func commonLabels(_ tasks: [BoardTask]) -> Set<String> {
+        guard let first = tasks.first else { return [] }
+        return Set(first.labels.filter { name in
+            tasks.allSatisfy { t in t.labels.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
+        })
     }
 
     // MARK: - Suggestions
@@ -916,7 +950,6 @@ struct BoardView: View {
         .font(.system(size: 12))
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .padding(.bottom, 40)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         // Each kept plan gets its own eight seconds; a cancelled wait clears nothing.
         .task(id: planUndoCount) {
@@ -977,7 +1010,7 @@ struct BoardView: View {
     /// Your move, through the store's one gate; false when it refused.
     @discardableResult
     private func drop(_ id: UUID, to stage: BoardStage, before: UUID?) -> Bool {
-        dragging = nil; targeted = nil
+        dragging = nil
         return store.place(id, to: stage, before: before)
     }
 
@@ -1018,11 +1051,6 @@ struct BoardView: View {
         if let s = selectedTask, ids.contains(s) { selectedTask = nil }
     }
 
-    private func dragLine(for stage: BoardStage, _ b: Board) -> String? {
-        guard let dragging, targeted == stage.rawValue, let t = b.tasks.first(where: { $0.id == dragging }) else { return nil }
-        return BoardLogic.dropLine(t, to: stage, in: b)
-    }
-
     private func perform(_ action: BoardKeys.Action, groups: [Group], board b: Board) {
         let grid = groups.map { $0.tasks.map(\.id) }
         func position() -> (c: Int, r: Int)? {
@@ -1045,7 +1073,7 @@ struct BoardView: View {
         case .openPullRequest: if let t = task() { openPR(t) }
         case .open: selectedTask = focused
         case .openSheet: if let f = focused { openPage(f) }
-        case .close: selectedTask = nil; focused = nil; quickAdd = nil; selection = []
+        case .close: selectedTask = nil; focused = nil; quickAdd = nil; selection = []; dragging = nil
         case .delete: delete(Self.acting(selection: selection, focused: focused))
         case .toggleDone:
             // The selection together: all done comes back, else all are done.
