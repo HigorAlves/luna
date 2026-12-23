@@ -54,7 +54,7 @@ describe("createJira", () => {
   it("reads an issue with basic auth and the fields the machine needs, description and comments as markdown", async () => {
     const { jira, calls } = wire({ json: issueJson });
     const issue = await jira.issue("PLAT-123");
-    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-123?fields=*all&expand=names");
+    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-123?fields=*all&expand=names%2Cchangelog");
     expect(calls[0]!.headers.Authorization).toBe(`Basic ${Buffer.from("me@acme.com:tok").toString("base64")}`);
     expect(issue).toEqual({
       key: "PLAT-123",
@@ -79,7 +79,43 @@ describe("createJira", () => {
     const { jira, calls } = wire({ json: issueJson });
     await jira.issue("PLAT-123");
     const query = new URL(calls[0]!.url).searchParams;
-    expect([query.get("fields"), query.get("expand")]).toEqual(["*all", "names"]);
+    expect([query.get("fields"), query.get("expand")]).toEqual(["*all", "names,changelog"]);
+  });
+
+  it("reads an issue's history oldest first, one change per history with all its items", async () => {
+    const histories = [
+      { created: "2026-10-29T10:00:00.000+0000", author: { accountId: "A1", displayName: "Ana" }, items: [{ field: "status", fromString: "To Do", toString: "In Progress" }, { field: "assignee", fromString: null, toString: "Ana" }] },
+      { created: "2026-10-28T09:00:00.000+0000", items: [{ field: "priority", fromString: "Low", toString: "High" }] },
+    ];
+    const { jira } = wire({ json: { ...issueJson, changelog: { histories } } });
+    const issue = await jira.issue("PLAT-123");
+    expect(issue.changes).toEqual([
+      { at: "2026-10-28T09:00:00.000+0000", author: "someone", authorId: null, items: [{ field: "priority", from: "Low", to: "High" }] },
+      {
+        at: "2026-10-29T10:00:00.000+0000",
+        author: "Ana",
+        authorId: "A1",
+        items: [
+          { field: "status", from: "To Do", to: "In Progress" },
+          { field: "assignee", from: null, to: "Ana" },
+        ],
+      },
+    ]);
+  });
+
+  it("gives no changes when the answer has no changelog, and for a search's rows", async () => {
+    const one = wire({ json: issueJson });
+    expect("changes" in (await one.jira.issue("PLAT-123"))).toBe(false);
+    const many = wire({ json: { issues: [issueJson] } });
+    const page = await many.jira.search("project = PLAT");
+    expect("changes" in page.issues[0]!).toBe(false);
+  });
+
+  it("counts the comments from comment.total, not from the comments it holds", async () => {
+    const { jira } = wire({ json: { ...issueJson, fields: { ...issueJson.fields, comment: { ...issueJson.fields.comment, total: 12 } } } });
+    const issue = await jira.issue("PLAT-123");
+    expect(issue.commentCount).toBe(12);
+    expect(issue.comments).toHaveLength(1);
   });
 
   it("adds each rich-text custom field that holds text to the description, under its name", async () => {

@@ -24,6 +24,7 @@ import {
   type JiraTransition,
   issueUrl,
 } from "@hardness/application/jira";
+import type { JiraChange } from "@hardness/domain/jira";
 import { TEXT_FILE_LIMIT, textFileRefusal } from "@hardness/domain/shared";
 import { boundFetch } from "@adapters/settings/bound-fetch.ts";
 import { JIRA_MEDIA_HOSTS } from "@adapters/settings/identify.ts";
@@ -74,11 +75,22 @@ const Fields = z
     reporter: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
     assignee: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
     components: z.array(z.object({ name: z.string() })).optional().nullable(),
-    comment: z.object({ comments: z.array(Comment) }).optional().nullable(),
+    comment: z.object({ comments: z.array(Comment), total: z.number().optional() }).optional().nullable(),
   })
   .passthrough();
-// `names` comes with `expand=names`: each field's name on the site, custom fields included.
-const Issue = z.object({ key: z.string(), fields: Fields, names: z.record(z.string(), z.string()).optional() });
+// An item is a loose record: a zod key named `toString` would shadow `Object.prototype.toString`.
+const History = z.object({
+  created: z.string().optional(),
+  author: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
+  items: z.array(z.record(z.string(), z.unknown())).default([]),
+});
+// `names` comes with `expand=names`: each field's name on the site, custom fields included. `changelog` comes with `expand=changelog`.
+const Issue = z.object({
+  key: z.string(),
+  fields: Fields,
+  names: z.record(z.string(), z.string()).optional(),
+  changelog: z.object({ histories: z.array(History).default([]) }).optional().nullable(),
+});
 const FieldSchema = z.object({ type: z.string().optional(), items: z.string().optional(), custom: z.string().optional() });
 const FieldMeta = z
   .object({
@@ -167,6 +179,20 @@ function descriptionOf(fields: Record<string, unknown>, names: Record<string, st
   return [adfToMarkdown(fields.description), ...sections].filter((part) => part !== "").join("\n\n");
 }
 
+const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** Jira lists a changelog in any order; the machine keeps it oldest first. */
+function toChanges(histories: z.infer<typeof History>[]): JiraChange[] {
+  return histories
+    .map((h) => ({
+      at: h.created ?? "",
+      author: h.author?.displayName ?? "someone",
+      authorId: h.author?.accountId ?? null,
+      items: h.items.map((item) => ({ field: textOrNull(item["field"]) ?? "", from: textOrNull(item["fromString"]), to: textOrNull(item["toString"]) })),
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
 function toIssue(site: string, raw: z.infer<typeof Issue>): JiraIssue {
   const f = raw.fields;
   return {
@@ -191,6 +217,8 @@ function toIssue(site: string, raw: z.infer<typeof Issue>): JiraIssue {
       text: adfToMarkdown(c.body),
       created: c.created ?? "",
     })),
+    ...(f.comment?.total !== undefined ? { commentCount: f.comment.total } : {}),
+    ...(raw.changelog ? { changes: toChanges(raw.changelog.histories) } : {}),
   };
 }
 
@@ -278,7 +306,7 @@ export function createJira(options: JiraRestOptions): Jira {
 
     async issue(key) {
       // Every field, not only ISSUE_FIELDS: a rich-text custom field may hold the issue's text (descriptionOf).
-      const a = await call("GET", `issue/${encodeURIComponent(key)}`, Issue, undefined, { fields: "*all", expand: "names" }).catch(notFound(key));
+      const a = await call("GET", `issue/${encodeURIComponent(key)}`, Issue, undefined, { fields: "*all", expand: "names,changelog" }).catch(notFound(key));
       return toIssue(site, a);
     },
 
