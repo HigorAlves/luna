@@ -232,6 +232,8 @@ struct JiraListView: View {
             "No issue matches “\(window.query)”."
         } else {
             switch window.view {
+            case .needs: "Nothing needs you."
+            case .changed: "Nothing changed since you looked."
             case .assigned: "Nothing is assigned to you."
             case .intake: "Nothing new: every issue the intake matches is on the board."
             case .linked: "No ticket carries an issue yet."

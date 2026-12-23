@@ -20,6 +20,11 @@ struct JiraSiteFacts: Identifiable, Equatable, Sendable {
     var problem: String?
     /// Its token was refused or is over: a new one is the way out.
     var isRefused = false
+    /// The site's page address, as the machine says it.
+    var url: String? = nil
+    /// "unauthorized", "expired", "missing_scope", "unreachable", "rate_limited", "identity_taken".
+    var problemCode: String? = nil
+    var backoffUntil: Date? = nil
     var id: String { site }
 
     var zone: TimeZone? { account?.timeZone.flatMap(TimeZone.init(identifier:)) }
@@ -36,6 +41,11 @@ struct JiraMachineReads: Equatable, Sendable {
     var state = JiraStore.State.checking
     var readAt: Date?
     var isReading = false
+    /// Newest first, 200 at most.
+    var activity: [JiraActivityEntry] = []
+    var seenAt: Date? = nil
+    /// The machine answered `GET /jira/activity`.
+    var keepsActivity = false
 
     func site(_ name: String?) -> JiraSiteFacts? { name.flatMap { n in sites.first { $0.site == n } } }
     /// Whether issues must say their site: only where two meet.
@@ -76,6 +86,15 @@ protocol JiraMachine: AnyObject {
     func importIssue(_ ref: JiraRef, edit: JiraImportEdit, start: Bool, key: String) async throws -> JiraImported
     /// The edits again, and the start, on a ticket an import already made.
     func finish(_ made: JiraImported, edit: JiraImportEdit, start: Bool) async -> JiraImported
+    /// Jira's screen is the Harness page now: the connection is down, or trying again after a failure.
+    var gated: Bool { get }
+    /// Where the person last looked, kept on the machine (`POST /jira/seen`).
+    func markSeen(_ at: Date) async throws
+}
+
+extension JiraMachine {
+    var gated: Bool { false }
+    func markSeen(_ at: Date) async throws {}
 }
 
 /// Why nothing was sent, for a person.
@@ -106,7 +125,7 @@ struct JiraSendKey: Equatable {
 
 /// The words Jira is said in while it is the machine's.
 enum JiraMachineWords {
-    static let unreachable = "The Harness can't be reached."
+    static let unreachable = "The Harness is offline."
 
     /// A site as its tag says it: "acme"; whole when two begin alike.
     static func tag(_ site: String, among sites: [String]) -> String {
@@ -122,7 +141,7 @@ enum JiraMachineWords {
         return (machine.offline ?? issue).map(off)
     }
 
-    /// "Off: the Harness can't be reached", under what can't be pressed.
+    /// "Off: the Harness is offline", under what can't be pressed.
     static func off(_ reason: String) -> String {
         let r = reason.hasSuffix(".") ? String(reason.dropLast()) : reason
         return "Off: " + (r.first.map { $0.lowercased() } ?? "") + r.dropFirst()

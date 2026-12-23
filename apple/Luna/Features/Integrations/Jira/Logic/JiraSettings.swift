@@ -14,7 +14,7 @@ enum JiraStage: String, CaseIterable, Codable, Sendable {
     var name: String {
         switch self {
         case .waiting: "Waiting on you"
-        case .blocked: "Run blocked"
+        case .blocked: "Stopped"
         case .approved: BoardStage.plan.name
         default:       BoardStage(rawValue: rawValue)!.name
         }
@@ -40,6 +40,11 @@ struct JiraProjectSettings: Equatable, Sendable {
     var branch = JiraProjectSettings.defaultBranch
     /// A stage's raw value → the status its issue moves to. Missing: Don't move.
     var statuses: [String: String] = [:]
+    /// What Luna says in Jira's comments: "none", "milestones", "gates". Nil: the machine did not say.
+    var comments: String? = nil
+    var intakeEverySecs: Int? = nil
+    var intakePolledAt: Date? = nil
+    var intakeError: String? = nil
 
     init(projectKey: String = "") {
         self.projectKey = projectKey

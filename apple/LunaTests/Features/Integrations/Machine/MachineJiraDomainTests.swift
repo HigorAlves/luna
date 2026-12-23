@@ -268,7 +268,7 @@ struct MachineJiraDomainTests {
 @MainActor
 struct JiraCommentOffTests {
     @Test func noMachineTheMachinesReasonThenTheIssuesOwn() {
-        #expect(JiraMachineWords.commentOff(machine: nil, issue: nil) == "Off: the Harness can't be reached")
+        #expect(JiraMachineWords.commentOff(machine: nil, issue: nil) == "Off: the Harness is offline")
         let machine = StubJiraMachine()
         #expect(JiraMachineWords.commentOff(machine: machine, issue: nil) == nil)
         #expect(JiraMachineWords.commentOff(machine: machine, issue: "Jira doesn't let you comment here.") == "Off: jira doesn't let you comment here")

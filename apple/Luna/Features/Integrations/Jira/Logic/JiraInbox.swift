@@ -1,9 +1,9 @@
 import Foundation
 
 // MARK: - JiraInbox
-// Jira, the window's fourth mode: your issues by status, what the intake
-// would take in, the tickets that carry an issue and the ones whose sync is
-// blocked. Every rule here is pure: what Jira's reads left, the board and a
+// Jira, the window's fourth mode, in the six views of the study: what needs
+// you, what changed, your issues, what the intake would take in, the issues
+// on the board and the ones due this week. Every rule here is pure: what Jira's reads left, the board and a
 // project's settings go in; the views, sections, counts and words come out.
 // Nothing is fetched or written from this file.
 
@@ -11,20 +11,28 @@ import Foundation
 /// looked up by its key.
 enum JiraView: Hashable, Sendable {
     case assigned, intake, linked, dueThisWeek
+    /// Every open row the window knows; `JiraStory` says which wait on you.
+    case needs
+    /// Every open row the window knows; its views order them.
+    case changed
     /// A Jira project's issues, by its key: PLAT.
     /// `site` nil: the only one, or every site that has it.
     case project(String, site: String? = nil)
     /// An issue looked up by its key from the search, or just made.
     case found
 
-    /// The sidebar's views, in its order.
+    /// The four lists the counts and `JiraWindow.show(key:)` read.
     static let sidebar: [JiraView] = [.assigned, .intake, .linked, .dueThisWeek]
+    /// The six views of the study, in its order.
+    static let shown: [JiraView] = [.needs, .changed, .assigned, .intake, .linked, .dueThisWeek]
 
     var label: String {
         switch self {
+        case .needs: "Needs you"
+        case .changed: "What changed"
         case .assigned: "Assigned to me"
-        case .intake: "New from intake"
-        case .linked: "Linked to tickets"
+        case .intake: "From intake"
+        case .linked: "On the board"
         case .dueThisWeek: "Due this week"
         case .project(let key, _): key
         case .found: "Found"
@@ -34,6 +42,8 @@ enum JiraView: Hashable, Sendable {
     /// An SF Symbol, as the study's glyphs read.
     var symbol: String {
         switch self {
+        case .needs: "bell"
+        case .changed: "waveform.path.ecg"
         case .assigned: "person"
         case .intake: "tray"
         case .linked: "link"
@@ -255,6 +265,8 @@ enum JiraInbox {
         }
         let mine = unique(inputs.assigned + inputs.doneThisWeek)
         switch view {
+        case .needs, .changed:
+            return unique(mine + linkedIssues { _ in true } + intake).map(row)
         case .assigned:
             return mine.map(row)
         case .intake:

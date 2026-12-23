@@ -34,7 +34,7 @@ struct JiraSettingsTests {
         #expect(JiraStage.allCases.count == 10)
         for stage in BoardStage.allCases { #expect(JiraStage(stage).name == stage.name) }
         #expect(JiraStage.waiting.name == "Waiting on you")
-        #expect(JiraStage.blocked.name == "Run blocked")
+        #expect(JiraStage.blocked.name == "Stopped")
     }
 
     // MARK: - The link on a ticket
