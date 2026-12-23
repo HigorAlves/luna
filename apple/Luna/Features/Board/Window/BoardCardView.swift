@@ -173,7 +173,7 @@ struct BoardCardView: View {
         }
         .clipShape(shape)
         .overlay { border(needs: needs, turning: turning, shape: shape) }
-        .overlay(alignment: .topLeading) { if selected { selectMark.offset(x: -6, y: -6) } }
+        .overlay(alignment: .topLeading) { if selected { selectMark.offset(x: -4, y: -4) } }
         .overlay {
             if focused { RoundedRectangle(cornerRadius: Self.corner + 2).strokeBorder(SettingsTheme.accent, lineWidth: 2).padding(-2) }
         }

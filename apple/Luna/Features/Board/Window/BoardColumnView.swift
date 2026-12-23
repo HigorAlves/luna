@@ -51,7 +51,8 @@ struct BoardColumnView<Card: View>: View {
             if inLane {
                 stack
             } else {
-                ScrollView { stack.padding(.bottom, 20) }.scrollIndicators(.never)
+                // The scroll view clips at its edge: the inset keeps a card's focus ring and selection check whole.
+                ScrollView { stack.padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 20) }.scrollIndicators(.never)
             }
         }
         .padding(2)
