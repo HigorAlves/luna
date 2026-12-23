@@ -351,15 +351,6 @@ enum JiraInbox {
         }
     }
 
-    /// "7 open · 5 on the board · by status": the open rows, how many of
-    /// them a ticket carries, and how they're grouped; "8 open on 2 sites" where sites meet.
-    static func subtitle(_ sections: [JiraSection]) -> String {
-        let open = sections.filter { $0.kind != .done }.flatMap(\.rows)
-        let onBoard = open.filter { $0.ticket != nil }.count
-        let sites = Set(open.compactMap(\.issue.site)).count
-        return "\(open.count) open\(sites > 1 ? " on \(sites) sites" : "") · \(onBoard) on the board · by status"
-    }
-
     // MARK: Due
 
     /// Whole days from today to the due day, both in the account's zone; nil
@@ -438,35 +429,6 @@ enum JiraInbox {
 
     /// The stages a ticket goes through in order; a run's two states are not steps.
     static let steps: [JiraStage] = [.triage, .approved, .build, .verify, .evidence, .ship, .done]
-
-    /// What makes a ticket enter each stage, for the pending line.
-    static func trigger(_ stage: JiraStage) -> String {
-        switch stage {
-        case .intake: "when it lands"
-        case .triage: "when Triage starts"
-        case .approved: "when the plan is approved"
-        case .build: "when the build starts"
-        case .verify: "when the work is verified"
-        case .evidence: "when the evidence is in"
-        case .ship: "when the PR opens"
-        case .done: "when the PR merges"
-        case .waiting: "when it waits on you"
-        case .blocked: "when its run is blocked"
-        }
-    }
-
-    /// The next move the mapping will make: "Done → Done, when the PR
-    /// merges". The first stage after the ticket's that moves the issue to a
-    /// status other than the one it is in; nil when none is left.
-    static func nextStep(stage: BoardStage, issueStatus: String?, settings: JiraProjectSettings) -> String? {
-        guard settings.isLinked, let at = steps.firstIndex(of: JiraStage(stage)) ?? (stage == .intake ? -1 : nil) else { return nil }
-        for s in steps.dropFirst(at + 1) {
-            guard let status = settings.status(for: s) else { continue }
-            if let current = issueStatus, current.caseInsensitiveCompare(status) == .orderedSame { continue }
-            return "\(s.name) → \(status), \(trigger(s))"
-        }
-        return nil
-    }
 
     /// The branch the ticket works on, or the one its project's pattern names for the issue.
     static func branch(ticket: BoardTask?, issue: JiraIssue, settings: JiraProjectSettings) -> String? {
