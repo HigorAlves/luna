@@ -16,6 +16,8 @@ extension MachineClient {
         public static func transitions(_ ref: JiraRef) -> MachinePath { issue(ref).appending("transitions") }
         public static let `import` = MachinePath("jira", "import")
         public static func issueTypes(site: String, project: String) -> MachinePath { MachinePath("jira", "sites", site, "projects", project, "issue-types") }
+        /// The person's photo, as image bytes.
+        public static func avatar(site: String, accountId: String) -> MachinePath { MachinePath("jira", "sites", site, "people", accountId, "avatar") }
         /// `?site=`, or every site's.
         public static let projects = MachinePath("jira", "projects")
         public static func statuses(site: String, project: String) -> MachinePath { MachinePath("jira", "sites", site, "projects", project, "statuses") }
@@ -50,6 +52,15 @@ extension MachineClient {
     public func jiraSearch(_ text: String, site: String? = nil) async throws -> [MachineJiraHit] {
         let hits: Lossy<MachineJiraHit> = try await send("GET", JiraPaths.search, query: Self.query(["q": text, "site": site]))
         return hits.elements
+    }
+
+    /// The person's photo. Nil when the person has none or the site is unknown (404).
+    public func jiraAvatar(site: String, accountId: String) async throws -> Data? {
+        do {
+            return try await bytes(JiraPaths.avatar(site: site, accountId: accountId)).0
+        } catch let error as MachineError where error.isUnsupported {
+            return nil
+        }
     }
 
     public func jiraTransitions(_ ref: JiraRef) async throws -> [MachineJiraTransition] {
