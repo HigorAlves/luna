@@ -275,7 +275,7 @@ private struct JiraWho: View {
     var body: some View {
         // The feed's marks, so one actor looks the same in the feed and here.
         switch who {
-        case .you: JiraFeedWho(who: .you).ringed()
+        case .you: JiraFeedWho(who: .you, site: site).ringed()
         case .person(let name, let accountId): JiraFeedWho(who: .person(name, accountId: accountId), site: site).ringed()
         case .luna: JiraFeedWho(who: .luna).ringed()
         case .jira: JiraFeedWho(who: .jira).ringed()
