@@ -167,6 +167,8 @@ struct BoardCardView: View {
         Group {
             if view.cardSize == .compact { compactBody(needs, line) } else { fullBody(needs, line) }
         }
+        // The card is its column's width, whatever its content asks: wider content is clipped inside, the card never grows.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background {
             shape.fill(WindowChrome.raised)
             if selected { shape.fill(SettingsTheme.accent.opacity(0.09)) }
@@ -263,7 +265,10 @@ struct BoardCardView: View {
     }
 
     private func idText(_ id: String) -> some View {
-        Text(id).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        // Never fixed: at the least column width, with the sidebar open, the hover buttons and a fixed id grew the card past its column.
+        // The project's name gives way first, then the id truncates in the middle.
+        Text(id).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle).layoutPriority(1)
     }
 
     @ViewBuilder private var doneMark: some View {
