@@ -152,6 +152,11 @@ const VIEWS: Record<Exclude<JiraIssueView, "intake">, string> = {
 export const LIST_MAX = 50;
 /** How many lists' rows are kept for a site that fails. */
 const KEPT_LISTS = 100;
+/** How many photos are kept, how long one is, and how long the lack of one is. */
+const PHOTOS_KEPT = 300;
+const PHOTO_TTL_MS = 6 * 3_600_000;
+const NO_PHOTO_TTL_MS = 30 * 60_000;
+export type JiraPhoto = { bytes: Uint8Array; contentType: string };
 
 type Open = Map<string, TaskRow>;
 interface Read {
@@ -164,6 +169,8 @@ export class JiraIssues {
   private readonly now: () => Date;
   /** The first page of each list as last read, by site and JQL, oldest first. */
   private readonly kept = new Map<string, Read>();
+  /** Photos by `site/accountId`, oldest first; a null is a person with no photo. */
+  private readonly photos = new Map<string, { photo: JiraPhoto | null; until: number }>();
 
   constructor(private readonly options: JiraIssuesOptions) {
     this.now = options.now ?? (() => new Date());
@@ -190,6 +197,21 @@ export class JiraIssues {
   async detail(site: string, key: string): Promise<JiraIssueDetail> {
     const on = this.options.sites.resolve(site);
     return { ...this.view(on, await this.issue(on, key), await this.open()), activity: await this.activityOf(site, key) };
+  }
+
+  /** A person's photo; null when there is none, or when the site is inside a rate limit (a photo is not worth a call then). */
+  async avatar(site: string, accountId: string): Promise<JiraPhoto | null> {
+    const on = this.options.sites.resolve(site);
+    const id = `${on.site}/${accountId}`;
+    const now = this.now().getTime();
+    const hit = this.photos.get(id);
+    if (hit && hit.until > now) return hit.photo;
+    if (!on.ready()) return null;
+    const photo = await on.jira.avatar(accountId);
+    this.photos.delete(id);
+    this.photos.set(id, { photo, until: now + (photo ? PHOTO_TTL_MS : NO_PHOTO_TTL_MS) });
+    if (this.photos.size > PHOTOS_KEPT) this.photos.delete(this.photos.keys().next().value!);
+    return photo;
   }
 
   async comment(site: string, key: string, body: string): Promise<{ id: string | null; url: string }> {

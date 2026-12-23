@@ -227,3 +227,28 @@ describe("Jira's activity over HTTP", () => {
     expect((await app.request("/jira/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: "2026-12-01T09:00:00Z" }) })).status).toBe(404);
   });
 });
+
+describe("a person's photo over HTTP", () => {
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  const photos = () => wire({ [ACME]: { avatars: { A1: { bytes, contentType: "image/png" } } }, [BETA]: {} });
+
+  it("sends the bytes as an image that the browser never sniffs, kept an hour", async () => {
+    const { app } = photos();
+    const response = await app.request(`/jira/sites/${ACME}/people/A1/avatar`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(violations).toEqual([]);
+  });
+
+  it("answers 404 for a person with no photo and for an unknown site, and 400 for a bad account id", async () => {
+    const { get } = photos();
+    expect(await get(`/jira/sites/${ACME}/people/A2/avatar`)).toMatchObject({ status: 404, body: { error: "no_avatar" } });
+    expect(await get(`/jira/sites/gone.atlassian.net/people/A1/avatar`)).toMatchObject({ status: 404, body: { error: "unknown_site" } });
+    expect((await get(`/jira/sites/${ACME}/people/${"a".repeat(129)}/avatar`)).status).toBe(400);
+    expect((await get(`/jira/sites/${ACME}/people/a%20b/avatar`)).status).toBe(400);
+    expect(violations).toEqual([]);
+  });
+});

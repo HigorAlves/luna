@@ -275,6 +275,7 @@ A call uses the account of its repository. If no account is right, the answer is
 | GET | `/jira/sites/{site}/projects/{project}/issue-types` | A project's issue types. |
 | GET | `/jira/sites/{site}/projects/{project}/issue-types/{issueType}/fields` | The create form of an issue type. |
 | GET | `/jira/sites/{site}/fields` | All fields of a site. |
+| GET | `/jira/sites/{site}/people/{accountId}/avatar` | A person's 48 px photo as `image/png`, `image/jpeg`, `image/gif` or `image/webp`; the machine reads it, the client sends no URL. 404 `no_avatar` when there is none. Kept 1 hour. |
 | GET | `/jira/count` | The approximate number of issues that a JQL finds. |
 | GET | `/jira/mapping` | The Jira settings of each repository, as its project settings say them. |
 | GET | `/jira/activity` | What happened to the issues and the sites, newest first, in the machine's words. `since`, `site`, `limit` (50, at most 200), `cursor`. Carries `seenAt`. |

@@ -8,6 +8,7 @@ import { jiraRefused, onJiraError } from "./jira.errors.ts";
 import {
   commentIssueRoute,
   countIssuesRoute,
+  getJiraAvatarRoute,
   createIssueRoute,
   importIssuesRoute,
   listActivityRoute,
@@ -106,6 +107,13 @@ export function jiraIssuesRoutes({ issues, sends, activity }: JiraIssuesRouteDep
   app.openapi(countIssuesRoute, async (c) => {
     const { jql, site } = c.req.valid("query");
     return c.json({ count: await issues.count(jql, site) }, 200);
+  });
+  app.openapi(getJiraAvatarRoute, async (c) => {
+    const { site, accountId } = c.req.valid("param");
+    const photo = await issues.avatar(site, accountId);
+    if (!photo) return fail(c, 404, "no_avatar", "the person has no photo here");
+    // `private`: the photo is behind the machine's token. `nosniff`: the bytes are shown only as the image type they were checked to be.
+    return new Response(photo.bytes as BodyInit, { status: 200, headers: { "content-type": photo.contentType, "content-length": String(photo.bytes.byteLength), "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" } });
   });
   app.openapi(listMappingsRoute, async (c) => c.json({ repos: await issues.mappings() }, 200));
   if (activity) {

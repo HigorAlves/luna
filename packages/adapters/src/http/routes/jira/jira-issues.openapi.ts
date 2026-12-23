@@ -32,6 +32,7 @@ import {
 } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
+import { CONTENT_TYPES } from "../ops/file-response.ts";
 import { errorResponses, expectSame, jsonBody, jsonContent, type Same } from "../../openapi/schemas.ts";
 
 const TAGS = ["Jira"];
@@ -277,6 +278,26 @@ export const listStatusesRoute = createRoute({
   summary: "The statuses a project's workflows use",
   request: { params: ProjectParams },
   responses: { 200: jsonContent(z.object({ statuses: z.array(z.object({ name: z.string(), category: z.string().nullable() })) }).openapi("JiraStatuses"), "The statuses"), ...errorResponses(400, 404, 409, 422, 429, 502) },
+});
+
+const PHOTO_TYPES = CONTENT_TYPES.filter((type) => /^image\/(png|jpeg|gif|webp)$/.test(type));
+const AvatarParams = SiteParams.extend({ accountId: z.string().regex(/^[A-Za-z0-9:_-]{1,128}$/, "a Jira account id").openapi({ param: { name: "accountId", in: "path" }, example: "5b10ac8d82e05b22cc7d4ef5" }) });
+
+export const getJiraAvatarRoute = createRoute({
+  operationId: "getJiraAvatar",
+  method: "get",
+  path: "/jira/sites/{site}/people/{accountId}/avatar",
+  tags: TAGS,
+  summary: "A Jira person's photo",
+  description: "The 48 px photo that the site holds, read by the machine: the client never sends a URL. 404 `no_avatar` when the person has none, or the site is inside a rate limit.",
+  request: { params: AvatarParams },
+  responses: {
+    200: {
+      description: "The photo (never SVG)",
+      content: Object.fromEntries(PHOTO_TYPES.map((type) => [type, { schema: z.string().openapi({ format: "binary" }) }])),
+    },
+    ...errorResponses(400, 404, 409, 429, 502),
+  },
 });
 
 export const listIssueTypesRoute = createRoute({

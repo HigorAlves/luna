@@ -396,3 +396,50 @@ describe("what a row and a read carry", () => {
     expect(out.find((r) => r.repo === "github.com/acme/ops")!.intake).toEqual({ jql: "project = PLAT", everySecs: 300 });
   });
 });
+
+describe("a person's photo", () => {
+  const photo = { bytes: new Uint8Array([1, 2, 3]), contentType: "image/png" };
+  const withPhoto = () => wire({ options: { [ACME]: { avatars: { A1: photo } }, [BETA]: {} } });
+
+  it("asks the site once for two asks, and once for a person with no photo until the miss runs out", async () => {
+    const { issues, fakes, later } = withPhoto();
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(await issues.avatar(ACME, "A2")).toBeNull();
+    expect(await issues.avatar(ACME, "A2")).toBeNull();
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2"]);
+    later(31 * 60_000);
+    await issues.avatar(ACME, "A2");
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2", "A2"]);
+    later(6 * 3_600_000);
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2", "A2", "A1"]);
+  });
+
+  it("keeps each site's people apart, and 300 photos at most", async () => {
+    const { issues, fakes } = withPhoto();
+    await issues.avatar(ACME, "A1");
+    await issues.avatar(BETA, "A1");
+    expect(fakes[BETA]!.avatarAsks).toEqual(["A1"]);
+    for (let i = 0; i < 300; i++) await issues.avatar(ACME, `P${i}`);
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks.filter((id) => id === "A1")).toHaveLength(2);
+  });
+
+  it("asks nothing of a site inside a rate limit, and does not remember a failure", async () => {
+    const { issues, fakes, later } = withPhoto();
+    const avatar = fakes[ACME]!.avatar;
+    fakes[ACME]!.avatar = () => Promise.reject(new JiraRateLimitError("slow", 60_000));
+    await expect(issues.avatar(ACME, "A1")).rejects.toBeInstanceOf(JiraRateLimitError);
+    fakes[ACME]!.avatar = avatar;
+    expect(await issues.avatar(ACME, "A1")).toBeNull();
+    expect(fakes[ACME]!.avatarAsks).toEqual([]);
+    later(61_000);
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+  });
+
+  it("refuses a site that is not configured", async () => {
+    await expect(withPhoto().issues.avatar("gone.atlassian.net", "A1")).rejects.toBeInstanceOf(UnknownSiteError);
+  });
+});
