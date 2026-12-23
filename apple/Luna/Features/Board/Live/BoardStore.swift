@@ -251,8 +251,10 @@ final class BoardStore {
 
     /// Focused time on a task: its actual time, and the day's share in its
     /// focus log (`BoardLogic.logFocus`), which the Focus tab's week reads.
-    func addActual(seconds: Int, to taskId: UUID, on day: String = FocusStore.dayString(from: Date())) {
+    func addActual(seconds: Int, to taskId: UUID, on day: String = FocusStore.dayString(from: Date()), startedAt: Date? = nil) {
         guard seconds > 0 else { return }
+        // Before the edit: the backing reads the start when the edit becomes a focus change.
+        backing?.noteFocusStart(taskId, at: startedAt)
         edit(taskId) {
             $0.actualSeconds += seconds
             $0.focusLog = BoardLogic.logFocus(seconds, on: day, in: $0.focusLog)
@@ -302,6 +304,14 @@ final class BoardStore {
     /// The day shut down, or its prompt put off: no shutdown prompt today, and the plan's lines go quiet.
     func markShutDown(on day: String) { update { $0.settings.shutDownOn = day } }
 
+    /// "Not today": puts the ritual's prompt away for the day. It does not mark the day planned or shut down.
+    func putOff(_ ritual: BoardNavigator.Ritual, on day: String) {
+        update { if ritual == .planning { $0.settings.planSkippedOn = day } else { $0.settings.shutDownSkippedOn = day } }
+    }
+
+    /// Today's Display: saved at once.
+    func setTodayView(_ options: TodayViewOptions) { update { $0.todayView = options } }
+
     /// A card moved on from a ritual: off its time, onto `day` (nil: off any
     /// day), at the end of that day; a day later than its own counts as rolled.
     /// A card already there stays as it is, its time too.
@@ -347,13 +357,12 @@ final class BoardStore {
         }
     }
 
-    /// The estimates suggested, kept, and their labels on the cards that have none.
+    /// The estimates suggested, kept. Keep writes no label: it would add them without saying so.
     func setEstimates(_ estimates: [PlanSuggestions.Suggestion]) {
         update { b in
             for s in estimates {
                 if let i = b.tasks.firstIndex(where: { $0.id == s.taskId }) {
                     b.tasks[i].estimateMinutes = s.minutes
-                    if let l = s.label, b.tasks[i].labels.isEmpty { b.tasks[i].labels = [l] }
                 }
             }
         }
@@ -361,6 +370,44 @@ final class BoardStore {
 
     /// A kept plan's one Undo.
     func undoPlan(_ undo: BoardPlanUndo) { update { undo.undo(in: &$0) } }
+
+    /// The last plan change, for its one Undo (the toast, and ⌘Z through the window's undo manager). A new change replaces it.
+    private(set) var planUndo: BoardPlanUndo?
+    /// Bumped for each plan change: the toast's 8 s start again, and BoardView registers one undo.
+    private(set) var planUndoCount = 0
+
+    /// A plan change with its Undo: keeps `ids`' plan fields, runs `change`, keeps the undo with its words.
+    /// Plan changes are drops, moves, All to tomorrow, an estimate picked, Keep one and Keep all.
+    func planChange(_ ids: [UUID], words: String, _ change: () -> Void) {
+        var undo = BoardPlanUndo.before(ids, in: board)
+        undo.words = words
+        change()
+        planUndo = undo.isEmpty ? nil : undo
+        planWords = words
+        planUndoCount += 1
+    }
+
+    /// The last plan change's words, kept for the focus blocks a Keep adds after it: a Keep of blocks alone still has its Undo.
+    private var planWords = ""
+
+    /// Adds Keep's focus blocks to the last plan change's undo (Keep all keeps blocks too).
+    func notePlanBlocks(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        var undo = planUndo ?? BoardPlanUndo()
+        if planUndo == nil { undo.words = planWords }
+        undo.focusBlocks += ids
+        planUndo = undo
+    }
+
+    /// Puts the last plan change back. False when there is none.
+    @discardableResult func undoPlanChange() -> Bool {
+        guard let undo = planUndo else { return false }
+        planUndo = nil
+        update { undo.undo(in: &$0) }
+        return true
+    }
+
+    func dismissPlanUndo() { planUndo = nil }
 
     // MARK: - Saved views
 

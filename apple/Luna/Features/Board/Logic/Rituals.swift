@@ -65,7 +65,7 @@ enum Rituals {
 
     nonisolated static func steps(_ r: Kind) -> [String] {
         switch r {
-        case .planning: ["Review yesterday", "Choose today", "Fit the week", "Timebox"]
+        case .planning: ["Look back", "Choose today", "Fit the day", "Timebox"]
         case .shutdown: ["What you did", "What's left", "Tomorrow"]
         }
     }
@@ -75,8 +75,8 @@ enum Rituals {
     /// once that ritual is done (or put off) today.
     nonisolated static func offered(_ s: BoardSettings, today: String, minute: Int) -> Kind? {
         guard s.rituals else { return nil }
-        if minute < noon { return s.plannedOn == today ? nil : .planning }
-        if minute >= s.shutdownAt { return s.shutDownOn == today ? nil : .shutdown }
+        if minute < noon { return s.planningPutAway(on: today) ? nil : .planning }
+        if minute >= s.shutdownAt { return s.shutdownPutAway(on: today) ? nil : .shutdown }
         return nil
     }
 
@@ -84,9 +84,72 @@ enum Rituals {
     /// the shutdown hour on, once a day; "Not today" or doing it puts it away.
     nonisolated static func prompt(_ s: BoardSettings, today: String, minute: Int) -> Kind? {
         guard s.rituals else { return nil }
-        if minute >= s.planningAt, minute < noon, s.plannedOn != today { return .planning }
-        if minute >= s.shutdownAt, s.shutDownOn != today { return .shutdown }
+        if minute >= s.planningAt, minute < noon, !s.planningPutAway(on: today) { return .planning }
+        if minute >= s.shutdownAt, !s.shutdownPutAway(on: today) { return .shutdown }
         return nil
+    }
+
+    // MARK: - Moving between steps
+
+    /// Fit the day is the third planning step (index 2).
+    nonisolated private static let fitStep = 2
+
+    /// Fit the day shows only when the day is over.
+    nonisolated static func skipsFit(_ load: TodayPlan.Load) -> Bool { load.fits }
+
+    /// The skipped step's pill: "Fits · 45m free".
+    nonisolated static func fitsWords(_ load: TodayPlan.Load) -> String { "Fits · \(BoardLogic.duration(minutes: load.free)) free" }
+
+    /// The step after `step` (Next, ⌘↩), past a skipped Fit the day. Nil after the last.
+    nonisolated static func next(after step: Int, of ritual: Kind, skipsFit: Bool) -> Int? {
+        guard step + 1 < steps(ritual).count else { return nil }
+        let n = step + 1
+        return ritual == .planning && skipsFit && n == fitStep ? n + 1 : n
+    }
+
+    /// The step before `step` (Back), past a skipped Fit the day. Nil on the first.
+    nonisolated static func back(before step: Int, of ritual: Kind, skipsFit: Bool) -> Int? {
+        guard step > 0 else { return nil }
+        let n = step - 1
+        return ritual == .planning && skipsFit && n == fitStep ? n - 1 : n
+    }
+
+    /// Next's words: the next step's name, else "Start the day" (planning) or "Shut down".
+    nonisolated static func nextTitle(after step: Int, of ritual: Kind, skipsFit: Bool) -> String {
+        if let n = next(after: step, of: ritual, skipsFit: skipsFit) { return steps(ritual)[n] }
+        return ritual == .planning ? "Start the day" : "Shut down"
+    }
+
+    /// The footer's hint, in the study's words.
+    nonisolated static func hint(_ ritual: Kind, step: Int, board: Board, today: String, minute: Int) -> String {
+        switch (ritual, step) {
+        case (.planning, 1): return "Changes are saved as you go. ⌘⇧P comes back to this step."
+        case (.planning, 2): return "A day that fits skips this step."
+        case (.planning, 3):
+            guard let block = firstBlock(board, today: today, minute: minute), let start = block.startMinute else { return "Changes are saved as you go." }
+            let name = board.displayId(of: block) ?? block.title
+            return "Start the day offers Focus on \(name) at \(TodayPlan.clock(start)), in the notch."
+        case (.planning, _): return "Changes are saved as you go."
+        case (.shutdown, 2): return "Luna stays quiet until tomorrow. Agents still ask."
+        case (.shutdown, _): return "Nothing moves until you say."
+        }
+    }
+
+    /// The tray's prompt (the study's `tray()`).
+    nonisolated static func promptWords(_ ritual: Kind, onDay: Int, untimed: Int, open: Int, shutdownAt: Int) -> String {
+        func tasks(_ n: Int) -> String { n == 1 ? "1 task" : "\(n) tasks" }
+        switch ritual {
+        case .planning:
+            if onDay == 0 { return "Good morning. Nothing is on today yet." }
+            let are = onDay == 1 ? "is" : "are"
+            let time = untimed == 0 ? "all have a time"
+                : untimed >= onDay ? (onDay == 1 ? "it has no time yet" : "none has a time yet") : "\(untimed) with no time yet"
+            let joiner = untimed == 0 || untimed >= onDay ? ", and " : ", "
+            return "Good morning. \(tasks(onDay)) \(are) on today\(joiner)\(time)."
+        case .shutdown:
+            let ended = "Your day ended at \(TodayPlan.clock(shutdownAt))."
+            return open == 0 ? "\(ended) Nothing is left." : "\(ended) \(tasks(open)) \(open == 1 ? "is" : "are") left."
+        }
     }
 
     // MARK: - The week

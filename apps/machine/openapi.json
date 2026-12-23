@@ -52136,6 +52136,406 @@
         }
       }
     },
+    "/planner/focus": {
+      "get": {
+        "operationId": "listFocus",
+        "tags": [
+          "Planner"
+        ],
+        "summary": "The focus log, by ticket or by day",
+        "description": "`taskId`, and `day` or `from` and `to` (inclusive); not `day` with `from` or `to`. A range is at most 366 days. `seq` is as in the list of any entity.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "day",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The focus entries, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlannerItem"
+                      }
+                    },
+                    "seq": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "seq"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/planner/days/{day}": {
+      "get": {
+        "operationId": "readPlannerDay",
+        "tags": [
+          "Planner"
+        ],
+        "summary": "What happened on a planner day",
+        "description": "In the planner's time zone: the tickets that closed or were archived, were made, were focused on, ran, or rolled in or out of the day. 400 for a day that is not `yyyy-MM-dd`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-03-08"
+            },
+            "required": true,
+            "name": "day",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The day",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "timeZone": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "plannedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "shutDownAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "tickets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "taskId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "ended": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "closed",
+                                  "archived"
+                                ]
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "archiveReason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "duplicate",
+                                  "sla_expired",
+                                  "rejected",
+                                  "not_for_agent",
+                                  "pr_closed",
+                                  "no_setup",
+                                  "no_answer",
+                                  "split",
+                                  "cancelled",
+                                  "alert_closed",
+                                  null
+                                ]
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "at",
+                              "archiveReason"
+                            ]
+                          },
+                          "created": {
+                            "type": "boolean"
+                          },
+                          "focusSeconds": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "agentMs": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "agentUsd": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "rolledIn": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "from": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "at"
+                            ]
+                          },
+                          "rolledOut": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "onto": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "onto",
+                              "at"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "taskId",
+                          "title",
+                          "ended",
+                          "created",
+                          "focusSeconds",
+                          "agentMs",
+                          "agentUsd",
+                          "rolledIn",
+                          "rolledOut"
+                        ]
+                      }
+                    },
+                    "totals": {
+                      "type": "object",
+                      "properties": {
+                        "closed": {
+                          "type": "integer"
+                        },
+                        "archived": {
+                          "type": "integer"
+                        },
+                        "focusSeconds": {
+                          "type": "integer"
+                        },
+                        "agentMs": {
+                          "type": "integer"
+                        },
+                        "agentUsd": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "closed",
+                        "archived",
+                        "focusSeconds",
+                        "agentMs",
+                        "agentUsd"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "timeZone",
+                    "from",
+                    "to",
+                    "plannedAt",
+                    "shutDownAt",
+                    "tickets",
+                    "totals"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/planner/{entity}": {
       "get": {
         "operationId": "listPlannerItems",

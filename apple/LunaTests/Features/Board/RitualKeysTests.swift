@@ -9,10 +9,13 @@ import LunaDesign
 /// own (taken while it has the keys, never through a window-wide shortcut),
 /// and a block never stretches past midnight.
 struct RitualKeysTests {
-    @Test func onlyCommandReturnAndEscapeAreTheRituals() {
+    @Test func theRitualTakesItsOwnKeysOnly() {
         #expect(RitualView<EmptyView>.key(.return, command: true) == .next)
         #expect(RitualView<EmptyView>.key(.escape, command: false) == .leave)
-        #expect(RitualView<EmptyView>.key(.return, command: false) == nil, "⏎ alone is not the ritual's")
+        #expect(RitualView<EmptyView>.key(.return, command: false) == .row(.primary), "⏎ alone does the focused row's default")
+        #expect(RitualView<EmptyView>.key("m", command: false) == .row(.move))
+        #expect(RitualView<EmptyView>.key("3", command: false, characters: "3") == .row(.estimate(60)))
+        #expect(RitualView<EmptyView>.key("x", command: false) == nil)
         #expect(RitualView<EmptyView>.key("p", command: true) == nil)
     }
 

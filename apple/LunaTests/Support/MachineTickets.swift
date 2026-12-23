@@ -45,7 +45,7 @@ struct MachineBoardRig {
     let backing: MachineBacking
     let store: BoardStore
     let local = BoardMemoryFile(), cache = BoardMemoryFile()
-    final class Seen { var opened: [UUID] = []; var focused: [(UUID, Int, String)] = [] }
+    final class Seen { var opened: [UUID] = []; var focused: [(UUID, Int, String)] = []; var starts: [Date?] = [] }
     let seen = Seen()
 
     /// `gather` is zero unless a test is about it: every update is drawn as it is said.
@@ -56,7 +56,7 @@ struct MachineBoardRig {
         domain = MachineTicketsDomain(link: link, gather: gather, sleep: gatherSleep)
         self.cache.write(cache)
         backing = MachineBacking(source: domain, local: local, cache: self.cache, pause: .milliseconds(5), keepAfter: keepAfter, sleep: keepSleep, open: { [seen] in seen.opened.append($0) },
-                                 focused: { [seen] in seen.focused.append(($0, $1, $2)) })
+                                 focused: { [seen] in seen.focused.append(($0, $1, $2)); seen.starts.append($3) })
         machine.answer("GET /tasks", 200, TicketJSON.text(.array(tickets)))
         machine.header("GET /tasks", "X-Luna-Seq", "100")
         let lists: [String: [WireValue]] = [

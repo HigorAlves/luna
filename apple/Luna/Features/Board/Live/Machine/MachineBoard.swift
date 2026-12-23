@@ -53,7 +53,7 @@ final class MachineBoard {
         zoneWatch = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak domain] _ in
             Task { @MainActor in await domain?.zoneMayHaveChanged() }
         }
-        let machine = MachineBacking(source: domain, local: files.local, cache: files.cache, focused: { reports.focus($0, seconds: $1, day: $2) })
+        let machine = MachineBacking(source: domain, local: files.local, cache: files.cache, focused: { reports.focus($0, seconds: $1, day: $2, startedAt: $3) })
         machine.onLive = { reports.pump() }
         self.reports = reports
         backing = machine

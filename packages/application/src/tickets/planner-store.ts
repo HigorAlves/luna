@@ -19,7 +19,7 @@ export const toItem = (row: PlannerRow): PlannerItem => ({ ...row.value, ...(row
 export const toComment = (row: PlannerRow): Comment => toItem(row) as unknown as Comment;
 export const toSubtask = (row: PlannerRow): Subtask => toItem(row) as unknown as Subtask;
 
-export type FocusValue = { taskId: string | null; day: string; seconds: number; at: string };
+export type FocusValue = { taskId: string | null; day: string; seconds: number; at: string; startedAt: string | null };
 
 /** What a delete took with it, for the messages that follow. */
 export interface Removed {

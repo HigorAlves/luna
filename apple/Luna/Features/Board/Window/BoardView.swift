@@ -43,17 +43,15 @@ struct BoardView: View {
     @State private var errorOffer: (task: UUID, choice: HarnessChoice)?
     /// ⇧-clicked cards, for the bulk bar.
     @State var selection: Set<UUID> = []
-    /// "Plan my day" and Apple's estimates, shown until kept or discarded.
+    /// Suggest times and Apple's estimates, shown until kept or discarded.
     @State private var proposal: DayPlanner.Proposal?
     @State private var estimates: [PlanSuggestions.Suggestion] = []
+    /// Suggest times is at work: the tray says so, and a second click waits.
+    @State private var suggesting = false
     /// The day Today shows; nil is today.
     @State private var day: String?
     /// A shown day's meetings when it is outside the window the calendar keeps (a past day, weeks ahead).
     @State private var dayEvents: [CalendarEventItem] = []
-    /// What the last kept plan changed, for its one undo.
-    @State private var planUndo: PlanUndo?
-    /// Bumped by each kept plan: its toast's eight seconds start again.
-    @State private var planUndoCount = 0
     /// The band's quiet ritual button's list, when the hour offers none.
     @State private var showRituals = false
     /// The Inbox's ringed item: the arrows walk it, A acts on it.
@@ -63,6 +61,7 @@ struct BoardView: View {
     @State var heldVerbs = BoardVerbsHeld()
     @FocusState private var hasFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.undoManager) private var undoManager
     /// Cards keep their geometry across columns: a moved card flies, it does not jump.
     @Namespace private var cards
 
@@ -219,7 +218,9 @@ struct BoardView: View {
         let unlooked = nav.ritual == nil ? BoardLogic.filtered(b.tasks, board: b, filter: filter.unlooked, waiting: waiting, running: running) : []
         let matching = filter.look.map { k in unlooked.filter { BoardAttention.kinds($0).contains(k) } } ?? unlooked
         let groups = showsColumns ? Self.groups(board: b, shown: matching, reading: reading) : []
-        let dayLine = !inboxMode && nav.ritual == nil && nav.today ? daySummary(b, matching: matching, today: today) : ""
+        let dayLine = !inboxMode && nav.ritual == nil && nav.today ? daySummary(b, matching: matching, today: today, reading: reading) : ""
+        // Today's strip counts the shown day's open cards, before the look, as the board's counts its columns'.
+        let dayLooks = nav.today && !inboxMode && nav.ritual == nil ? looksOfDay(b, unlooked: unlooked, today: today) : []
         let shown = matching.count
         let narrows = BoardFilterBar.shows(filter)
         // The machine's board has the registry's keys; Today, the Inbox and the rituals keep theirs.
@@ -237,6 +238,11 @@ struct BoardView: View {
                 let looks = BoardAttention.counts(unlooked.filter { !$0.isDone })
                 if BoardStrip.shows(counts: looks, filter: filter) {
                     BoardStrip(filter: $filter, board: b, counts: looks, reading: reading,
+                               waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
+                }
+            } else if nav.today, !inboxMode {
+                if BoardStrip.shows(counts: dayLooks, filter: filter) {
+                    BoardStrip(filter: $filter, board: b, counts: dayLooks, reading: reading,
                                waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
                 }
             } else if narrows {
@@ -322,6 +328,10 @@ struct BoardView: View {
         let (b, today, groups) = (m.b, m.today, m.groups)
         return page
         .onAppear { load() }
+        // Each plan change registers one undo, so ⌘Z takes it back; a text field keeps its own.
+        .onChange(of: store.planUndoCount) { _, _ in
+            undoManager?.registerUndo(withTarget: store) { s in MainActor.assumeIsolated { _ = s.undoPlanChange() } }
+        }
         // A card filtered out or deleted leaves the selection: the bulk bar acts only on what shows.
         .onChange(of: Self.layoutKey(groups)) { _, _ in
             let kept = Self.pruned(selection, shown: groups)
@@ -418,20 +428,12 @@ struct BoardView: View {
         if inboxMode {
             // The Inbox's band: Filter only.
         } else if nav.today {
-            // Today's band, as the study draws it: Plan my day in place of Display.
-            if b.settings.aiSuggestions {
-                Button { day = nil; planDay(today: store.today) } label: {
-                    Label("Plan my day", systemImage: "sparkles").font(.system(size: 12))
-                        .padding(.horizontal, 9).frame(height: 26)
-                        .background(WindowChrome.raised, in: .rect(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .help("Lay today's tasks into your free time. Shown first; kept only when you say so. Right-click to estimate them.")
-                .contextMenu {
-                    Button("Estimate today's tasks", systemImage: "sparkles") { day = nil; estimate(today: store.today) }
-                }
+            // Today's Display is saved at once: it has no draft and no saved views.
+            ComposerChip(open: showDisplay, help: "Not planned, hours, free time, weekends, done", chevron: false, action: { showDisplay.toggle() }) {
+                Label("Display", systemImage: "line.3.horizontal")
+            }
+            .popover(isPresented: $showDisplay, arrowEdge: .bottom) {
+                TodayDisplayMenu(options: Binding(get: { store.board.todayView }, set: { store.setTodayView($0) }))
             }
         } else {
             // The saved board, not the shown one: `b` already carries the draft.
@@ -462,7 +464,8 @@ struct BoardView: View {
             // its right-click holds both. With none offered (between noon and the
             // shutdown hour, or once done), a quiet button still reaches both.
             // ⌘⇧P plans the day from anywhere in the window (`AgentsView`).
-            if let r = Rituals.offered(b.settings, today: store.today, minute: TodayPlan.minute(of: Date())) {
+            // On Today the prompt over the day carries the hour's ritual: the band keeps the quiet button.
+            if let r = Self.bandRitual(b.settings, onToday: nav.today, today: store.today, minute: TodayPlan.minute(of: Date())) {
                 Button { nav.open(r, today: store.today) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: r == .planning ? "sunrise" : "moon")
@@ -475,7 +478,7 @@ struct BoardView: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .help(r == .planning ? "Plan the day: review yesterday, choose today, fit the week, timebox" : "Shut down: what you did, what's left, tomorrow")
+                .help(r == .planning ? "Plan the day: review yesterday, choose today, fit the day, timebox" : "Shut down: what you did, what's left, tomorrow")
                 .contextMenu { ritualMenu }
             } else {
                 Button { showRituals.toggle() } label: {
@@ -506,6 +509,17 @@ struct BoardView: View {
     @ViewBuilder private var ritualMenu: some View {
         Button("Plan the day", systemImage: "sunrise") { nav.open(.planning, today: store.today) }
         Button("Shut down the day", systemImage: "moon") { nav.open(.shutdown, today: store.today) }
+    }
+
+    /// The band's hour-fitted ritual button: on the Board tab only. Today's prompt carries it, so the band keeps the quiet one.
+    nonisolated static func bandRitual(_ s: BoardSettings, onToday: Bool, today: String, minute: Int) -> Rituals.Kind? {
+        onToday ? nil : Rituals.offered(s, today: today, minute: minute)
+    }
+
+    /// ← and → on Today: the day beside the shown one; nil is today itself.
+    nonisolated static func steppedDay(from shown: String, today: String, forward: Bool) -> String? {
+        let next = BoardLogic.day(shown, plus: forward ? 1 : -1)
+        return next == today ? nil : next
     }
 
     /// The quiet ritual button's list: both rituals, whatever the hour.
@@ -540,15 +554,22 @@ struct BoardView: View {
     /// The day Today shows.
     private func shownDay(_ today: String) -> String { day ?? today }
 
-    /// Today's band line: what is planned, against the workday, and the meetings.
-    private func daySummary(_ b: Board, matching: [BoardTask], today: String) -> String {
+    /// Today's band line: counts only. The day's load is said once, in the day bar.
+    private func daySummary(_ b: Board, matching: [BoardTask], today: String, reading: Bool) -> String {
         // What the panes below show: the filtered cards (worked out once, in the body), and the day's meetings (never filtered).
         var shown = b
         shown.tasks = matching
         let d = shownDay(today)
         let open = BoardLogic.tasks(onDay: d, of: shown, today: today).filter { !$0.isDone }
         let meetings = events(for: d, today: today).filter { !$0.isAllDay && BoardLogic.dayKey($0.startDate) == d }.count
-        return TodayPlan.summary(planned: open.count, capacity: BoardLogic.capacity(of: open, board: b), meetings: meetings)
+        return TodayPlan.bandLine(tasks: open.count, meetings: meetings, calendar: island.calendarAccess == .authorized, reading: reading)
+    }
+
+    /// The strip's counts on Today: what needs a look among the shown day's open cards.
+    private func looksOfDay(_ b: Board, unlooked: [BoardTask], today: String) -> [BoardAttention.Count] {
+        var shown = b
+        shown.tasks = unlooked
+        return BoardAttention.counts(BoardLogic.tasks(onDay: shownDay(today), of: shown, today: today).filter { !$0.isDone })
     }
 
     /// The calendar's events for the day shown: the live list for the next
@@ -558,32 +579,81 @@ struct BoardView: View {
         return CalendarService.holds(date) ? island.calendarEvents : dayEvents
     }
 
-    /// The Today mode: Not planned, the day, the timeline; the filter bar narrows all three, never the meetings.
+    /// A day's own events: the live list holds the next two weeks, so it is cut to the day.
+    private func eventsOf(_ d: String, today: String) -> [CalendarEventItem] {
+        let all = events(for: d, today: today)
+        guard let date = BoardLogic.date(ofDay: d), CalendarService.holds(date) else { return all }
+        return all.filter { BoardLogic.dayKey($0.startDate) == d }
+    }
+
+    /// What a card's name is in the Undo toast: its ticket id, else its title.
+    private func name(_ id: UUID) -> String {
+        guard let t = store.task(id) else { return "" }
+        return store.board.displayId(of: t) ?? t.title
+    }
+
+    /// The Today mode: the day bar, the tray over the timeline, Not planned beside them; the strip narrows all three, never the meetings.
     private func todayView(_ b: Board, matching: [BoardTask], today: String, running: Set<UUID>) -> some View {
         var shown = b
         shown.tasks = matching
         let d = shownDay(today)
         let line: (BoardTask) -> String? = { t in BoardCardView.nowLine(task: t, session: runs.liveSession(for: t), state: runs.state(of: t)) }
+        let suggest: (() -> Void)? = b.settings.aiSuggestions ? { day = nil; suggestTimes(today: today) } : nil
         return TodayView(board: shown, today: today, day: Binding(get: { day ?? today }, set: { day = $0 == today ? nil : $0 }),
                          selected: selectedTask, running: running,
-                         // Plan my day's blocks the bar does not hold yet: cards with no estimate.
-                         suggested: d == today ? TodayPlan.proposed(proposal?.blocks ?? [], tasks: matching) : [],
-                         line: line,
+                         events: eventsOf(d, today: today),
+                         // A day outside the calendar's two weeks is read only when shown: the strip's other days are tasks only.
+                         weekEvents: { other in
+                             if other == d { return eventsOf(d, today: today) }
+                             guard let date = BoardLogic.date(ofDay: other), CalendarService.holds(date) else { return nil }
+                             return eventsOf(other, today: today)
+                         },
+                         calendarOn: island.calendarAccess == .authorized,
+                         options: b.todayView,
+                         inspectorOpen: inspector?.wrappedValue ?? false,
+                         reading: BoardLogic.isReading(b),
+                         dragging: nav.dragging != nil,
+                         proposal: d == today ? proposal : nil,
+                         suggesting: suggesting,
+                         card: { t, look in AnyView(card(t, shown, look: look)) },
                          onSelect: { id in focused = id; selectedTask = id },
-                         onSchedule: { id, to, before in store.schedule(id, on: to, before: before); nav.dragging = nil },
+                         onSchedule: { id, to, before in
+                             store.planChange([id], words: TodayPlan.movedWords([name(id)], to: to, start: nil, today: today)) {
+                                 store.schedule(id, on: to, before: before)
+                             }
+                             nav.dragging = nil
+                         },
                          onDropTemplate: { tpl, on in focused = store.use(template: tpl, day: on)?.id; nav.dragging = nil },
                          onQuickAdd: { title, on in quickCreate(title, day: on, openSheet: false) },
                          onDragStart: { nav.dragging = .task($0) },
                          prompt: Rituals.prompt(b.settings, today: today, minute: TodayPlan.minute(of: Date())),
                          onRitual: { nav.open($0, today: today) },
-                         onNotToday: { r in if r == .planning { store.markPlanned(on: today) } else { store.markShutDown(on: today) } }) {
-            rail(shown, day: d, today: today, running: running, line: line)
+                         onNotToday: { store.putOff($0, on: today) },
+                         onFit: { nav.open(.planning, today: today); nav.ritualStep[.planning] = 2 },
+                         onSuggest: suggest,
+                         onEstimate: { estimate(today: today) },
+                         onKeepAll: keepAll,
+                         onDiscardAll: { proposal = nil; estimates = [] },
+                         onFold: { fold in
+                             var o = b.todayView
+                             o.notPlanned = fold ? .fold : .show
+                             store.setTodayView(o)
+                         },
+                         onAllowCalendar: { nav.allowCalendar() }) {
+            rail(shown, day: d, today: today, running: running, line: line, onToday: true)
         }
     }
 
     /// A day's timeline: Today's, and the rituals' (today while planning, tomorrow at shutdown).
-    private func rail(_ shown: Board, day d: String, today: String, running: Set<UUID>, line: @escaping (BoardTask) -> String?) -> some View {
-        TimeboxRail(board: shown, day: d, isToday: d == today, events: events(for: d, today: today), selected: selectedTask,
+    /// Today's own draws the Display options and fills its pane.
+    private func rail(_ shown: Board, day d: String, today: String, running: Set<UUID>, line: @escaping (BoardTask) -> String?,
+                      onToday: Bool = false) -> some View {
+        let options = shown.todayView
+        let isToday = d == today
+        let railEvents = events(for: d, today: today)
+        let busy = TodayPlan.busy(events: railEvents, tasks: BoardLogic.tasks(onDay: d, of: shown, today: today), blocks: shown.focusBlocks,
+                                  day: d, snap: shown.settings.snapMinutes)
+        return TimeboxRail(board: shown, day: d, isToday: isToday, events: railEvents, selected: selectedTask,
                     running: running, dragging: dragPreview, line: line,
                     onSelect: { id in focused = id; selectedTask = id },
                     onDropTask: { id, minute in timebox(id, at: minute, today: d) },
@@ -596,13 +666,18 @@ struct BoardView: View {
                     onClear: { id in store.edit(id) { $0.startMinute = nil } },
                     onAddEventAsTask: { e in addEvent(e) },
                     proposal: d == today ? proposal : nil, estimates: d == today ? estimates : [],
-                    onKeep: keepSuggestions,
-                    onDiscard: { proposal = nil; estimates = [] },
-                    // In a ritual, ⏎ and esc are the ritual's: the banner keeps its buttons only.
-                    bannerKeys: nav.ritual == nil,
                     focusSpans: pomodoro.history?.spans ?? [],
                     focusRunning: pomodoro.focusSpans(now: Date()),
-                    onRemoveFocus: { id in store.removeFocusBlock(id) })
+                    onRemoveFocus: { id in store.removeFocusBlock(id) },
+                    fills: onToday,
+                    hours: onToday ? TodayPlan.hours(options.hours, settings: shown.settings, busy: busy) : nil,
+                    showsFree: onToday && options.freeTime,
+                    nowMinute: isToday ? TodayPlan.minute(of: Date()) : nil,
+                    showsDone: onToday ? options.doneToday : true,
+                    onKeepOne: keepOne, onDiscardOne: discardOne,
+                    onKeepFocus: keepFocus, onDiscardFocus: discardFocus,
+                    onFocus: { id in pomodoro.startFocus(task: id) },
+                    cards: cards)
     }
 
     /// A ritual, in place of the band and the columns: the whole board (rituals are not filtered).
@@ -610,10 +685,14 @@ struct BoardView: View {
     private func ritualView(_ r: BoardNavigator.Ritual, _ b: Board, today: String, running: Set<UUID>) -> some View {
         let line: (BoardTask) -> String? = { t in BoardCardView.nowLine(task: t, session: runs.liveSession(for: t), state: runs.state(of: t)) }
         let today = nav.day(of: r, today: today)
-        return RitualView(ritual: r, board: b, today: today, events: { events(for: $0, today: today) }, running: running, selected: selectedTask,
-                          proposal: proposal, onPlanDay: b.settings.aiSuggestions ? { planDay(today: today) } : nil,
-                          onKeep: keepSuggestions, onDiscard: { proposal = nil; estimates = [] },
-                          onSelect: { id in focused = id; selectedTask = id }, line: line) { d in
+        return RitualView(ritual: r, board: b, today: today, events: { events(for: $0, today: today) },
+                          calendarOn: island.calendarAccess == .authorized, running: running, selected: selectedTask,
+                          proposal: proposal, suggesting: suggesting,
+                          onSuggest: b.settings.aiSuggestions ? { suggestTimes(today: today) } : nil,
+                          onKeepAll: keepAll, onDiscardAll: { proposal = nil; estimates = [] },
+                          onKeepOne: keepOne, onDiscardOne: discardOne,
+                          onSelect: { id in focused = id; selectedTask = id },
+                          card: { t, look in AnyView(card(t, b, look: look)) }) { d in
             rail(b, day: d, today: today, running: running, line: line)
         }
         // Another ritual is another view: its step's cards are worked out as it shows.
@@ -813,11 +892,19 @@ struct BoardView: View {
     }
 
     private func card(_ t: BoardTask, _ b: Board) -> some View {
+        card(t, b, look: TodayCardLook(size: b.view.cardSize, ghost: dragging == t.id))
+    }
+
+    /// A card as Today draws it: its size, ghosted while dragged, and Suggest times' start.
+    private func card(_ t: BoardTask, _ b: Board, look: TodayCardLook) -> some View {
         let canStart = runs.canStart(t)
-        return BoardCardView(task: t, context: .init(t, in: b), view: b.view, session: runs.liveSession(for: t), runState: runs.state(of: t),
+        var view = b.view
+        view.cardSize = look.size
+        return BoardCardView(task: t, context: .init(t, in: b), view: view, session: runs.liveSession(for: t), runState: runs.state(of: t),
                       focused: focused == t.id, selected: selection.contains(t.id), open: selectedTask == t.id,
-                      ghost: dragging == t.id, canStart: canStart,
+                      ghost: look.ghost, canStart: canStart,
                       statusColumn: nav.today && !inboxMode ? BoardLogic.stage(of: t) : nil,
+                      suggested: look.suggested,
                       onToggleDone: { store.setDone(t.id, !t.isDone) },
                       onStart: { start(t.id) }, onApprove: { store.approve(t.id) },
                       onEdit: { focused = t.id; selectedTask = t.id },
@@ -873,7 +960,7 @@ struct BoardView: View {
         let ids = picked.map(\.id)
         return VStack(spacing: 8) {
             BoardRefusalToast(store: store)
-            if let undo = planUndo { planUndoToast(undo) }
+            if let undo = store.planUndo { planUndoToast(undo) }
             if !picked.isEmpty {
                 BoardBulkBar(title: BoardBulk.title(picked), verbs: BoardBulk.verbs(picked, board: b), count: picked.count, labels: b.labels,
                              common: Self.commonLabels(picked),
@@ -887,6 +974,7 @@ struct BoardView: View {
         }
         .padding(.bottom, 44)
         .animation(Motion.pop(reduceMotion), value: selection.isEmpty)
+        .animation(Motion.pop(reduceMotion), value: store.planUndo != nil)
     }
 
     /// The labels that every card has, by the board's own spelling.
@@ -899,16 +987,23 @@ struct BoardView: View {
 
     // MARK: - Suggestions
 
-    /// Plan my day: today's tasks with no estimate are estimated first from
+    /// Suggest times: today's tasks with no estimate are estimated first from
     /// their description and criteria (Apple's model, on the Mac), then laid
     /// into the free time with those lengths. Without the model, the plan
-    /// goes ahead with half an hour for each. Both are shown; Keep keeps both.
-    private func planDay(today: String) {
+    /// goes ahead with half an hour for each, and the refusal is said. Both
+    /// are shown; Keep all keeps both.
+    private func suggestTimes(today: String) {
+        guard !suggesting else { return }
+        suggesting = true
         let b = store.board
         let unestimated = store.tasks(onDay: today).filter { !$0.isDone && $0.estimateMinutes == nil && !TodayPlan.isTimed($0, on: today) }
         Task {
+            defer { suggesting = false }
             var guesses: [PlanSuggestions.Suggestion] = []
-            if !unestimated.isEmpty { guesses = (try? await PlanSuggestions.estimate(unestimated, labels: b.labels.map(\.name))) ?? [] }
+            if !unestimated.isEmpty {
+                do { guesses = try await PlanSuggestions.estimate(unestimated, labels: b.labels.map(\.name)) }
+                catch { store.refuse(error.localizedDescription) }
+            }
             var planned = store.board
             for g in guesses { if let i = planned.tasks.firstIndex(where: { $0.id == g.taskId }) { planned.tasks[i].estimateMinutes = g.minutes } }
             estimates = guesses
@@ -944,45 +1039,69 @@ struct BoardView: View {
         return "Planned " + parts.joined(separator: " and ")
     }
 
-    /// Keep what was proposed, as one change with one undo. A card carried
+    /// Keep all of what was proposed, as one change with one undo. A card carried
     /// from an earlier day is put on today with its block.
-    private func keepSuggestions() {
-        var undo = PlanUndo()
+    private func keepAll() {
         let today = store.today
-        func was(_ t: BoardTask) -> PlanUndo.Was { PlanUndo.Was(day: t.day, start: t.startMinute, estimate: t.estimateMinutes, labels: t.labels) }
-        if let p = proposal {
-            for block in p.blocks {
-                guard let t = store.task(block.taskId) else { continue }
-                undo.tasks[t.id] = was(t)
-            }
-            if !p.focus.isEmpty { undo.focusBlocks = store.keepFocusBlocks(p.focus, on: today) }
-            store.applyDayPlan(p.blocks, on: today)
+        let p = proposal, guesses = estimates
+        let blocks = p?.blocks ?? [], focus = p?.focus ?? []
+        let ids = Array(Set(blocks.map(\.taskId) + guesses.map(\.taskId)))
+        let count = blocks.count + focus.count > 0 ? blocks.count + focus.count : guesses.count
+        var kept: [UUID] = []
+        store.planChange(ids, words: count == 1 ? "Kept 1 time" : "Kept \(count) times") {
+            if !blocks.isEmpty { store.applyDayPlan(blocks, on: today) }
+            if !guesses.isEmpty { store.setEstimates(guesses) }
+            if !focus.isEmpty { kept = store.keepFocusBlocks(focus, on: today) }
         }
-        if !estimates.isEmpty {
-            for s in estimates { if let t = store.task(s.taskId), undo.tasks[t.id] == nil { undo.tasks[t.id] = was(t) } }
-            store.setEstimates(estimates)
-        }
+        if !kept.isEmpty { store.notePlanBlocks(kept) }
         proposal = nil; estimates = []
-        planUndo = undo.isEmpty ? nil : undo
-        planUndoCount += 1
     }
 
+    /// One suggestion kept on its own, with its own Undo.
+    private func keepOne(_ id: UUID) {
+        guard let p = proposal, let block = p.blocks.first(where: { $0.taskId == id }) else { return }
+        let today = store.today
+        let guesses = estimates.filter { $0.taskId == id }
+        store.planChange([id], words: TodayPlan.movedWords([name(id)], to: today, start: block.start, today: today)) {
+            store.applyDayPlan([block], on: today)
+            if !guesses.isEmpty { store.setEstimates(guesses) }
+        }
+        estimates.removeAll { $0.taskId == id }
+        proposal = DayPlanner.removing(id, from: p)
+    }
+
+    private func discardOne(_ id: UUID) {
+        estimates.removeAll { $0.taskId == id }
+        guard let p = proposal else { return }
+        proposal = DayPlanner.removing(id, from: p)
+    }
+
+    /// A suggested focus block kept on its own. The store's undo holds cards, so a lone block has none.
+    private func keepFocus(at start: Int) {
+        guard let p = proposal, let block = p.focus.first(where: { $0.start == start }) else { return }
+        store.keepFocusBlocks([block], on: store.today)
+        proposal = DayPlanner.removingFocus(at: start, from: p)
+    }
+
+    private func discardFocus(at start: Int) {
+        guard let p = proposal else { return }
+        proposal = DayPlanner.removingFocus(at: start, from: p)
+    }
+
+    /// The toast's line: the change's own words, else what a plan kept.
     private func planUndoToast(_ undo: PlanUndo) -> some View {
         HStack(spacing: 10) {
-            Text(Self.planLine(tasks: undo.tasks.count, blocks: undo.focusBlocks.count))
-            Button("Undo") {
-                store.undoPlan(undo)
-                planUndo = nil
-            }
-            .buttonStyle(.link)
+            Text(undo.words.isEmpty ? Self.planLine(tasks: undo.tasks.count, blocks: undo.focusBlocks.count) : undo.words)
+            Button("Undo") { store.undoPlanChange() }
+                .buttonStyle(.link)
         }
         .font(.system(size: 12))
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
         .transition(.move(edge: .bottom).combined(with: .opacity))
-        // Each kept plan gets its own eight seconds; a cancelled wait clears nothing.
-        .task(id: planUndoCount) {
-            do { try await Task.sleep(for: .seconds(8)); planUndo = nil } catch {}
+        // Each change gets its own eight seconds; a cancelled wait clears nothing.
+        .task(id: store.planUndoCount) {
+            do { try await Task.sleep(for: .seconds(8)); store.dismissPlanUndo() } catch {}
         }
     }
 
@@ -1048,10 +1167,12 @@ struct BoardView: View {
     private func timebox(_ id: UUID, at minute: Int, today: String) {
         dragging = nil; nav.dragging = nil
         let snap = store.board.settings.snapMinutes
-        store.schedule(id, on: today, startMinute: minute)
-        store.edit(id) { t in
-            t.startMinute = minute
-            if t.estimateMinutes == nil { t.estimateMinutes = BoardLogic.blockMinutes(nil, snap: snap) }
+        store.planChange([id], words: TodayPlan.movedWords([name(id)], to: today, start: minute, today: store.today)) {
+            store.schedule(id, on: today, startMinute: minute)
+            store.edit(id) { t in
+                t.startMinute = minute
+                if t.estimateMinutes == nil { t.estimateMinutes = BoardLogic.blockMinutes(nil, snap: snap) }
+            }
         }
     }
 
@@ -1109,7 +1230,9 @@ struct BoardView: View {
             let ids = Self.acting(selection: selection, focused: focused)
             let allDone = !ids.isEmpty && ids.allSatisfy { store.task($0)?.isDone == true }
             for id in ids { store.setDone(id, !allDone) }
-        case .moveToToday: if let f = focused { store.schedule(f, on: store.today) }
+        case .moveToToday:
+            // Today has no focused card: t shows today itself.
+            if nav.today { day = nil } else if let f = focused { store.schedule(f, on: store.today) }
         case .todayMode: if inboxMode { nav.showToday() } else { nav.today.toggle() }
         case .inboxMode: nav.showInbox()
         case .search: nav.focusSearch()
@@ -1122,6 +1245,10 @@ struct BoardView: View {
             guard let p = position() else { return focusFirst() }
             focused = grid[p.c][min(grid[p.c].count - 1, p.r + 1)]
         case .focusLeft, .focusRight:
+            if nav.today {
+                day = Self.steppedDay(from: shownDay(store.today), today: store.today, forward: action == .focusRight)
+                return
+            }
             guard let p = position() else { return focusFirst() }
             let step = action == .focusLeft ? -1 : 1
             var c = p.c + step

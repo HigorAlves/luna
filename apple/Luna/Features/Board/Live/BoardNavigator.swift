@@ -30,6 +30,8 @@ final class BoardNavigator {
 
     /// A day's calendar events outside the window the calendar holds, read once when shown.
     func events(on date: Date) async -> [CalendarEventItem] { await calendar.events(on: date) }
+    /// Calendar access is off: System Settings' Privacy page for it, from the user's click.
+    func allowCalendar() { calendar.openPrivacySettings() }
 
     /// Whether a Luna machine is connected: a pull request opens on GitHub with none. Tests hand in their own.
     @ObservationIgnored var hasMachine: @MainActor () -> Bool = { GitStore.hasMachine }
