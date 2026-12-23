@@ -16,7 +16,7 @@ struct BoardStageMenu: View {
 
     @Environment(\.dismiss) private var dismiss
     /// The study's target; Insights draws the same line.
-    nonisolated static let passTarget = 0.7
+    nonisolated static let passTarget = BoardInsights.passTarget
 
     nonisolated static func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded())) %" }
 

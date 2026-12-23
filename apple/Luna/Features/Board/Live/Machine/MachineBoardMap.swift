@@ -327,6 +327,7 @@ enum MachineBoardMap {
         out.archived = p.archived
         out.paused = !p.active
         out.monthBudgetUSD = p.budgetUsd
+        out.repo = p.repo
         // Its run choices are its client on the machine, nothing else: what the Projects modal shows is what applies.
         MachineBoardClient.read(project: p.client, into: &out)
         if let recipe = p.recipeId { out.harnessId = "user.\(recipe)" }

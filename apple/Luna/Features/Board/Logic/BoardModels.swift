@@ -456,6 +456,8 @@ struct BoardProject: Identifiable, Codable, Equatable, Sendable {
     var paused = false
     /// What its runs may spend in a month; nil = no limit.
     var monthBudgetUSD: Double? = nil
+    /// Its repository on the machine ("github.com/acme/app"); Insights reads the numbers of this one.
+    var repo: String? = nil
 
     init(id: UUID = UUID(), name: String, prefix: String? = nil, hue: Int = 0) {
         self.id = id
@@ -480,6 +482,7 @@ struct BoardProject: Identifiable, Codable, Equatable, Sendable {
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         monthBudgetUSD = try c.decodeIfPresent(Double.self, forKey: .monthBudgetUSD)
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
     }
 
 }
