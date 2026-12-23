@@ -3,15 +3,18 @@ import LunaDesign
 import AppKit
 import BuddyEngine
 
-/// Git's list, as the study draws it: the band (the view's name, how many
-/// and "oldest first"; Filter, Refresh), then a section per group with its
-/// chevron and count, the groups that don't wait on you folded at the
-/// bottom. ↑↓ walk the rows, ⌘K or a right-click opens a row's actions, c t
-/// v m ⇧X o run one. When GitHub can't be read it says why above what was
-/// read; with nothing waiting it says so; with no machine it asks for one.
+/// Git's list, as the study draws it: one band (the view's name and its
+/// line, the sort, the sync pill, Filter and the side panel's toggle), the
+/// notices, then the groups with the rows that say why they wait, or What
+/// changed's feed. ↑↓ walk the rows, ↩ opens the review, x or a right-click
+/// opens a row's actions, c t v m ⇧X o run one. Before the first read the
+/// rows are still skeletons; when GitHub can't be read it says why above
+/// what was read; with nothing waiting it says so; with no machine it asks
+/// for one.
 struct GitListView: View {
     let onRun: (GitAction, GitPull) -> Void
     var onSearch: () -> Void = {}
+    /// The window's side panel, shown or hidden from the band's end as on the board.
     var inspector: Binding<Bool>? = nil
     @Environment(GitStore.self) private var git
     @Environment(IslandState.self) private var state
@@ -21,78 +24,91 @@ struct GitListView: View {
     /// The row whose actions are open.
     @State private var menuFor: String?
     @State private var filtering = false
+    @State private var syncing = false
+    /// The list is short of room: the band and the rows give up their words.
+    @State private var narrow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HarnessGate(subject: .init(name: "Pull requests", plural: true), isSetUp: GitStore.hasMachine) { list }
+        let now = Date()
+        VStack(spacing: 0) {
+            band(now: now)
+            HarnessGate(subject: .init(name: "Pull requests", plural: true), isSetUp: GitStore.hasMachine) { list(now: now) }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 600 } action: { narrow = $0 }
     }
 
-    @ViewBuilder private var list: some View {
+    /// Nothing was read yet and nothing went wrong: the Harness is up and the first read is on its way.
+    private var firstRead: Bool {
+        state.githubSnapshot == nil && (state.githubError ?? "").isEmpty && state.machineProblem == nil && !git.gated
+    }
+
+    @ViewBuilder private func list(now: Date) -> some View {
         let pulls = git.pulls
-        // The store's, worked out once per change, not per draw.
-        let sections = git.sections
+        let groups = git.groups
         let count = git.shownCount
-        let now = Date()
         // Read once for every row: the repositories' colours are the board's projects'.
         let projects = board.board.projects
         let snapshot = state.githubSnapshot
         let capped = Self.capped(snapshot, view: git.view)
         VStack(spacing: 0) {
-            band(count: count, pulls: git.shownPulls)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let offline = unreadable {
-                            GitOfflineCard(offline: offline, readAgo: offline == .unread ? nil : state.githubUpdatedAt.map { GitInbox.age($0, now: now) })
-                                .padding(.top, 10)
-                        }
-                        GitAccountProblems(readers: desk.readers, unchosen: GitAccountWords.unchosen(git.shownPulls), notice: desk.notice).padding(.top, 10)
-                        if snapshot != nil, git.view == .needsYou, count == 0, git.query.isEmpty {
-                            GitNothingCard(line: GitInbox.nothingLine(pulls)).padding(.vertical, 12)
-                        }
-                        ForEach(Array(sections.enumerated()), id: \.element.id) { i, s in
-                            sectionView(s, caption: s.folded && !(i > 0 && sections[i - 1].folded), now: now, projects: projects,
-                                        capped: s.split == .reviewRequested ? capped.reviews : nil)
-                        }
-                        if sections.isEmpty, snapshot != nil, !(git.view == .needsYou && count == 0 && git.query.isEmpty) {
-                            Text(git.query.isEmpty ? "No pull request here." : "No pull request matches “\(git.query)”.")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.top, 40)
-                        }
-                        if let mine = capped.mine {
-                            GitCappedLink(text: mine + " of your pull requests listed", url: Self.minePage)
-                                .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 6)
-                        }
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 4)
-                    // One popover for the list, at the row whose actions are open.
-                    .overlayPreferenceValue(GitMenuAnchor.self) { anchor in
-                        GeometryReader { geo in
-                            let r = anchor.map { geo[$0] } ?? .zero
-                            Color.clear
-                                .frame(width: r.width, height: r.height)
-                                .popover(isPresented: menuShown, arrowEdge: .bottom) {
-                                    if let p = git.pull(menuFor) {
-                                        GitActionMenu(pull: p, readAt: state.githubUpdatedAt) { a in run(a, p) }
-                                    }
+            if git.view == .changed {
+                noticeStack(now: now).padding(.horizontal, 14)
+                feed(now: now)
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            noticeStack(now: now)
+                            if firstRead {
+                                skeletons
+                            } else {
+                                if snapshot != nil, git.view == .needsYou, count == 0, git.query.isEmpty {
+                                    GitNothingCard(line: GitInbox.nothingLine(pulls)).padding(.vertical, 12)
                                 }
-                                // Laid out there, not offset: the popover points at the frame.
-                                .padding(.leading, r.minX).padding(.top, r.minY)
+                                ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
+                                    groupView(g, caption: g.folded && !(i > 0 && groups[i - 1].folded), now: now, projects: projects,
+                                              capped: g.kind == .reviewRequested ? capped.reviews : nil)
+                                }
+                                if groups.isEmpty, snapshot != nil, !(git.view == .needsYou && count == 0 && git.query.isEmpty) {
+                                    Text(git.query.isEmpty ? "No pull request here." : "No pull request matches “\(git.query)”.")
+                                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity).padding(.top, 40)
+                                }
+                                if let mine = capped.mine {
+                                    GitCappedLink(text: mine + " of your pull requests listed", url: Self.minePage)
+                                        .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 6)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 4)
+                        // One popover for the list, at the row whose actions are open.
+                        .overlayPreferenceValue(GitMenuAnchor.self) { anchor in
+                            GeometryReader { geo in
+                                let r = anchor.map { geo[$0] } ?? .zero
+                                Color.clear
+                                    .frame(width: r.width, height: r.height)
+                                    .popover(isPresented: menuShown, arrowEdge: .bottom) {
+                                        if let p = git.pull(menuFor) {
+                                            GitActionMenu(pull: p, readAt: state.githubUpdatedAt) { a in run(a, p) }
+                                        }
+                                    }
+                                    // Laid out there, not offset: the popover points at the frame.
+                                    .padding(.leading, r.minX).padding(.top, r.minY)
+                            }
                         }
                     }
-                }
-                .scrollIndicators(.automatic)
-                .onChange(of: git.selected) { _, id in
-                    if let id { withAnimation(Motion.select(reduceMotion)) { scroll.scrollTo(id) } }
+                    .scrollIndicators(.automatic)
+                    .onChange(of: git.selected) { _, id in
+                        if let id { withAnimation(Motion.select(reduceMotion)) { scroll.scrollTo(id) } }
+                    }
                 }
             }
             KeyFooter(desk: desk.keys)
         }
         .surfaceKeys(desk.keys, keySource)
         .onAppear {
-            if git.selected == nil || !GitStore.order(sections, toggled: git.toggled).contains(git.selected ?? "") {
-                git.selected = GitStore.order(sections, toggled: git.toggled).first
-            }
+            if git.selected == nil || !git.order.contains(git.selected ?? "") { git.selected = git.order.first }
         }
         .animation(Motion.fade(reduceMotion), value: git.view)
     }
@@ -133,19 +149,36 @@ struct GitListView: View {
 
     // MARK: Band
 
-    private func band(count: Int, pulls: [GitPull]) -> some View {
-        WindowBand {
+    private var bandState: GitBandState {
+        git.gated ? .offline : !GitStore.hasMachine ? .notConnected : firstRead ? .firstRead(accounts: desk.readers.count) : .live
+    }
+
+    private func band(now: Date) -> some View {
+        let pulls = git.shownPulls
+        let live = bandState == .live
+        let facts = GitBandFacts(view: git.view, shown: git.shownCount,
+                                 accounts: desk.isMixed ? GitInbox.accounts(pulls, in: git.view) : 0,
+                                 sort: git.sort, unseen: git.unseen, seenAt: git.seenAt, keepsActivity: git.keepsActivity)
+        return WindowBand {
             VStack(alignment: .leading, spacing: 1) {
                 Text(GitInbox.title(git.view, readers: desk.readers)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(GitInbox.subtitle(count: count, view: git.view, accounts: desk.isMixed ? GitInbox.accounts(pulls, in: git.view) : 0)).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(GitHealth.band(facts, state: bandState)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
+            .layoutPriority(-1)
             Spacer(minLength: 8)
+            if live, git.view != .changed { sortSegments }
+            syncPill()
             ComposerChip(open: filtering, help: "Show one repository's pull requests", chevron: false, action: { filtering.toggle() }) {
                 HStack(spacing: 5) {
-                    Label(git.repository.map(GitInbox.shortName) ?? "Filter", systemImage: "line.3.horizontal.decrease")
-                    InspectorKeycap(keys: PullKeys.keys(.filter))
+                    if narrow {
+                        Label("Filter", systemImage: "line.3.horizontal.decrease").labelStyle(.iconOnly)
+                    } else {
+                        Label(git.repository.map(GitInbox.shortName) ?? "Filter", systemImage: "line.3.horizontal.decrease")
+                        InspectorKeycap(keys: PullKeys.keys(.filter))
+                    }
                 }
             }
+            .disabled(!live)
             .popover(isPresented: $filtering, arrowEdge: .bottom) {
                 let repos = GitInbox.repositories(pulls)
                 PopoverList(title: "Repository", rows: [PopoverListRow(id: "", title: "Every repository", detail: "\(pulls.count) open")]
@@ -153,36 +186,98 @@ struct GitListView: View {
                             chosen: git.repository ?? "", width: 260,
                             onPick: { id in git.repository = id.isEmpty ? nil : id; filtering = false }) { EmptyView() }
             }
-            ComposerChip(open: git.refreshing, help: "Read GitHub now", chevron: false, action: { git.refresh() }) {
-                HStack(spacing: 5) {
-                    Label(git.refreshing ? "Reading…" : "Refresh", systemImage: "arrow.triangle.2.circlepath")
-                    InspectorKeycap(keys: PullKeys.keys(.refresh))
-                }
-            }
-            .disabled(git.refreshing)
+        } trailing: {
+            if let inspector { InspectorToggle(isOn: inspector) }
         }
     }
 
-    // MARK: Sections
+    private var sortSegments: some View {
+        let pick = Binding(get: { git.sort }, set: { git.sort = $0 })
+        return ThemedSegments(segments: GitSort.allCases.map { ThemedSegment(id: $0, label: narrow ? $0.short : $0.label) },
+                              selection: pick, raised: true)
+            .fixedSize()
+    }
 
-    @ViewBuilder private func sectionView(_ s: GitSection, caption: Bool, now: Date, projects: [BoardProject], capped: String?) -> some View {
-        let open = GitStore.isOpen(s, toggled: git.toggled)
+    /// The pill counts up: its words are made again every 30 s, as Jira's does.
+    private func syncPill() -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let pill = GitHealth.pill(readAt: state.githubUpdatedAt, readers: desk.readers, error: readError, served: served,
+                                      gated: git.gated, reading: firstRead || git.readStarted, now: context.date)
+            JiraSyncPill(pill: pill, open: syncing, narrow: narrow, action: { syncing.toggle() })
+                .popover(isPresented: $syncing, arrowEdge: .bottom) {
+                    JiraSyncPopover(
+                        sites: GitHealth.popover(readers: desk.readers, gated: git.gated, counts: accountCounts, repos: accountRepos, now: context.date),
+                        foot: GitHealth.popoverFoot(gated: git.gated, readAt: state.githubUpdatedAt), gated: git.gated,
+                        reading: git.refreshing,
+                        onReadAgain: { git.refresh() },
+                        onRenew: { syncing = false; openGitHubSettings() },
+                        onTryAgain: { git.refresh() },
+                        service: "GitHub")
+                }
+        }
+    }
+
+    // MARK: Notices
+
+    private func openGitHubSettings() { state.openSettings(at: .machineGitHub) }
+
+    private var readError: String? { (state.githubError ?? "").isEmpty ? nil : state.githubError }
+
+    /// False when GitHub is off on the Harness: the desk says so, and nothing else says it.
+    private var served: Bool? { desk.notice == nil ? nil : false }
+
+    /// Pull requests by the account that reads them.
+    private var accountCounts: [String: Int] {
+        git.pulls.reduce(into: [:]) { if case .id(let id) = $1.pr.machine?.account { $0[id, default: 0] += 1 } }
+    }
+
+    /// The repositories each account reads, from the pull requests it carries.
+    private var accountRepos: [String: [String]] {
+        var out: [String: [String]] = [:]
+        for p in git.pulls {
+            guard case .id(let id) = p.pr.machine?.account, !(out[id] ?? []).contains(p.pr.repository) else { continue }
+            out[id, default: []].append(p.pr.repository)
+        }
+        return out
+    }
+
+    /// One notice per problem. The poll's error is the offline card's: it is left out here so it is said once.
+    @ViewBuilder private func noticeStack(now: Date) -> some View {
+        let notices = GitHealth.notices(readers: desk.readers, error: nil, served: served, unchosen: GitAccountWords.unchosen(git.shownPulls),
+                                        gated: git.gated, counts: accountCounts, readAt: state.githubUpdatedAt)
+        VStack(spacing: 6) {
+            if !firstRead, let offline = unreadable {
+                GitOfflineCard(offline: offline, readAgo: offline == .unread ? nil : state.githubUpdatedAt.map { GitInbox.age($0, now: now) })
+            }
+            ForEach(notices) { n in JiraNoticeView(notice: n, onRenew: openGitHubSettings) }
+        }
+        .padding(.top, 10)
+    }
+
+    // MARK: Groups
+
+    @ViewBuilder private func groupView(_ g: GitGroup, caption: Bool, now: Date, projects: [BoardProject], capped: String?) -> some View {
+        let open = GitGroups.isOpen(g, toggled: git.toggled)
+        let ink: Color = g.kind == .harness ? InspectorInk.approval : g.folded ? GitInk.faint : GitInk.strong
         HStack(spacing: 8) {
             Button {
                 withAnimation(Motion.select(reduceMotion)) {
-                    let kind = GitGroupKind(s.split)
-                    if git.toggled.contains(kind) { git.toggled.remove(kind) } else { git.toggled.insert(kind) }
+                    if git.toggled.contains(g.kind) { git.toggled.remove(g.kind) } else { git.toggled.insert(g.kind) }
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 11)
-                    Text(s.split.sectionLabel)
-                    Text("\(s.pulls.count)").fontWeight(.medium).foregroundStyle(GitInk.faint)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 11)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .animation(Motion.select(reduceMotion), value: open)
+                    Text(g.kind.sectionLabel)
+                    Text("\(g.pulls.count)").fontWeight(.medium).foregroundStyle(GitInk.faint)
+                    if let why = g.kind.why ?? (caption ? "not waiting on you" : nil) {
+                        Text(why).font(.system(size: 11.5, weight: .regular)).foregroundStyle(.tertiary).lineLimit(1)
+                    }
                     Spacer(minLength: 4)
-                    if caption { Text("not waiting on you").font(.system(size: 11, weight: .regular)).foregroundStyle(GitInk.faint) }
                 }
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(s.folded ? GitInk.faint : GitInk.strong)
+                .foregroundStyle(ink)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -191,25 +286,82 @@ struct GitListView: View {
         }
         .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 6)
         if open {
-            ForEach(s.pulls) { p in
+            ForEach(g.pulls) { p in
                 GitPullRow(pull: p, selected: git.selected == p.id, now: now,
                            repoHex: GitInbox.colorHex(p.pr.repository, projects: projects),
                            account: desk.tag(p),
                            onPick: { git.selected = p.id; desk.keys.refocus() },
                            onMenu: { menuFor = p.id },
-                           onRun: { a in run(a, p) })
+                           onRun: { a in run(a, p) },
+                           story: git.stories[p.id], narrow: narrow,
+                           onButton: { button in press(button, on: p) })
                     .id(p.id)
                     .anchorPreference(key: GitMenuAnchor.self, value: .bounds) { menuFor == p.id ? $0 : nil }
             }
         }
     }
 
+    /// A row's button: the pick follows it, then it does what its words say.
+    private func press(_ button: GitRowButton, on pull: GitPull) {
+        git.selected = pull.id
+        switch button {
+        case .review, .reviewAgain: git.openReview()
+        case .readReview:
+            git.inspectorTab = .activity
+            inspector?.wrappedValue = true
+        case .answerThreads: onRun(.answerThreads, pull)
+        case .merge: desk.ask(.merge, pull)
+        }
+    }
+
+    // MARK: The feed
+
+    private func feed(now: Date) -> some View {
+        @Bindable var git = git
+        return GitFeedView(days: git.feedDays, counts: git.feedCounts, filter: $git.feedFilter, selected: git.selectedEntry,
+                           seenAt: git.seenAt, now: now, reading: firstRead, keepsActivity: git.keepsActivity,
+                           onPick: { entry in
+                               git.selectedEntry = entry.id
+                               git.selected = entry.pullID
+                               desk.keys.refocus()
+                           },
+                           onMarkSeen: { Task { await git.markSeen() } })
+    }
+
+    // MARK: Skeletons
+
+    /// Six static rows: nothing pulses, so Reduce Motion has nothing to stop.
+    private var skeletons: some View {
+        VStack(spacing: 16) {
+            ForEach(0..<6, id: \.self) { i in
+                HStack(spacing: 10) {
+                    Circle().fill(Color.primary.opacity(0.08)).frame(width: 16, height: 16)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)).frame(width: 96, height: 10)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)).frame(width: 40, height: 10)
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08))
+                            .frame(width: geo.size.width * CGFloat(62 - i * 6) / 100, height: 10)
+                            .frame(maxHeight: .infinity, alignment: .center)
+                    }
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)).frame(width: 40, height: 10)
+                }
+                .frame(height: 16)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 14)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reading GitHub")
+    }
+
     // MARK: Keys
 
     private var keySource: KeySource {
         KeySource([.surface(PullKeys.self, facts: {
-            desk.facts(git.pick, filtered: git.repository != nil, refreshing: git.refreshing, hasAll: state.githubAllSnapshot != nil,
-                       hasRows: !git.order.isEmpty)
+            var facts = desk.facts(git.pick, filtered: git.repository != nil, refreshing: git.refreshing, hasAll: state.githubAllSnapshot != nil,
+                                   hasRows: !git.order.isEmpty)
+            facts.inFeed = git.view == .changed
+            facts.hasUnseen = git.unseen > 0
+            return facts
         }, run: { action, stroke in perform(action, stroke) }, prompt: { action in
             guard let pick = git.pick else { return nil }
             return action == .clone ? desk.clonePrompt(pick) : PullKeys.action(action).flatMap { desk.prompt($0, pick) }
@@ -225,17 +377,22 @@ struct GitListView: View {
 
     private func perform(_ action: PullKeys.Action, _ stroke: KeyStroke) {
         let order = git.order
-        func move(_ by: Int) { git.selected = GitStore.step(order, from: git.selected, by: by) }
+        func pick(_ id: String?) {
+            git.selected = id
+            // The feed's wash follows the pick to that pull request's newest entry.
+            if git.view == .changed { git.selectedEntry = git.feedEntries.first { $0.pullID == id }?.id }
+        }
+        func move(_ by: Int) { pick(GitStore.step(order, from: git.selected, by: by)) }
         switch action {
         case .up: move(-1)
         case .down: move(1)
         case .halfUp: move(-8)
         case .halfDown: move(8)
-        case .first: git.selected = order.first
-        case .last: git.selected = order.last
+        case .first: pick(order.first)
+        case .last: pick(order.last)
         case .previousSplit: git.view = PullKeys.step(from: git.view, by: -1, hasAll: state.githubAllSnapshot != nil)
         case .nextSplit: git.view = PullKeys.step(from: git.view, by: 1, hasAll: state.githubAllSnapshot != nil)
-        case .split: if let digit = stroke.digit, PullKeys.views.indices.contains(digit - 1) { git.view = PullKeys.views[digit - 1] }
+        case .split: if let digit = stroke.digit, GitGroups.digits.indices.contains(digit - 1) { git.view = GitGroups.digits[digit - 1] }
         case .allRepos: git.view = .allRepos
         case .find: onSearch()
         case .filter: filtering = true
@@ -328,7 +485,7 @@ enum GitOffline: Equatable {
     /// The command that fixes it, to copy into a terminal.
     var command: String? {
         switch self {
-        case .machineDown: "pnpm start"
+        case .machineDown: "make up"
         default: nil
         }
     }
@@ -336,7 +493,7 @@ enum GitOffline: Equatable {
     /// What to do when there is no command.
     var advice: String? {
         switch self {
-        case .machineDown: "Start it with make up; Luna connects again by itself."
+        case .machineDown: "Luna connects again by itself."
         default: nil
         }
     }
