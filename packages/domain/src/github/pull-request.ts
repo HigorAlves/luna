@@ -1,6 +1,8 @@
 // A pull request as the inbox shows it: the GraphQL node the host fetched, mapped to the
 // board's shape and placed in one split. Pure: no I/O, so every rule is unit tested.
-import type { ChecksState, PrActionState, PrCheck, PrFacts, PrMenuAction, PrReview, PrSplit, PullRequest } from "@hardness/contracts";
+import type { ChecksState, PrActionState, PrBlocker, PrCheck, PrFacts, PrMenuAction, PrReview, PrSplit, PullRequest } from "@hardness/contracts";
+
+import { checkVerdict } from "./pr-checks.ts";
 
 export type { PrFacts };
 
@@ -9,23 +11,36 @@ export interface PrFieldLimits {
   requests: number;
   threads: number;
   contexts: number;
+  /** Labels read; 10 when left out. */
+  labels?: number;
+  /** Latest opinionated reviews read; 10 when left out. */
+  reviews?: number;
+  /** Ask each check whether it is required (`isRequired(pullRequestNumber:$number)`). Only a query with `$number` can; false when left out. */
+  required?: boolean;
 }
 
 /** The fields of a PR the inbox needs, shared by the per-PR query and the bulk one so both map through `fromGraphQl` alike. */
-export const prFields = ({ requests, threads, contexts }: PrFieldLimits): string => `id number title body url isDraft createdAt updatedAt baseRefName headRefName
+export const prFields = ({ requests, threads, contexts, labels = 10, reviews = 10, required = false }: PrFieldLimits): string => {
+  const isRequired = required ? " isRequired(pullRequestNumber:$number)" : "";
+  return `id number title body url isDraft createdAt updatedAt baseRefName headRefName
     author{login} authorAssociation headRepository{nameWithOwner} viewerLatestReview{state submittedAt}
     reviewDecision mergeable mergeStateStatus
-    reviewRequests(first:${requests}){nodes{requestedReviewer{__typename ... on User{login} ... on Team{slug}}}}
-    timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:10){nodes{... on ReviewRequestedEvent{createdAt requestedReviewer{__typename ... on User{login} ... on Team{slug}}}}}
+    additions deletions changedFiles
+    comments(last:1){totalCount nodes{author{login} createdAt bodyText}}
+    labels(first:${labels}){nodes{name color}}
+    latestOpinionatedReviews(first:${reviews}){nodes{author{login} state submittedAt}}
+    reviewRequests(first:${requests}){nodes{requestedReviewer{__typename ... on User{login} ... on Team{slug combinedSlug}}}}
+    timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:10){nodes{... on ReviewRequestedEvent{createdAt actor{login} requestedReviewer{__typename ... on User{login} ... on Team{slug combinedSlug}}}}}
     reviewThreads(first:${threads}){totalCount pageInfo{hasNextPage endCursor} nodes{isResolved}}
-    commits(last:1){nodes{commit{oid committedDate statusCheckRollup{state contexts(first:${contexts}){nodes{__typename
-      ... on CheckRun{name status conclusion detailsUrl}
-      ... on StatusContext{context state targetUrl}}}}}}}`;
+    commits(last:1){totalCount nodes{commit{oid committedDate author{user{login}} statusCheckRollup{state contexts(first:${contexts}){nodes{__typename
+      ... on CheckRun{name status conclusion detailsUrl${isRequired}}
+      ... on StatusContext{context state targetUrl${isRequired}}}}}}}}`;
+};
 
 /** One GraphQL query per PR: everything the inbox needs about it. Variables: owner, name, number. */
 export const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){ pullRequest(number:$number){
-    ${prFields({ requests: 50, threads: 100, contexts: 100 })}
+    ${prFields({ requests: 50, threads: 100, contexts: 100, required: true })}
   } } }`;
 
 export interface CheckRunNode {
@@ -34,6 +49,8 @@ export interface CheckRunNode {
   status: string;
   conclusion: string | null;
   detailsUrl: string | null;
+  /** Present when the query asked (`required`). */
+  isRequired?: boolean | null;
 }
 
 export interface StatusContextNode {
@@ -41,6 +58,15 @@ export interface StatusContextNode {
   context: string;
   state: string;
   targetUrl: string | null;
+  isRequired?: boolean | null;
+}
+
+/** A requested reviewer: `__typename` is absent from older fixtures. */
+interface ReviewerNode {
+  __typename?: string;
+  login?: string;
+  slug?: string;
+  combinedSlug?: string;
 }
 
 /** The `pullRequest` object `PR_QUERY` answers with. */
@@ -69,14 +95,22 @@ export interface PrNode {
   mergeStateStatus?: PullRequest["mergeState"] | null;
   /** The latest review by the account that read the PR; absent from older fixtures. */
   viewerLatestReview?: { state: string; submittedAt: string | null } | null;
-  reviewRequests: { nodes: Array<{ requestedReviewer: { login?: string; slug?: string } | null }> };
-  /** When a review was asked of whom; absent from older fixtures. */
-  timelineItems?: { nodes: Array<{ createdAt?: string; requestedReviewer?: { login?: string; slug?: string } | null }> } | null;
+  reviewRequests: { nodes: Array<{ requestedReviewer: ReviewerNode | null }> };
+  /** When a review was asked of whom, and by whom; absent from older fixtures. */
+  timelineItems?: { nodes: Array<{ createdAt?: string; actor?: { login: string } | null; requestedReviewer?: ReviewerNode | null }> } | null;
+  /** The cheap facts below are absent from older fixtures. */
+  additions?: number | null;
+  deletions?: number | null;
+  changedFiles?: number | null;
+  comments?: { totalCount: number; nodes: Array<{ author: { login: string } | null; createdAt: string; bodyText: string }> } | null;
+  labels?: { nodes: Array<{ name: string; color: string }> } | null;
+  latestOpinionatedReviews?: { nodes: Array<{ author: { login: string } | null; state: string; submittedAt: string | null }> } | null;
   /** `totalCount` is absent from older fixtures, which read as complete. */
   reviewThreads: { totalCount?: number; pageInfo?: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ isResolved: boolean }> };
   commits: {
+    totalCount?: number;
     nodes: Array<{
-      commit: { oid?: string | null; committedDate?: string | null; statusCheckRollup: { state: string; contexts: { nodes: Array<CheckRunNode | StatusContextNode> } } | null };
+      commit: { oid?: string | null; committedDate?: string | null; author?: { user: { login: string } | null } | null; statusCheckRollup: { state: string; contexts: { nodes: Array<CheckRunNode | StatusContextNode> } } | null };
     }>;
   };
 }
@@ -91,13 +125,15 @@ function verdictOf(node: CheckRunNode | StatusContextNode): { check: PrCheck; ve
   if (node.__typename === "StatusContext") {
     const state = node.state.toUpperCase();
     const verdict: Verdict = state === "SUCCESS" ? "passed" : STATUS_FAILED.has(state) ? "failed" : "pending";
-    return { check: { name: node.context, state: node.state, url: node.targetUrl }, verdict };
+    return { check: { name: node.context, state: node.state, url: node.targetUrl, ...requiredOf(node) }, verdict };
   }
   const conclusion = (node.conclusion ?? "").toUpperCase();
   const verdict: Verdict =
     node.status.toUpperCase() !== "COMPLETED" ? "pending" : RUN_FAILED.has(conclusion) ? "failed" : "passed";
-  return { check: { name: node.name, state: node.conclusion ?? node.status, url: node.detailsUrl }, verdict };
+  return { check: { name: node.name, state: node.conclusion ?? node.status, url: node.detailsUrl, ...requiredOf(node) }, verdict };
 }
+
+const requiredOf = (node: { isRequired?: boolean | null }): { required?: boolean | null } => (node.isRequired === undefined ? {} : { required: node.isRequired });
 
 /** The checks rolled up: `none` when the PR has no checks at all. */
 export function summarizeChecks(nodes: Array<CheckRunNode | StatusContextNode>): PullRequest["checks"] {
@@ -134,7 +170,7 @@ function reviewOf(node: PrNode): PrReview | null {
 export function fromGraphQl(node: PrNode, repo: string, me: string, teams: string[]): PrFacts {
   const author = node.author?.login ?? "ghost";
   const teamSet = new Set(teams.map((t) => t.toLowerCase()));
-  const isMe = (who: { login?: string; slug?: string } | null | undefined): boolean => {
+  const isMe = (who: ReviewerNode | null | undefined): boolean => {
     if (!who) return false;
     if (who.login) return who.login.toLowerCase() === me.toLowerCase();
     return who.slug !== undefined && teamSet.has(who.slug.toLowerCase());
@@ -144,6 +180,18 @@ export function fromGraphQl(node: PrNode, repo: string, me: string, teams: strin
     .filter((e) => e.createdAt && isMe(e.requestedReviewer))
     .map((e) => e.createdAt as string)
     .sort();
+  const asker = (node.timelineItems?.nodes ?? [])
+    .filter((e) => e.createdAt && isMe(e.requestedReviewer))
+    .sort((a, b) => (a.createdAt as string).localeCompare(b.createdAt as string))
+    .at(-1);
+  const reviewers = node.reviewRequests.nodes.flatMap((r) => (r.requestedReviewer ? [r.requestedReviewer] : []));
+  // `__typename` marks a node from the current query; an old fixture has none, so it adds no key.
+  const typed = reviewers.some((r) => r.__typename !== undefined);
+  const asksMeDirectly = reviewers.some((r) => r.login && isMe(r));
+  const myTeam = asksMeDirectly ? undefined : reviewers.find((r) => !r.login && isMe(r));
+  const lastComment = node.comments?.nodes[0];
+  const excerpt = lastComment ? excerptOf(lastComment.bodyText) : "";
+  const headAuthor = node.commits.nodes[0]?.commit.author;
   const threads = node.reviewThreads;
   const head = node.headRepository?.nameWithOwner ?? null;
   const mine = author.toLowerCase() === me.toLowerCase();
@@ -177,7 +225,38 @@ export function fromGraphQl(node: PrNode, repo: string, me: string, teams: strin
     updatedSinceMyReview: updatedSinceReview({ myReview, mine, isDraft: node.isDraft, headCommittedAt }),
     nodeId: node.id ?? null,
     body: node.body ?? null,
+    ...(node.additions !== undefined ? { additions: node.additions } : {}),
+    ...(node.deletions !== undefined ? { deletions: node.deletions } : {}),
+    ...(node.changedFiles !== undefined ? { changedFiles: node.changedFiles } : {}),
+    ...(node.comments ? { commentCount: node.comments.totalCount } : {}),
+    ...(node.commits.totalCount !== undefined ? { commitCount: node.commits.totalCount } : {}),
+    ...(headAuthor !== undefined ? { headAuthor: headAuthor?.user?.login ?? null } : {}),
+    ...(node.labels ? { labels: node.labels.nodes.map((l) => ({ name: l.name, color: l.color })) } : {}),
+    ...(typed
+      ? {
+          requestedReviewers: reviewers.map((r) => (r.login ? { login: r.login, team: null } : { login: null, team: r.combinedSlug ?? r.slug ?? null })),
+          requestedTeam: myTeam ? (myTeam.combinedSlug ?? myTeam.slug ?? null) : null,
+        }
+      : {}),
+    ...((node.timelineItems?.nodes ?? []).some((e) => e.actor !== undefined) ? { reviewRequestedBy: asker?.actor?.login ?? null } : {}),
+    ...(node.latestOpinionatedReviews
+      ? {
+          latestReviews: node.latestOpinionatedReviews.nodes.flatMap((r) =>
+            r.author && (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") ? [{ author: r.author.login, state: r.state, at: r.submittedAt }] : [],
+          ),
+        }
+      : {}),
+    ...(node.comments ? { lastComment: lastComment && excerpt ? { author: lastComment.author?.login ?? "ghost", at: lastComment.createdAt, excerpt } : null } : {}),
   };
+}
+
+/** The first line of a comment that has words, without its Markdown lead (`#`, `>`, `-`, `*`), 140 characters at most. */
+function excerptOf(body: string): string {
+  for (const line of body.split("\n")) {
+    const text = line.replace(/^[\s#>*-]+/, "").trim();
+    if (text) return text.slice(0, 140);
+  }
+  return "";
 }
 
 /** GitHub's own answer decides whether the Merge button works: CLEAN, HAS_HOOKS or UNSTABLE (only
@@ -225,6 +304,43 @@ export function carriedSplit(pr: Omit<PullRequest, "actions">, before: PullReque
 
 /** The splits that count on the board's badge and raise a notice. */
 export const needsMe = (split: PrSplit): boolean => split !== "mine" && split !== "ci_running";
+
+const people = (n: number, names: string[], verb: string): string =>
+  n === 0 ? "changes were asked" : n === 1 ? `${names[0]} ${verb}` : n === 2 ? `${names[0]} and ${names[1]} ${verb}` : `${n} people ${verb}`;
+
+/** The first thing that stands in the way of a merge, in the order a person meets it; null when nothing does. Pure. */
+export function whyBlocked(pr: Omit<PullRequest, "actions" | "blocker">): PrBlocker | null {
+  const found = (kind: PrBlocker["kind"], reason: string, extra: { checks?: string[]; who?: string[] } = {}): PrBlocker => ({
+    kind,
+    reason: reason.slice(0, 120),
+    checks: extra.checks ?? [],
+    who: extra.who ?? [],
+  });
+  const base = pr.baseRef || "its base";
+  if (pr.isDraft || pr.mergeState === "DRAFT") return found("draft", "still a draft");
+  if (pr.reviewRequested && !pr.mine) return found("review_asked", "waiting on your review", { who: pr.requestedTeam ? [`@${pr.requestedTeam}`] : [] });
+  // A failure that is not required does not stop a merge; a failure with no list (cut short) still counts.
+  const failed = pr.checks.failed.filter((c) => c.required !== false);
+  if (failed.length > 0 || (pr.checks.state === "failure" && pr.checks.failed.length === 0)) {
+    const names = [...failed.filter((c) => c.required === true), ...failed.filter((c) => c.required !== true)].map((c) => c.name);
+    const reason = names.length === 0 ? "a check failed" : names.length === 1 ? `${names[0]} failed` : `${names.length} checks failed`;
+    return found("check_failed", reason, { checks: names });
+  }
+  if (pr.reviewDecision === "CHANGES_REQUESTED") {
+    const who = (pr.latestReviews ?? []).filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.author);
+    return found("changes_requested", people(who.length, who, "asked for changes"), { who });
+  }
+  if (pr.unresolvedThreads > 0) return found("threads_open", pr.unresolvedThreads === 1 ? "1 thread is open" : `${pr.unresolvedThreads} threads are open`);
+  if (!pr.threadsComplete) return found("threads_open", "threads may be open");
+  if (pr.mergeable === "CONFLICTING" || pr.mergeState === "DIRTY") return found("conflicts", `the branch has conflicts with ${base}`);
+  if (pr.mergeState === "BEHIND") return found("behind", `the branch is behind ${base}`);
+  if (pr.checks.state === "pending") return found("checks_running", "checks are still running", { checks: pr.checks.all.filter((c) => checkVerdict(c.state) === "pending").map((c) => c.name) });
+  if (pr.reviewDecision === "REVIEW_REQUIRED") {
+    return found("review_missing", "a review is still missing", { who: (pr.requestedReviewers ?? []).map((r) => (r.login ?? `@${r.team}`)) });
+  }
+  if (pr.mergeState === "BLOCKED") return found("blocked", "a rule of the repository still waits");
+  return null;
+}
 
 /** Whether the machine can push a fix to this PR's branch: a checkout, and not a fork. */
 export const canPush = (pr: Pick<PullRequest, "fromFork" | "localPath">): boolean => !pr.fromFork && pr.localPath !== null;
