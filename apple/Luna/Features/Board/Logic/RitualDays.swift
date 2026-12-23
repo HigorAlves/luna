@@ -131,8 +131,9 @@ enum RitualDays {
                                   detail: load.over > 0 ? "\(BoardLogic.duration(minutes: load.over)) over" : "\(BoardLogic.duration(minutes: load.free)) free",
                                   over: load.over > 0))
         }
-        if let monday = TodayPlan.week(of: day).first {
-            out.append(MoveTarget(day: BoardLogic.day(monday, plus: 7), title: "Next week", detail: nil, over: false))
+        // From late in the week a workday row already is next Monday: that row says it, with its free time.
+        if let monday = TodayPlan.week(of: day).first, case let next = BoardLogic.day(monday, plus: 7), !out.contains(where: { $0.day == next }) {
+            out.append(MoveTarget(day: next, title: "Next week", detail: nil, over: false))
         }
         out.append(MoveTarget(day: nil, title: "Not planned", detail: nil, over: false))
         return out

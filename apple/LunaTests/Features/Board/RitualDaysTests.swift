@@ -106,10 +106,19 @@ struct RitualDaysTests {
         var board = Board(); board.settings.workdayMinutes = 360
         board.tasks = [task(1, day: "2026-10-29", estimate: 90), task(2, day: "2026-10-30", estimate: 420)]
         let t = RitualDays.moveTargets(from: wed, today: wed, board: board, events: { _ in nil }, calendar: false)
-        #expect(t.map(\.day) == ["2026-10-29", "2026-10-30", "2026-11-02", "2026-11-02", nil], "Saturday and Sunday are skipped")
+        // From a Wednesday the third workday is next Monday: its own row says it, so Next week is not offered twice.
+        #expect(t.map(\.day) == ["2026-10-29", "2026-10-30", "2026-11-02", nil], "Saturday and Sunday are skipped")
+        #expect(Set(t.map(\.id)).count == t.count, "every row has its own id")
         #expect(t[0].title.hasPrefix("Tomorrow · ") && t[0].detail == "4h 30m free" && !t[0].over)
         #expect(t[1].detail == "1h over" && t[1].over)
-        #expect(t[3].title == "Next week" && t[3].detail == nil && t[4].title == "Not planned")
+        #expect(t[3].title == "Not planned")
+    }
+
+    @Test func nextWeekIsOfferedWhenNoWorkdayRowReachesIt() {
+        let mon = "2026-10-26"
+        let t = RitualDays.moveTargets(from: mon, today: mon, board: Board(), events: { _ in nil }, calendar: false)
+        #expect(t.map(\.day) == ["2026-10-27", "2026-10-28", "2026-10-29", "2026-11-02", nil])
+        #expect(t[3].title == "Next week" && t[3].detail == nil)
     }
 
     @Test func fitRowsAreTheOpenCardsLargestFirst() {
