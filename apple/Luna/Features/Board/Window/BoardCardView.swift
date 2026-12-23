@@ -173,10 +173,8 @@ struct BoardCardView: View {
         }
         .clipShape(shape)
         .overlay { border(needs: needs, turning: turning, shape: shape) }
-        .overlay(alignment: .topLeading) { if selected { selectMark.offset(x: -4, y: -4) } }
-        .overlay {
-            if focused { RoundedRectangle(cornerRadius: Self.corner + 2).strokeBorder(SettingsTheme.accent, lineWidth: 2).padding(-2) }
-        }
+        // Inside the card's frame: the drag source (`onDrag`) clips a card to its own bounds, so a ring or badge drawn outside is cut.
+        .overlay { if focused { shape.strokeBorder(SettingsTheme.accent, lineWidth: 2) } }
         .opacity(ghost ? 0.35 : task.isDone ? 0.62 : 1)
         .onHover { if !preview { hovering = $0 } }
         .contentShape(shape)
@@ -205,11 +203,14 @@ struct BoardCardView: View {
         }
     }
 
-    private var selectMark: some View {
-        Circle().fill(SettingsTheme.accent).frame(width: 16, height: 16)
-            .overlay { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
-            .background(Circle().fill(.background).padding(-2))
-            .accessibilityHidden(true)
+    /// A selected card's check takes the priority glyph's place, inside the key row.
+    @ViewBuilder private var leadGlyph: some View {
+        if selected {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(SettingsTheme.accent)
+                .frame(width: 11, height: 11).accessibilityLabel("Selected")
+        } else {
+            PriorityGlyph(priority: task.effectivePriority).opacity(task.priorityFromTriage == nil ? 1 : 0.55)
+        }
     }
 
     // MARK: Standard and Detailed
@@ -246,7 +247,7 @@ struct BoardCardView: View {
 
     private var keyRow: some View {
         HStack(spacing: 6) {
-            PriorityGlyph(priority: task.effectivePriority).opacity(task.priorityFromTriage == nil ? 1 : 0.55)
+            leadGlyph
             if view.properties.contains("id"), let id = context.displayId { idText(id) }
             if view.properties.contains("project"), view.rows != .project, let p = context.project {
                 HStack(spacing: 4) {
@@ -458,7 +459,7 @@ struct BoardCardView: View {
     private func compactBody(_ needs: BoardCardState.Needs?, _ line: BoardCardState.Line?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                PriorityGlyph(priority: task.effectivePriority).opacity(task.priorityFromTriage == nil ? 1 : 0.55)
+                leadGlyph
                 if view.properties.contains("id"), let id = context.displayId { idText(id) }
                 Spacer(minLength: 0)
                 // Hover swaps the word for the buttons: at 168 pt both do not fit.

@@ -51,7 +51,7 @@ struct BoardColumnView<Card: View>: View {
             if inLane {
                 stack
             } else {
-                // The scroll view clips at its edge: the inset keeps a card's focus ring and selection check whole.
+                // The scroll view clips at its edge: the inset keeps the insertion line above the first card whole.
                 ScrollView { stack.padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 20) }.scrollIndicators(.never)
             }
         }
@@ -91,10 +91,11 @@ struct BoardColumnView<Card: View>: View {
 
     private func cardRow(_ t: BoardTask) -> some View {
         card(t)
+            .onDrag { onDragStart(t.id); return NSItemProvider(object: t.id.uuidString as NSString) }
+            // After onDrag: the drag source clips the card to its bounds, and the line sits above it.
             .overlay(alignment: .top) {
                 if showsLine && canReorder && insertBefore == t.id { insertionLine.offset(y: -4) }
             }
-            .onDrag { onDragStart(t.id); return NSItemProvider(object: t.id.uuidString as NSString) }
             .dropDestination(for: String.self) { items, _ in
                 guard let s = items.first else { return false }
                 if let tpl = Self.template(s) { onDropTemplate?(tpl); return onDropTemplate != nil }
