@@ -453,29 +453,39 @@ enum BoardLogic {
 
     /// What the footer says is left out, and how to bring it back.
     enum Hidden: Equatable, Sendable {
-        /// A paused project's open tickets, left out until it is picked.
-        case paused(project: UUID, name: String, open: Int)
+        /// The paused projects' open tickets, left out until they are picked: one reason for all of them,
+        /// so ten paused projects still take one line.
+        case paused(names: [String], open: Int)
         /// The filter (tokens, search, look) shows some of the open tickets.
         case narrowed(shown: Int, of: Int)
     }
 
-    /// The paused projects (not archived, not picked) with open tickets, then `narrowed` when shownOpen < open(board, filter).count.
+    /// The paused projects (not archived, not picked) with open tickets, as one reason; then `narrowed` when shownOpen < open(board, filter).count.
     nonisolated static func hidden(_ board: Board, filter: Filter, shownOpen: Int) -> [Hidden] {
-        var out: [Hidden] = board.projects.compactMap { p in
-            guard p.paused, !p.archived, !filter.projects.contains(p.id) else { return nil }
+        var names: [String] = [], left = 0
+        for p in board.projects where p.paused && !p.archived && !filter.projects.contains(p.id) {
             let n = board.tasks.filter { $0.projectId == p.id && !$0.isDone }.count
-            return n > 0 ? .paused(project: p.id, name: p.name, open: n) : nil
+            if n > 0 { names.append(p.name); left += n }
         }
+        var out: [Hidden] = names.isEmpty ? [] : [.paused(names: names, open: left)]
         let total = open(board, filter: filter).count
         if shownOpen < total { out.append(.narrowed(shown: shownOpen, of: total)) }
         return out
     }
 
-    /// "quarry is paused: its 12 open tickets are left out" ("its 1 open ticket is left out") · "Showing 3 of 18 open".
+    /// "quarry is paused: its 12 open tickets are left out" · "quarry and relay are paused: their 14 …" ·
+    /// "3 projects are paused: their 24 …" (the names go in the help) · "Showing 3 of 18 open".
     nonisolated static func words(_ hidden: Hidden) -> String {
         switch hidden {
-        case .paused(_, let name, let n): "\(name) is paused: its \(n) open \(n == 1 ? "ticket is" : "tickets are") left out"
-        case .narrowed(let shown, let total): "Showing \(shown) of \(total) open"
+        case .paused(let names, let n):
+            let tickets = "\(n) open \(n == 1 ? "ticket is" : "tickets are") left out"
+            return switch names.count {
+            case 1: "\(names[0]) is paused: its \(tickets)"
+            case 2: "\(names[0]) and \(names[1]) are paused: their \(tickets)"
+            default: "\(names.count) projects are paused: their \(tickets)"
+            }
+        case .narrowed(let shown, let total):
+            return "Showing \(shown) of \(total) open"
         }
     }
 

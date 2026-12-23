@@ -230,8 +230,11 @@ struct BoardView: View {
             header(b, today: today, groups: groups, matching: matching.filter { !$0.isDone }.count, dayLine: dayLine,
                    inbox: shownNeedsYou, needsYou: needsYou, reading: reading)
             if showsColumns {
-                BoardStrip(filter: $filter, board: b, counts: BoardAttention.counts(unlooked.filter { !$0.isDone }), reading: reading,
-                           waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
+                let looks = BoardAttention.counts(unlooked.filter { !$0.isDone })
+                if BoardStrip.shows(counts: looks, filter: filter) {
+                    BoardStrip(filter: $filter, board: b, counts: looks, reading: reading,
+                               waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
+                }
             } else if narrows {
                 BoardFilterBar(filter: $filter, board: b, waiting: waiting, running: running, headerOpen: showFilter)
                 Divider()
@@ -754,28 +757,29 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 
-    /// The study's hidline: one line for each thing that is left out, and the way to bring it back.
+    /// The study's hidline: every thing that is left out, and the way to bring it back, on one line however many there are.
     private func footer(_ left: [BoardLogic.Hidden], _ b: Board) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(left.enumerated()), id: \.offset) { _, hidden in
-                HStack(spacing: 8) {
-                    if case .paused = hidden { Image(systemName: "pause.circle").font(.system(size: 11)) }
+        HStack(spacing: 8) {
+            ForEach(Array(left.enumerated()), id: \.offset) { i, hidden in
+                if i > 0 { Text("·").foregroundStyle(.tertiary) }
+                switch hidden {
+                case .paused(let names, _):
+                    Image(systemName: "pause.circle").font(.system(size: 11))
+                    Text(BoardLogic.words(hidden)).lineLimit(1).truncationMode(.middle)
+                        .help("Paused on the Harness: " + names.joined(separator: ", "))
+                    Button("Show them") { filter.projects = Set(b.projects.filter { !$0.archived }.map(\.id)) }
+                        .help("Adds every project to the Filter, the paused ones too")
+                case .narrowed:
                     Text(BoardLogic.words(hidden)).lineLimit(1)
-                    switch hidden {
-                    case .paused:
-                        Button("Show them") { filter.projects = Set(b.projects.filter { !$0.archived }.map(\.id)) }
-                            .help("Adds every project to the Filter, the paused ones too")
-                    case .narrowed:
-                        Button("Show all") { filter = filter.cleared; filter.query = "" }
-                    }
-                    Spacer(minLength: 0)
+                    Button("Show all") { filter = filter.cleared; filter.query = "" }
                 }
-                .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                .buttonStyle(BoardFootLinkStyle())
-                .padding(.horizontal, 16).frame(height: 26)
-                .overlay(alignment: .top) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
             }
+            Spacer(minLength: 0)
         }
+        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+        .buttonStyle(BoardFootLinkStyle())
+        .padding(.horizontal, 16).frame(height: 26)
+        .overlay(alignment: .top) { Rectangle().fill(WindowChrome.hairline).frame(height: 1) }
     }
 
     /// The tone's ink on a card's words: amber asks, red fails, green is ready.

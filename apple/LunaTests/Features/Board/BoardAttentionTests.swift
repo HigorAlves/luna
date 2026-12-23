@@ -134,11 +134,28 @@ struct BoardAttentionTests {
     @Test func aPausedProjectIsSaidUntilPicked() {
         let board = boardWithPaused()
         let hidden = BoardLogic.hidden(board, filter: .init(), shownOpen: 1)
-        #expect(hidden == [.paused(project: quarry.id, name: "quarry", open: 2)])
+        #expect(hidden == [.paused(names: ["quarry"], open: 2)])
         #expect(BoardLogic.words(hidden[0]) == "quarry is paused: its 2 open tickets are left out")
-        #expect(BoardLogic.words(.paused(project: quarry.id, name: "quarry", open: 1)) == "quarry is paused: its 1 open ticket is left out")
+        #expect(BoardLogic.words(.paused(names: ["quarry"], open: 1)) == "quarry is paused: its 1 open ticket is left out")
         var f = BoardLogic.Filter(); f.projects = [quarry.id]
         #expect(BoardLogic.hidden(board, filter: f, shownOpen: 3).isEmpty)
+    }
+
+    /// Ten paused projects take one line, not ten.
+    @Test func manyPausedProjectsAreOneReason() {
+        var board = Board()
+        let names = (1...10).map { "repo-\($0)" }
+        for (i, name) in names.enumerated() {
+            var p = BoardProject(name: name, hue: 0); p.paused = true
+            board.projects.append(p)
+            var t = BoardTask(number: i + 1, title: "T\(i)", columnId: BoardStage.intake.rawValue, order: Double(i))
+            t.projectId = p.id
+            board.tasks.append(t)
+        }
+        let hidden = BoardLogic.hidden(board, filter: .init(), shownOpen: 0)
+        #expect(hidden == [.paused(names: names, open: 10)])
+        #expect(BoardLogic.words(hidden[0]) == "10 projects are paused: their 10 open tickets are left out")
+        #expect(BoardLogic.words(.paused(names: ["quarry", "relay"], open: 14)) == "quarry and relay are paused: their 14 open tickets are left out")
     }
 
     @Test func aNarrowedFilterSaysHowManyShow() {

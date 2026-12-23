@@ -17,20 +17,29 @@ struct BoardStrip: View {
     let onInbox: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Shown only when something needs a look or a filter is on: the band's Filter button already adds one,
+    /// so an idle strip would be a second, empty filter row.
+    nonisolated static func shows(counts: [BoardAttention.Count], filter: BoardLogic.Filter) -> Bool {
+        !counts.isEmpty || BoardFilterBar.shows(filter)
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            Text("NEEDS A LOOK")
-                .font(.system(size: 10.5, weight: .bold)).tracking(0.63)
-                .foregroundStyle(.tertiary).padding(.trailing, 2)
-            if counts.isEmpty {
-                Text(reading ? "…" : "Nothing needs a look")
-                    .font(.system(size: reading ? 12 : 11.5)).foregroundStyle(.tertiary)
-            } else {
+            if !counts.isEmpty {
+                Text("NEEDS A LOOK")
+                    .font(.system(size: 10.5, weight: .bold)).tracking(0.63)
+                    .foregroundStyle(.tertiary).padding(.trailing, 2)
                 ForEach(counts) { chip($0) }
             }
-            Rectangle().fill(WindowChrome.hairline).frame(width: 1, height: 18).padding(.horizontal, 6)
-            BoardFilterBar(filter: $filter, board: board, waiting: waiting, running: running,
-                           headerOpen: headerOpen, embedded: true)
+            if BoardFilterBar.shows(filter) {
+                if !counts.isEmpty {
+                    Rectangle().fill(WindowChrome.hairline).frame(width: 1, height: 18).padding(.horizontal, 6)
+                }
+                BoardFilterBar(filter: $filter, board: board, waiting: waiting, running: running,
+                               headerOpen: headerOpen, embedded: true)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .animation(Motion.select(reduceMotion), value: filter.look)
         .padding(.horizontal, 16).padding(.vertical, 6)
