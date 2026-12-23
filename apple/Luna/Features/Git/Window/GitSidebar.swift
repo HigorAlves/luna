@@ -1,10 +1,10 @@
 import SwiftUI
 import LunaDesign
 
-/// Git's sidebar, as the study draws it: Find a pull request, the Inbox
-/// (Needs you, then each group with its count; Review requested's in amber),
-/// the repositories in their colours with their counts or "no checkout", and
-/// the machine and when it last read GitHub at the foot.
+/// Git's sidebar, as the study draws it: Find a pull request, Needs you and
+/// What changed, the eight groups in the list's order (the Harness's first),
+/// All repos, the repositories in their colours, and the accounts that read
+/// GitHub with the words of their last read.
 struct GitSidebar: View {
     @Environment(GitStore.self) private var git
     @Environment(IslandState.self) private var state
@@ -13,49 +13,38 @@ struct GitSidebar: View {
 
     var body: some View {
         let pulls = git.pulls
-        let counts = GitInbox.counts(pulls)
-        let now = Date()
+        // Counts of a Harness that is down would mislead.
+        let live = !git.gated
+        let counts = git.groupCounts
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                header("Inbox")
-                row(view: .needsYou, symbol: "tray", label: "Needs you", count: GitInbox.needsYouCount(pulls))
-                ForEach(GitSplit.allCases, id: \.self) { s in
-                    row(view: .split(s), symbol: s.symbol, label: s.sidebarLabel, count: counts[s] ?? 0,
-                        alarm: s == .reviewRequested, red: s == .ciFailed, quiet: !s.needsMe)
+            VStack(alignment: .leading, spacing: 1) {
+                row(view: .needsYou, symbol: "tray", label: "Needs you", count: live ? git.needsYou : 0, alarm: true)
+                row(view: .changed, symbol: "waveform.path.ecg", label: "What changed", count: live ? git.unseen : 0, dot: true)
+                Color.clear.frame(height: 8)
+                ForEach(GitGroupKind.allCases, id: \.self) { k in
+                    row(view: k.view, symbol: k.symbol, label: k.sidebarLabel, count: live ? counts[k] ?? 0 : 0,
+                        alarm: k == .harness || k == .reviewRequested, red: k == .ciFailed, quiet: !k.needsMe)
                 }
                 // The Luna machine's all-list: every open PR in your repos, newest first.
                 if state.githubAllSnapshot != nil {
-                    row(view: .allRepos, symbol: "square.grid.2x2", label: "All repos", count: git.allCount, quiet: true)
-                }
-                // The machine's accounts, where several read GitHub.
-                let readers = desk.readers
-                if readers.count > 1 {
-                    header("Accounts")
-                    ForEach(readers) { r in
-                        row(view: .account(r.id), symbol: r.error == nil ? "person.crop.circle" : "exclamationmark.triangle", label: r.name, count: r.pulls,
-                            quiet: true)
-                            .help(r.error ?? GitAccountWords.facts(r))
-                    }
+                    row(view: .allRepos, symbol: "square.grid.2x2", label: "All repos", count: live ? git.allCount : 0, quiet: true)
                 }
                 let repos = GitInbox.repositories(pulls)
                 if !repos.isEmpty {
                     header("Repositories")
                     // Read once for every row: the colours are the board's projects'.
                     let projects = board.board.projects
-                    ForEach(repos) { r in repoRow(r, hex: GitInbox.colorHex(r.name, projects: projects)) }
+                    ForEach(repos) { r in repoRow(r, hex: GitInbox.colorHex(r.name, projects: projects), live: live) }
                 }
+                // The machine's accounts, where several read GitHub.
+                if desk.readers.count > 1 { accounts(live: live) }
             }
-            .padding(.horizontal, 10).padding(.bottom, 6)
+            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 12)
         }
         .scrollIndicators(.never)
         .safeAreaInset(edge: .top, spacing: 0) {
             SidebarSearchField(text: Binding(get: { git.query }, set: { git.query = $0 }), prompt: "Find a pull request", keycap: "/", focusAsk: searchAsks)
                 .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
-        }
-        .safeAreaInset(edge: .bottom) {
-            if GitStore.hasMachine {
-                GitMachineFoot(problem: state.machineProblem, line: GitInbox.readLine(state.githubUpdatedAt, now: now))
-            }
         }
     }
 
@@ -63,7 +52,7 @@ struct GitSidebar: View {
     var searchAsks = 0
 
     private func row(view: GitView, symbol: String, label: String, count: Int,
-                     alarm: Bool = false, red: Bool = false, quiet: Bool = false) -> some View {
+                     alarm: Bool = false, red: Bool = false, quiet: Bool = false, dot: Bool = false) -> some View {
         let on = git.view == view
         let amber = alarm && count > 0 && !on
         return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { pick(view) }) {
@@ -74,14 +63,19 @@ struct GitSidebar: View {
                     .foregroundStyle(on ? SettingsTheme.onAccent : quiet ? GitInk.strong : Color.primary)
                 Spacer(minLength: 4)
                 if count > 0 {
-                    Text("\(count)").font(.system(size: 11, weight: amber ? .semibold : .regular)).monospacedDigit()
-                        .foregroundStyle(amber ? InspectorInk.approval : SidebarRowStyle.subtitle(selected: on))
+                    HStack(spacing: 5) {
+                        if dot {
+                            Circle().fill(on ? SidebarRowStyle.subtitle(selected: true) : SettingsTheme.accent).frame(width: 6, height: 6)
+                        }
+                        Text("\(count)").font(.system(size: 11, weight: amber || (alarm && view == .needsYou) ? .semibold : .regular)).monospacedDigit()
+                            .foregroundStyle(amber ? InspectorInk.approval : SidebarRowStyle.subtitle(selected: on))
+                    }
                 }
             }
         }
     }
 
-    private func repoRow(_ r: GitRepository, hex: String) -> some View {
+    private func repoRow(_ r: GitRepository, hex: String, live: Bool) -> some View {
         let on = git.view == .repository(r.name)
         return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { pick(.repository(r.name)) }) {
             HStack(spacing: 8) {
@@ -90,16 +84,58 @@ struct GitSidebar: View {
                     .foregroundStyle(on ? SettingsTheme.onAccent : r.hasCheckout ? Color.primary : GitInk.strong)
                 Spacer(minLength: 4)
                 if r.hasCheckout {
-                    Text("\(r.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(SidebarRowStyle.subtitle(selected: on))
+                    if live { Text("\(r.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(SidebarRowStyle.subtitle(selected: on)) }
                 } else {
                     HStack(spacing: 4) {
                         Image(systemName: "house").font(.system(size: 9.5))
                         Text("no checkout")
                     }
                     .font(.system(size: 11)).foregroundStyle(SidebarRowStyle.subtitle(selected: on))
-                    .help("No folder on this Mac has \(r.name)")
+                    .help(GitStory.noCheckout(r.name))
                 }
             }
+        }
+    }
+
+    private func accounts(live: Bool) -> some View {
+        // The words under an account count up ("Read 3 m ago"): only this part redraws each 30 s.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let lines = GitHealth.accounts(desk.readers, gated: git.gated, now: context.date)
+            VStack(alignment: .leading, spacing: 1) {
+                header("Accounts")
+                ForEach(lines) { line in accountRow(line, live: live) }
+            }
+        }
+    }
+
+    private func accountRow(_ line: JiraSiteLine, live: Bool) -> some View {
+        let view = GitView.account(line.site)
+        let on = git.view == view
+        let help = desk.readers.first { $0.id == line.site }.map { $0.error ?? GitAccountWords.facts($0) }
+        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { pick(view) }) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    JiraHealthDot(tone: line.tone)
+                    Text(line.tag).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if live, line.count > 0 {
+                        Text("\(line.count)").font(.system(size: 11)).monospacedDigit()
+                            .foregroundStyle(SidebarRowStyle.subtitle(selected: on))
+                    }
+                }
+                Text(line.words).font(.system(size: 11)).lineLimit(1).foregroundStyle(Self.ink(line.tone, on: on))
+                    .padding(.leading, 15)
+            }
+        }
+        .help(help ?? line.tag)
+    }
+
+    /// A problem tints the words under an account; the rest stay quiet.
+    private static func ink(_ tone: JiraHealthTone, on: Bool) -> Color {
+        switch tone {
+        case .warn: InspectorInk.approval
+        case .bad: InspectorInk.removed
+        default: SidebarRowStyle.subtitle(selected: on)
         }
     }
 
@@ -112,51 +148,5 @@ struct GitSidebar: View {
         Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// The sidebar's foot while the Luna machine reads GitHub: green and when it
-/// last read, or amber and why it can't be reached.
-struct GitMachineFoot: View {
-    #if !APPSTORE
-    @Environment(MachineConnection.self) private var machine
-    #endif
-    let problem: String?
-    let line: String?
-
-    /// Where it is: "127.0.0.1:4318".
-    private var address: String {
-        #if APPSTORE
-        ""
-        #else
-        machine.address
-        #endif
-    }
-
-    /// "Harness · read 40 s ago", or "Harness · not reachable".
-    nonisolated static func words(problem: String?, line: String?) -> String {
-        if problem != nil { return "Harness · not reachable" }
-        guard let line else { return "Harness · connecting" }
-        return "Harness · " + read(line)
-    }
-
-    /// "GitHub read 2 m ago" after the machine's name: "read 2 m ago".
-    nonisolated static func read(_ line: String) -> String {
-        let said = line.hasPrefix("GitHub ") ? String(line.dropFirst(7)) : line
-        return said.prefix(1).lowercased() + said.dropFirst()
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(problem == nil ? InspectorInk.added : InspectorInk.approval).frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-            Text(Self.words(problem: problem, line: line))
-            Spacer(minLength: 4)
-            Text(verbatim: address).lineLimit(1).truncationMode(.middle).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
-        }
-        .font(.system(size: 11)).foregroundStyle(.secondary)
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help(problem ?? "GitHub is read by the Harness at \(address); its updates arrive as they happen")
     }
 }
