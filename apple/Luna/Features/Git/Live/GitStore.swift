@@ -292,6 +292,9 @@ final class GitStore {
         GitStoryFacts(now: now, seenAt: seenAt, logins: logins, events: events, harness: harnessNotes)
     }
 
+    /// Your own login, the first account's; nil when none is known.
+    var yourLogin: String? { logins.first }
+
     /// Your logins, the first account's first.
     private var logins: [String] {
         #if APPSTORE

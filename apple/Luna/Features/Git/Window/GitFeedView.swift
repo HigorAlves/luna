@@ -214,6 +214,7 @@ struct GitFeedView: View {
 struct GitFeedWho: View {
     let who: GitFeedEntry.Who
     var size: CGFloat = 22
+    @Environment(GitStore.self) private var git
 
     var body: some View {
         Group {
@@ -225,7 +226,7 @@ struct GitFeedWho: View {
                     .overlay { Image(systemName: "xmark.circle").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white) }
                     .help("Checks")
             case .you:
-                GitAvatar(login: "You", mine: true, size: size).help("You")
+                GitAvatar(login: git.yourLogin ?? "You", mine: true, size: size).help("You")
             case .person(let name):
                 GitAvatar(login: name, size: size).help(name)
             }

@@ -6,6 +6,7 @@ Git, the window's third mode: GitInbox rules, checkouts, store, actions and the 
 
 ### Live/
 - `GitActions.swift` — merge, close, clone, an agent's task: each on the machine; GitMergePolicy, GitAgentJob.header
+- `GitAvatars.swift` — GitHub people's photos, asked of the machine once each and kept in memory only (the newest 200); a failure waits 30 s, 3 tries, then 10 min
 - `GitDesk.swift` — the keys, questions and writes, by PR
 - `GitPullDetails.swift` — a pull request's detail, story and checks; a comment, a reply, a line comment, a resolve and its undo, a re-run
 - `GitStore.swift` — the groups, the stories, the feed, the review page, the viewed marks, the seen mark, gated

@@ -62,6 +62,7 @@ struct GitAvatar: View {
     /// The pull request is yours: the accent, so you find your own at a glance.
     var mine = false
     var size: CGFloat = 18
+    var avatars: GitAvatars = .shared
 
     /// Categorical for everyone else: the same author, the same colour. No
     /// purple, the accent's family, so no one else looks like you.
@@ -73,12 +74,27 @@ struct GitAvatar: View {
         return palette[Int(h % UInt32(palette.count))]
     }
 
+    /// "You" is a placeholder for a login the app does not know: it has no photo to ask.
+    private var asks: Bool { login != "You" }
+
     var body: some View {
-        Text(GitInbox.initials(login)).font(.system(size: size * 0.5, weight: .bold))
-            .foregroundStyle(mine ? SettingsTheme.onAccent : .white)
-            .frame(width: size, height: size)
-            .background(mine ? SettingsTheme.accent : Color(hex: Self.hex(login)), in: Circle())
-            .help(login)
+        Group {
+            if asks, let image = avatars.image(login: login) {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size).clipShape(Circle())
+                    .overlay { if mine { Circle().strokeBorder(SettingsTheme.accent, lineWidth: 1.5) } }
+            } else {
+                Text(GitInbox.initials(login)).font(.system(size: size * 0.5, weight: .bold))
+                    .foregroundStyle(mine ? SettingsTheme.onAccent : .white)
+                    .frame(width: size, height: size)
+                    .background(mine ? SettingsTheme.accent : Color(hex: Self.hex(login)), in: Circle())
+            }
+        }
+        .help(login)
+        .task(id: login) {
+            guard asks else { return }
+            await avatars.load(login: login)
+        }
     }
 }
 
