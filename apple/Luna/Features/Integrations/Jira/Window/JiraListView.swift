@@ -10,6 +10,8 @@ import AppKit
 struct JiraListView: View {
     var onSearch: () -> Void = {}
     var onOpenTicket: (UUID) -> Void = { _ in }
+    /// The window's inspector, shown or hidden from the band's end as on the board.
+    var inspector: Binding<Bool>? = nil
     @Environment(JiraWindow.self) private var window
     @Environment(JiraStore.self) private var jira
     @Environment(BoardStore.self) private var boardStore
@@ -174,6 +176,8 @@ struct JiraListView: View {
             .buttonStyle(InspectorButtonStyle(tone: .primary, height: 26))
             .disabled(!live || projects.isEmpty || window.offline != nil)
             .help(window.offline.map(JiraMachineWords.off) ?? (projects.isEmpty ? "Off: set a project up for Jira in Settings → Harness → Projects" : "Make an issue in Jira (n)"))
+        } trailing: {
+            if let inspector { InspectorToggle(isOn: inspector) }
         }
     }
 

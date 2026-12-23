@@ -334,7 +334,9 @@ struct AgentsView: View {
         .onChange(of: nav.composeAsks) { _, _ in takeCompose() }
         .onChange(of: nav.gitAsks) { _, _ in if nav.takeGit() { mode = .git } }
         .onChange(of: nav.jiraAsks) { _, _ in if nav.takeJira() { mode = .jira } }
-        .onChange(of: mode) { _, m in if m == .jira { jiraWindow.open() } }
+        // Jira's inspector opens on what was picked there, as the board's does.
+        .onChange(of: mode) { _, m in if m == .jira { jiraWindow.open(); inspector = jiraWindow.selected != nil } }
+        .onChange(of: jiraWindow.selected) { _, s in if mode == .jira { inspector = s != nil } }
         .onChange(of: nav.machineAsks) { _, _ in if nav.takeMachine() { mode = .machine } }
         .onChange(of: nav.inboxAsks) { _, _ in if nav.takeInbox() { mode = .inbox } }
         // A card picked opens the side panel; nothing picked closes it.
