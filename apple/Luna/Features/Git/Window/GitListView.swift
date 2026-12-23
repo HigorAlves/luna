@@ -12,6 +12,7 @@ import BuddyEngine
 struct GitListView: View {
     let onRun: (GitAction, GitPull) -> Void
     var onSearch: () -> Void = {}
+    var inspector: Binding<Bool>? = nil
     @Environment(GitStore.self) private var git
     @Environment(IslandState.self) private var state
     @Environment(BoardStore.self) private var board

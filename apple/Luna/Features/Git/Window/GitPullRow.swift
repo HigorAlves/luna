@@ -107,6 +107,30 @@ struct GitPullRow: View {
     var onMenu: () -> Void = {}
     /// An action from VoiceOver: the list's one path, the menu's and the keys'.
     var onRun: (GitAction) -> Void = { _ in }
+    /// Why it waits, in a second line; nil keeps the one-line row.
+    var story: GitRowStory? = nil
+    /// Short of room: the repository shows its dot alone.
+    var narrow = false
+    var onButton: (GitRowButton) -> Void = { _ in }
+
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What VoiceOver reads for a row with a story: both lines and the age.
+    nonisolated static func accessibilityLabel(_ p: GitPull, story: GitRowStory, now: Date) -> String {
+        var parts = ["\(p.repoName) #\(p.pr.number)", p.pr.title, "by " + (p.mine ? "you" : p.pr.author),
+                     GitCheckGlyph.label(p.checks.state), story.line.text]
+        if let change = story.change { parts.append(change) }
+        switch story.tag {
+        case .harness(let words, _): parts.append(words)
+        case .watching: parts.append("Watching")
+        case .cloning: parts.append("Cloning")
+        case .noCheckout: parts.append("No checkout")
+        case nil: break
+        }
+        parts.append("waiting " + GitInbox.age(GitInbox.waitingSince(p), now: now))
+        return parts.joined(separator: ", ")
+    }
 
     /// What VoiceOver reads: the row's columns, in words.
     nonisolated static func accessibilityLabel(_ p: GitPull, now: Date) -> String {
@@ -204,21 +228,141 @@ struct GitPullRow: View {
     }
 
     var body: some View {
-        columns
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(selected ? SettingsTheme.accent.opacity(0.12) : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+        Group {
+            if let story { twoLines(story) } else { columns }
+        }
+        .padding(.leading, story == nil ? 10 : 6).padding(.trailing, 10)
+        .padding(.top, story == nil ? 8 : 7).padding(.bottom, 8)
+        .background(fill, in: .rect(cornerRadius: 8, style: .continuous))
         .contentShape(.rect)
+        .onHover { if story != nil { hovering = $0 } }
+        .animation(Motion.fade(reduceMotion), value: hovering)
         .onTapGesture(perform: onPick)
         .overlay { RightClickCatcher(action: { onPick(); onMenu() }) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(pull, now: now) + (account.map { ", read as \($0)" } ?? ""))
+        .accessibilityLabel((story.map { Self.accessibilityLabel(pull, story: $0, now: now) } ?? Self.accessibilityLabel(pull, now: now))
+                            + (account.map { ", read as \($0)" } ?? ""))
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default, onPick)
         .accessibilityActions {
+            if let button = story?.button { Button(button.title) { onButton(button) } }
             ForEach(Self.accessibleActions(pull, directBuild: GitStore.directBuild), id: \.self) { a in
                 Button(a.title) { onRun(a) }
             }
             Button("Show actions") { onPick(); onMenu() }
+        }
+    }
+
+    private var fill: Color {
+        if selected { return SettingsTheme.accent.opacity(0.12) }
+        return hovering ? Color.primary.opacity(0.04) : .clear
+    }
+
+    // MARK: Two lines
+
+    /// The repository's column, as the study's grid has it: 96 pt, or its dot alone.
+    private var repoWidth: CGFloat { narrow ? 6 : 96 }
+
+    private func twoLines(_ story: GitRowStory) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 9) {
+                Circle().fill(story.changed ? SettingsTheme.accent : .clear).frame(width: 6, height: 6)
+                    .help(story.changed ? "Changed since you looked" : "")
+                GitCheckGlyph(state: pull.checks.state)
+                HStack(spacing: 6) {
+                    GitRepoDot(hex: repoHex)
+                    if !narrow { Text(pull.repoName).font(.system(size: 11.5)).foregroundStyle(GitInk.strong).lineLimit(1) }
+                }
+                .frame(width: repoWidth, alignment: .leading)
+                .help(narrow ? pull.pr.repository : "")
+                Text(verbatim: "#\(pull.pr.number)").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .leading).fixedSize()
+                Text(pull.pr.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let account, !narrow { GitAccountTag(name: account) }
+                GitAvatar(login: pull.pr.author, mine: pull.mine)
+                Text(GitInbox.age(GitInbox.waitingSince(pull), now: now)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .trailing).fixedSize()
+            }
+            secondLine(story).padding(.leading, 6 + 9 + 16 + 9 + repoWidth + 9 + 40 + 9)
+        }
+    }
+
+    private func secondLine(_ story: GitRowStory) -> some View {
+        HStack(spacing: 7) {
+            Text(lineText(story.line)).font(.system(size: 11.5)).foregroundStyle(ink(story.line.tone))
+                .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+            if let change = story.change {
+                Text("·").foregroundStyle(.tertiary)
+                Text(change).font(.system(size: 11.5, weight: .medium)).foregroundStyle(SettingsTheme.accent).lineLimit(1).fixedSize()
+            }
+            if let tag = story.tag { storyTag(tag) }
+            Spacer(minLength: 4)
+            if let button = story.button { action(button, story.style) }
+        }
+        .frame(height: 20)
+    }
+
+    /// The line as one `Text`, its `strong` part in semibold, so VoiceOver and the cut see one sentence.
+    private func lineText(_ line: GitLine) -> AttributedString {
+        var text = AttributedString(line.text)
+        if let strong = line.strong, let range = text.range(of: strong) {
+            text[range].font = .system(size: 11.5, weight: .semibold)
+            if line.tone == .plain { text[range].foregroundColor = .primary }
+        }
+        return text
+    }
+
+    private func ink(_ tone: GitLine.Tone) -> Color {
+        switch tone {
+        case .plain: .secondary
+        case .warn: InspectorInk.approval
+        case .bad: InspectorInk.removed
+        case .good: InspectorInk.added
+        }
+    }
+
+    @ViewBuilder private func storyTag(_ tag: GitRowTag) -> some View {
+        switch tag {
+        case .harness(let words, let waits):
+            GitTag(text: words, hex: waits ? BotState.approval.hex : BotState.working.hex, symbol: "circle.dashed")
+                .help("The Harness's task on it, in its sandbox")
+        case .watching:
+            GitTag(text: "Watching", hex: nil, symbol: "eye")
+                .help("The Harness watches it: nothing runs, and nothing is blocked")
+        case .cloning:
+            GitTag(text: "Cloning", hex: BotState.working.hex, symbol: "arrow.down.circle")
+                .help("The Harness is cloning \(pull.pr.repository)")
+        case .noCheckout:
+            GitTag(text: "No checkout", hex: nil, symbol: "house")
+                .help(GitStory.noCheckout(pull.pr.repository))
+        }
+    }
+
+    private func keycap(_ button: GitRowButton) -> String {
+        switch button {
+        case .merge: "m"
+        case .answerThreads: "t"
+        case .review, .reviewAgain, .readReview: "↩"
+        }
+    }
+
+    @ViewBuilder private func action(_ button: GitRowButton, _ style: GitButtonStyle) -> some View {
+        let label = Button { onButton(button) } label: {
+            HStack(spacing: 5) {
+                Text(button.title)
+                ListKeycap(keycap(button))
+            }
+        }
+        switch style {
+        case .primary:
+            label.buttonStyle(InspectorButtonStyle(tone: .primary, height: 20, size: 11))
+        case .tinted:
+            label.buttonStyle(InspectorButtonStyle(tone: .tinted, height: 20, size: 11))
+                .opacity(hovering || selected ? 1 : 0)
+        case .warn:
+            label.buttonStyle(InspectorButtonStyle(tone: .plain, height: 20, size: 11, ink: InspectorInk.approval))
+                .background(Color(hex: BotState.approval.hex).opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }
