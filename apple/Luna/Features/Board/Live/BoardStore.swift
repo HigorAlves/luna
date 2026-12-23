@@ -383,12 +383,18 @@ final class BoardStore {
         undo.words = words
         change()
         planUndo = undo.isEmpty ? nil : undo
+        planWords = words
         planUndoCount += 1
     }
 
+    /// The last plan change's words, kept for the focus blocks a Keep adds after it: a Keep of blocks alone still has its Undo.
+    private var planWords = ""
+
     /// Adds Keep's focus blocks to the last plan change's undo (Keep all keeps blocks too).
     func notePlanBlocks(_ ids: [UUID]) {
-        guard var undo = planUndo else { return }
+        guard !ids.isEmpty else { return }
+        var undo = planUndo ?? BoardPlanUndo()
+        if planUndo == nil { undo.words = planWords }
         undo.focusBlocks += ids
         planUndo = undo
     }

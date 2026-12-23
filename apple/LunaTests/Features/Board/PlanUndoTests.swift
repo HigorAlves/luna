@@ -68,6 +68,16 @@ struct PlanUndoTests {
         #expect(store.board.focusBlocks.isEmpty && store.task(t.id)?.day == "2025-10-01" && store.task(t.id)?.startMinute == nil)
     }
 
+    @Test func keepingOnlyFocusBlocksIsStillOneUndo() {
+        let store = make()
+        let t = store.addTask(title: "A", day: "2025-10-09")
+        store.planChange([], words: "Kept 1 time") {}
+        store.notePlanBlocks(store.keepFocusBlocks([.init(start: 780, minutes: 30, taskId: t.id)], on: "2025-10-09"))
+        #expect(store.planUndo?.words == "Kept 1 time")
+        #expect(store.undoPlanChange())
+        #expect(store.board.focusBlocks.isEmpty)
+    }
+
     @Test func dismissingKeepsTheChange() {
         let store = make()
         let t = store.addTask(title: "A", day: "2025-10-09")
