@@ -167,6 +167,7 @@ final class MachineBacking {
             if cached == nil {
                 board.collapsed = Set(local.collapsed.compactMap(BoardStage.init(rawValue:)))
                 board.opened = Set(local.opened.compactMap(BoardStage.init(rawValue:)))
+                board.todayView = local.todayView
             }
             if board != host.board { host.adopt(board) }
             return

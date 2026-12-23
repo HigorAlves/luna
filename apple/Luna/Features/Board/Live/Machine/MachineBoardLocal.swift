@@ -27,6 +27,8 @@ struct MachineBoardLocal: Codable, Equatable, Sendable {
     var collapsed: Set<String> = [BoardStage.done.rawValue]
     /// The stages opened by hand: they stay open, even when empty.
     var opened: Set<String> = []
+    /// Today's Display, kept for the board's first read.
+    var todayView = TodayViewOptions()
 
     init() {}
 
@@ -40,6 +42,7 @@ struct MachineBoardLocal: Codable, Equatable, Sendable {
         focusBlocks = (try? c.decodeIfPresent([BoardFocusBlock].self, forKey: .focusBlocks)) ?? []
         collapsed = (try? c.decodeIfPresent(Set<String>.self, forKey: .collapsed)) ?? [BoardStage.done.rawValue]
         opened = (try? c.decodeIfPresent(Set<String>.self, forKey: .opened)) ?? []
+        todayView = (try? c.decodeIfPresent(TodayViewOptions.self, forKey: .todayView)) ?? TodayViewOptions()
     }
 
     /// Takes what is this Mac's of a board as it is now. A ticket that left keeps
@@ -54,6 +57,7 @@ struct MachineBoardLocal: Codable, Equatable, Sendable {
         focusBlocks = board.focusBlocks
         collapsed = Set(board.collapsed.map(\.rawValue))
         opened = Set(board.opened.map(\.rawValue))
+        todayView = board.todayView
     }
 }
 

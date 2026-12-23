@@ -302,6 +302,14 @@ final class BoardStore {
     /// The day shut down, or its prompt put off: no shutdown prompt today, and the plan's lines go quiet.
     func markShutDown(on day: String) { update { $0.settings.shutDownOn = day } }
 
+    /// "Not today": puts the ritual's prompt away for the day. It does not mark the day planned or shut down.
+    func putOff(_ ritual: BoardNavigator.Ritual, on day: String) {
+        update { if ritual == .planning { $0.settings.planSkippedOn = day } else { $0.settings.shutDownSkippedOn = day } }
+    }
+
+    /// Today's Display: saved at once.
+    func setTodayView(_ options: TodayViewOptions) { update { $0.todayView = options } }
+
     /// A card moved on from a ritual: off its time, onto `day` (nil: off any
     /// day), at the end of that day; a day later than its own counts as rolled.
     /// A card already there stays as it is, its time too.
