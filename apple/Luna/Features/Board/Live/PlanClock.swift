@@ -161,10 +161,11 @@ final class PlanClock {
             guard let t = task(id) else { return nil }
             return PlanNudge(kind: .due, text: "\(t.title) is due now.", taskId: id, day: day)
         case .planning:
-            guard board.settings.plannedOn != day else { return nil }
+            guard !board.settings.planningPutAway(on: day) else { return nil }
             return PlanNudge(kind: .planning, text: "Good morning. Shall we plan the day?", detail: "Review yesterday, pick today, check it fits",
                              day: day, until: TodayPlan.date(minute: Rituals.noon, of: b.at, calendar: calendar))
         case .shutdown:
+            guard !board.settings.shutdownPutAway(on: day) else { return nil }
             return PlanNudge(kind: .shutdown, text: "Time to wrap up?", detail: "See what you did and roll the rest to tomorrow", day: day)
         }
     }
@@ -216,8 +217,8 @@ final class PlanSay {
         if let until = n.until, now >= until { return false }
         let s = board.settings
         switch n.kind {
-        case .planning: return s.plannedOn != today
-        case .shutdown: return s.shutDownOn != today
+        case .planning: return !s.planningPutAway(on: today)
+        case .shutdown: return !s.shutdownPutAway(on: today)
         case .timebox, .due:
             if s.shutDownOn == today { return false }
             guard let id = n.taskId else { return true }
