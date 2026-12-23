@@ -3490,6 +3490,27 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "github.feed"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GitHubActivityItem"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "jira.activity"
                 ]
               },
@@ -9351,6 +9372,130 @@
               "string",
               "null"
             ]
+          },
+          "additions": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lines added; absent from a read that did not ask"
+          },
+          "deletions": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lines removed; absent from a read that did not ask"
+          },
+          "changedFiles": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "commentCount": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The conversation's comments; review comments are not counted"
+          },
+          "commitCount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "headAuthor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login of the head commit's author; null when GitHub links no account"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrLabel"
+            }
+          },
+          "requestedReviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrRequestedReviewer"
+            }
+          },
+          "requestedTeam": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your review is asked only through this team (`org/slug`); null when it is asked of you, or not at all"
+          },
+          "reviewRequestedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last asked your review; null when GitHub does not say"
+          },
+          "latestReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrLatestReview"
+            }
+          },
+          "lastComment": {
+            "$ref": "#/components/schemas/PrLastComment"
+          },
+          "blocker": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "review_asked",
+                  "check_failed",
+                  "changes_requested",
+                  "threads_open",
+                  "conflicts",
+                  "behind",
+                  "checks_running",
+                  "review_missing",
+                  "blocked"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "example": "waiting on your review",
+                "description": "Lower case, to follow \"Blocked: \"; 120 characters at most"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The failed checks (the required ones first) or the ones that still run; empty for another kind"
+              },
+              "who": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Who asked for changes, or who is asked to review (a team as `@org/slug`); empty for another kind"
+              }
+            },
+            "required": [
+              "kind",
+              "reason",
+              "checks",
+              "who"
+            ],
+            "description": "Null when nothing stands in the way of a merge; absent from an older machine"
           }
         },
         "required": [
@@ -9400,6 +9545,13 @@
               "string",
               "null"
             ]
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "GitHub needs it green to merge. Absent where the read can't ask (the all-list); null when GitHub did not say"
           }
         },
         "required": [
@@ -9444,6 +9596,96 @@
           "reason",
           "needsClone"
         ]
+      },
+      "PrLabel": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "description": "Six hex digits, without `#`"
+          }
+        },
+        "required": [
+          "name",
+          "color"
+        ]
+      },
+      "PrRequestedReviewer": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A person's login; null for a team"
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A team as `org/slug`; null for a person"
+          }
+        },
+        "required": [
+          "login",
+          "team"
+        ]
+      },
+      "PrLatestReview": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "CHANGES_REQUESTED"
+            ]
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "author",
+          "state",
+          "at"
+        ],
+        "description": "A person's latest review that approved or asked for changes"
+      },
+      "PrLastComment": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Its first line with words, 140 characters at most"
+          }
+        },
+        "required": [
+          "author",
+          "at",
+          "excerpt"
+        ],
+        "description": "The newest comment of the conversation (not a review comment)"
       },
       "PrAccount": {
         "type": "object",
@@ -9554,6 +9796,133 @@
           "url",
           "at"
         ]
+      },
+      "GitHubActivityItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`g<row id>` for a change the machine recorded; `comment:<id>`, `review:<id>`, `review_comment:<id>` for GitHub's own; `opened`"
+          },
+          "at": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "review_requested",
+              "checks_failed",
+              "checks_passed",
+              "ready_to_merge",
+              "changes_requested",
+              "pushed",
+              "approved",
+              "commented",
+              "conflict",
+              "behind",
+              "threads",
+              "opened",
+              "reviewed"
+            ]
+          },
+          "repo": {
+            "type": "string",
+            "example": "acme/web",
+            "description": "`owner/name`"
+          },
+          "number": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did it; null when a poll can't tell (a check, a conflict)"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The actor is one of the machine's accounts: the words then say \"You\""
+          },
+          "text": {
+            "type": "string",
+            "description": "With the PR: \"mkato pushed 2 commits to pandacode #212\""
+          },
+          "short": {
+            "type": "string",
+            "description": "About \"it\": \"mkato pushed 2 commits\""
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A part of `text` and `short` that a client may show in bold"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A second line. One line, 200 characters at most"
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Words from a comment or a review. One line, 200 characters at most"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A review comment's file; null for the rest"
+          },
+          "line": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "A review comment's line; null for the rest"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "warn",
+              "bad",
+              "good"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "repo",
+          "number",
+          "title",
+          "url",
+          "actor",
+          "mine",
+          "text",
+          "short",
+          "strong",
+          "detail",
+          "quote",
+          "path",
+          "line",
+          "tone"
+        ],
+        "description": "One thing that happened on a PR, in the machine's words"
       },
       "JiraActivityItem": {
         "type": "object",
@@ -15991,6 +16360,13 @@
                 "deletions"
               ]
             }
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrComment"
+            },
+            "description": "The conversation's comments, oldest first, 100 at most; absent from an older machine"
           }
         },
         "required": [
@@ -16209,6 +16585,130 @@
               "string",
               "null"
             ]
+          },
+          "additions": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lines added; absent from a read that did not ask"
+          },
+          "deletions": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lines removed; absent from a read that did not ask"
+          },
+          "changedFiles": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "commentCount": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The conversation's comments; review comments are not counted"
+          },
+          "commitCount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "headAuthor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login of the head commit's author; null when GitHub links no account"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrLabel"
+            }
+          },
+          "requestedReviewers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrRequestedReviewer"
+            }
+          },
+          "requestedTeam": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your review is asked only through this team (`org/slug`); null when it is asked of you, or not at all"
+          },
+          "reviewRequestedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last asked your review; null when GitHub does not say"
+          },
+          "latestReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrLatestReview"
+            }
+          },
+          "lastComment": {
+            "$ref": "#/components/schemas/PrLastComment"
+          },
+          "blocker": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "review_asked",
+                  "check_failed",
+                  "changes_requested",
+                  "threads_open",
+                  "conflicts",
+                  "behind",
+                  "checks_running",
+                  "review_missing",
+                  "blocked"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "example": "waiting on your review",
+                "description": "Lower case, to follow \"Blocked: \"; 120 characters at most"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The failed checks (the required ones first) or the ones that still run; empty for another kind"
+              },
+              "who": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Who asked for changes, or who is asked to review (a team as `@org/slug`); empty for another kind"
+              }
+            },
+            "required": [
+              "kind",
+              "reason",
+              "checks",
+              "who"
+            ],
+            "description": "Null when nothing stands in the way of a merge; absent from an older machine"
           }
         },
         "required": [
@@ -16238,6 +16738,40 @@
           "updatedSinceMyReview",
           "nodeId",
           "body"
+        ]
+      },
+      "PrComment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for a deleted account"
+          },
+          "body": {
+            "type": "string"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "body",
+          "at",
+          "url"
         ]
       },
       "JiraStatus": {

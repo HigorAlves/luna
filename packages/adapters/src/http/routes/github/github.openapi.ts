@@ -1,7 +1,7 @@
 // OpenAPI route definitions of the PR inbox: each route's request and every response it can give, in zod.
 // The response schemas are held to the contracts' types with `expectSame`.
-import { PrActionInput, type CloneStatus, type IssueHit, type PrAccount, type PrActivity, type PrDetail, type PrFacts, type PrLink, type PrSnapshot, type PullRequest } from "@hardness/contracts";
-import { CloneByNameInput, CloneInput, OpenBranchInput, ChecksState, IssueKind, OpenPrInput, PrAction, PrActivityKind, PrMenuAction, PrSplit } from "@hardness/contracts";
+import { PrActionInput, type CloneStatus, type IssueHit, type PrAccount, type GitHubActivityItem, type GitHubActivityPage, type PrActivity, type PrChecksView, type PrCheckRun, type PrComment, type PrDetail, type PrFacts, type PrLastComment, type PrLatestReview, type PrLabel, type PrLink, type PrBlocker, type PrRequestedReviewer, type PrTimeline, type PrSnapshot, type PullRequest } from "@hardness/contracts";
+import { CloneByNameInput, CloneInput, OpenBranchInput, ChecksState, GitHubActivityKind, GitHubActivityTone, IssueKind, OpenPrInput, PrBlockerKind, PrAction, PrActivityKind, PrMenuAction, PrSplit } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
 import { TaskSchema } from "../../openapi/task.schema.ts";
@@ -12,7 +12,42 @@ import { HostQuery } from "./github-area.openapi.ts";
 
 const TAGS = ["GitHub"];
 
-const PrCheckSchema = z.object({ name: z.string(), state: z.string(), url: z.string().nullable() }).openapi("PrCheck");
+const PrCheckSchema = z
+  .object({ name: z.string(), state: z.string(), url: z.string().nullable(), required: z.boolean().nullable().optional().openapi({ description: "GitHub needs it green to merge. Absent where the read can't ask (the all-list); null when GitHub did not say" }) })
+  .openapi("PrCheck");
+
+const PrLabelSchema = z.object({ name: z.string(), color: z.string().openapi({ description: "Six hex digits, without `#`" }) }).openapi("PrLabel");
+expectSame<Same<z.infer<typeof PrLabelSchema>, PrLabel>>();
+
+const PrRequestedReviewerSchema = z
+  .object({ login: z.string().nullable().openapi({ description: "A person's login; null for a team" }), team: z.string().nullable().openapi({ description: "A team as `org/slug`; null for a person" }) })
+  .openapi("PrRequestedReviewer");
+expectSame<Same<z.infer<typeof PrRequestedReviewerSchema>, PrRequestedReviewer>>();
+
+const PrLatestReviewSchema = z
+  .object({ author: z.string(), state: z.enum(["APPROVED", "CHANGES_REQUESTED"]), at: z.string().nullable() })
+  .openapi("PrLatestReview", { description: "A person's latest review that approved or asked for changes" });
+expectSame<Same<z.infer<typeof PrLatestReviewSchema>, PrLatestReview>>();
+
+const PrLastCommentSchema = z
+  .object({ author: z.string(), at: z.string(), excerpt: z.string().openapi({ description: "Its first line with words, 140 characters at most" }) })
+  .openapi("PrLastComment", { description: "The newest comment of the conversation (not a review comment)" });
+expectSame<Same<z.infer<typeof PrLastCommentSchema>, PrLastComment>>();
+
+const PrBlockerSchema = z
+  .object({
+    kind: PrBlockerKind,
+    reason: z.string().openapi({ example: "waiting on your review", description: "Lower case, to follow \"Blocked: \"; 120 characters at most" }),
+    checks: z.array(z.string()).openapi({ description: "The failed checks (the required ones first) or the ones that still run; empty for another kind" }),
+    who: z.array(z.string()).openapi({ description: "Who asked for changes, or who is asked to review (a team as `@org/slug`); empty for another kind" }),
+  })
+  .openapi("PrBlocker", { description: "The first thing that stands in the way of a merge" });
+expectSame<Same<z.infer<typeof PrBlockerSchema>, PrBlocker>>();
+
+const PrCommentSchema = z
+  .object({ id: z.string(), author: z.string().nullable().openapi({ description: "Null for a deleted account" }), body: z.string(), at: z.string().nullable(), url: z.string() })
+  .openapi("PrComment");
+expectSame<Same<z.infer<typeof PrCommentSchema>, PrComment>>();
 
 const PrActionStateSchema = z
   .object({
@@ -61,6 +96,19 @@ export const PullRequestSchema = z
     updatedSinceMyReview: z.boolean().openapi({ description: "You reviewed it and its head commit is newer than that review; never true for your own PR or a draft" }),
     nodeId: z.string().nullable(),
     body: z.string().nullable(),
+    additions: z.number().nullable().optional().openapi({ description: "Lines added; absent from a read that did not ask" }),
+    deletions: z.number().nullable().optional().openapi({ description: "Lines removed; absent from a read that did not ask" }),
+    changedFiles: z.number().nullable().optional(),
+    commentCount: z.number().nullable().optional().openapi({ description: "The conversation's comments; review comments are not counted" }),
+    commitCount: z.number().nullable().optional(),
+    headAuthor: z.string().nullable().optional().openapi({ description: "The login of the head commit's author; null when GitHub links no account" }),
+    labels: z.array(PrLabelSchema).optional(),
+    requestedReviewers: z.array(PrRequestedReviewerSchema).optional(),
+    requestedTeam: z.string().nullable().optional().openapi({ description: "Your review is asked only through this team (`org/slug`); null when it is asked of you, or not at all" }),
+    reviewRequestedBy: z.string().nullable().optional().openapi({ description: "Who last asked your review; null when GitHub does not say" }),
+    latestReviews: z.array(PrLatestReviewSchema).optional(),
+    lastComment: PrLastCommentSchema.nullable().optional(),
+    blocker: PrBlockerSchema.nullable().optional().openapi({ description: "Null when nothing stands in the way of a merge; absent from an older machine" }),
   })
   .openapi("PullRequest");
 expectSame<Same<z.infer<typeof PullRequestSchema>, PullRequest>>();
@@ -216,9 +264,67 @@ const PrDetailSchema = z
     ),
     reviews: z.array(z.object({ author: z.string().nullable(), state: z.string(), at: z.string() })),
     files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number(), previousPath: z.string().optional() })),
+    comments: z.array(PrCommentSchema).optional().openapi({ description: "The conversation's comments, oldest first, 100 at most; absent from an older machine" }),
   })
   .openapi("PrDetail");
 expectSame<Same<z.infer<typeof PrDetailSchema>, PrDetail>>();
+
+export const GitHubActivityItemSchema = z
+  .object({
+    id: z.string().openapi({ description: "`g<row id>` for a change the machine recorded; `comment:<id>`, `review:<id>`, `review_comment:<id>` for GitHub's own; `opened`" }),
+    at: z.string(),
+    kind: GitHubActivityKind,
+    repo: z.string().openapi({ example: "acme/web", description: "`owner/name`" }),
+    number: z.number(),
+    title: z.string(),
+    url: z.string(),
+    actor: z.string().nullable().openapi({ description: "Who did it; null when a poll can't tell (a check, a conflict)" }),
+    mine: z.boolean().openapi({ description: "The actor is one of the machine's accounts: the words then say \"You\"" }),
+    text: z.string().openapi({ description: "With the PR: \"mkato pushed 2 commits to pandacode #212\"" }),
+    short: z.string().openapi({ description: "About \"it\": \"mkato pushed 2 commits\"" }),
+    strong: z.string().nullable().openapi({ description: "A part of `text` and `short` that a client may show in bold" }),
+    detail: z.string().nullable().openapi({ description: "A second line. One line, 200 characters at most" }),
+    quote: z.string().nullable().openapi({ description: "Words from a comment or a review. One line, 200 characters at most" }),
+    path: z.string().nullable().openapi({ description: "A review comment's file; null for the rest" }),
+    line: z.number().nullable().openapi({ description: "A review comment's line; null for the rest" }),
+    tone: GitHubActivityTone,
+  })
+  .openapi("GitHubActivityItem", { description: "One thing that happened on a PR, in the machine's words" });
+expectSame<Same<z.infer<typeof GitHubActivityItemSchema>, GitHubActivityItem>>();
+
+export const GitHubActivityPageSchema = z
+  .object({
+    items: z.array(GitHubActivityItemSchema),
+    cursor: z.string().nullable().openapi({ description: "For the older items; null at the end" }),
+    seenAt: z.string().nullable().openapi({ description: "Where the person last looked; null before the first time" }),
+  })
+  .openapi("GitHubActivityPage", { description: "The PR activity feed, newest first" });
+expectSame<Same<z.infer<typeof GitHubActivityPageSchema>, GitHubActivityPage>>();
+
+export const PrTimelineSchema = z.object({ items: z.array(GitHubActivityItemSchema) }).openapi("PrTimeline", { description: "One PR's story, newest first, 100 at most" });
+expectSame<Same<z.infer<typeof PrTimelineSchema>, PrTimeline>>();
+
+export const PrCheckRunSchema = z
+  .object({
+    name: z.string(),
+    state: z.string(),
+    verdict: z.enum(["passed", "failed", "pending"]),
+    url: z.string().nullable(),
+    runId: z.string().nullable().openapi({ description: "The workflow run its Actions link names; null for another check" }),
+    startedAt: z.string().nullable(),
+    completedAt: z.string().nullable(),
+  })
+  .openapi("PrCheckRun");
+expectSame<Same<z.infer<typeof PrCheckRunSchema>, PrCheckRun>>();
+
+export const PrChecksViewSchema = z
+  .object({
+    head: z.string().openapi({ description: "The head the checks are on" }),
+    checks: z.array(PrCheckRunSchema).openapi({ description: "Failed first, then the ones that run, then passed" }),
+    failures: z.array(z.object({ runId: z.string(), checks: z.array(z.string()), gist: z.string() })).openapi({ description: "For each failed workflow run, the failing lines of its log" }),
+  })
+  .openapi("PrChecksView");
+expectSame<Same<z.infer<typeof PrChecksViewSchema>, PrChecksView>>();
 
 const PrLinkSchema = z.object({ url: z.string(), number: z.number(), isDraft: z.boolean() }).openapi("PrLink");
 expectSame<Same<z.infer<typeof PrLinkSchema>, PrLink>>();

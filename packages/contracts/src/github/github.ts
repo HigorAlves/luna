@@ -13,6 +13,8 @@ export interface PrCheck {
   name: string;
   state: string;
   url: string | null;
+  /** GitHub needs it green to merge. Absent where the read can't ask (the all-list); null when GitHub did not say. */
+  required?: boolean | null;
 }
 
 /** What you can ask the machine to do about a PR. */
@@ -97,6 +99,25 @@ export interface PullRequest {
   nodeId: string | null;
   /** The PR's description; Ship reads `Depends on #N` from it. */
   body: string | null;
+  /** Lines added and removed, and the files changed; absent from a read that did not ask. */
+  additions?: number | null;
+  deletions?: number | null;
+  changedFiles?: number | null;
+  /** The conversation's comments; review comments are not counted. */
+  commentCount?: number | null;
+  commitCount?: number | null;
+  /** The login of the head commit's author; null when GitHub links no account. */
+  headAuthor?: string | null;
+  labels?: PrLabel[];
+  requestedReviewers?: PrRequestedReviewer[];
+  /** Your review is asked only through this team (`org/slug`); null when it is asked of you, or not at all. */
+  requestedTeam?: string | null;
+  /** Who last asked your review; null when GitHub does not say. */
+  reviewRequestedBy?: string | null;
+  latestReviews?: PrLatestReview[];
+  lastComment?: PrLastComment | null;
+  /** The first thing that stands in the way of a merge; null when nothing does. Absent from an older machine. */
+  blocker?: PrBlocker | null;
 }
 
 /** One account of a PR list. */
@@ -176,6 +197,8 @@ export interface PrDetail {
   threads: PrThread[];
   reviews: Array<{ author: string | null; state: string; at: string }>;
   files: Array<{ path: string; additions: number; deletions: number; previousPath?: string }>;
+  /** The conversation's comments, oldest first, 100 at most. Absent from an older machine. */
+  comments?: PrComment[];
 }
 
 /** `GET /github/prs/{owner}/{name}/{number}/files/patch`: one file's change. */
@@ -260,3 +283,166 @@ export const CloneInput = z.object({
   dest: z.string().min(1),
 });
 export type CloneInput = z.infer<typeof CloneInput>;
+
+/** A label on a PR. */
+export interface PrLabel {
+  name: string;
+  /** Six hex digits, without `#`. */
+  color: string;
+}
+
+/** One person or one team asked to review. */
+export interface PrRequestedReviewer {
+  /** A person's login; null for a team. */
+  login: string | null;
+  /** A team as `org/slug`; null for a person. */
+  team: string | null;
+}
+
+/** Each person's latest review that approved or asked for changes (GitHub's `latestOpinionatedReviews`). */
+export interface PrLatestReview {
+  author: string;
+  state: "APPROVED" | "CHANGES_REQUESTED";
+  at: string | null;
+}
+
+/** The newest comment of the conversation (not a review comment). */
+export interface PrLastComment {
+  author: string;
+  at: string;
+  /** Its first line with words, 140 characters at most. */
+  excerpt: string;
+}
+
+export const PrBlockerKind = z.enum(["draft", "review_asked", "check_failed", "changes_requested", "threads_open", "conflicts", "behind", "checks_running", "review_missing", "blocked"]);
+export type PrBlockerKind = z.infer<typeof PrBlockerKind>;
+
+/** The first thing that stands in the way of a merge, in the order a person meets it (`whyBlocked`). */
+export interface PrBlocker {
+  kind: PrBlockerKind;
+  /** Lower case, to follow "Blocked: ": "waiting on your review", "lint failed", "jrocha asked for changes". 120 characters at most. */
+  reason: string;
+  /** The checks it names: the failed ones (the required ones first) or the ones that still run. Empty for another kind. */
+  checks: string[];
+  /** The people it names: who asked for changes, or who is asked to review (a team as `@org/slug`). Empty for another kind. */
+  who: string[];
+}
+
+/** One conversation comment of a PR. */
+export interface PrComment {
+  id: string;
+  /** Null for a deleted account. */
+  author: string | null;
+  body: string;
+  at: string | null;
+  url: string;
+}
+
+/** What the feed records: the five kinds `github.activity` tells, then the ones only the feed has. `opened` and `reviewed` come only from a PR's timeline. */
+export const GitHubActivityKind = z.enum([
+  "review_requested", "checks_failed", "checks_passed", "ready_to_merge", "changes_requested",
+  "pushed", "approved", "commented", "conflict", "behind", "threads",
+  "opened", "reviewed",
+]);
+export type GitHubActivityKind = z.infer<typeof GitHubActivityKind>;
+
+export const GitHubActivityTone = z.enum(["plain", "warn", "bad", "good"]);
+export type GitHubActivityTone = z.infer<typeof GitHubActivityTone>;
+
+/** One thing that happened on a PR, in the machine's words (`githubActivityOf`, `prEventOf`). */
+export interface GitHubActivityItem {
+  /** `g<row id>` for a change the machine recorded; `comment:<id>`, `review:<id>`, `review_comment:<id>` for GitHub's own; `opened`. */
+  id: string;
+  at: string;
+  kind: GitHubActivityKind;
+  /** `owner/name` */
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  /** Who did it; null when a poll can't tell (a check, a conflict). */
+  actor: string | null;
+  /** The actor is one of the machine's accounts: the words then say "You". */
+  mine: boolean;
+  /** With the PR: "mkato pushed 2 commits to pandacode #212". */
+  text: string;
+  /** About "it": "mkato pushed 2 commits". */
+  short: string;
+  /** A part of `text` and `short` that a client may show in bold. */
+  strong: string | null;
+  /** A second line. One line, 200 characters at most. */
+  detail: string | null;
+  /** Words from a comment or a review. One line, 200 characters at most. */
+  quote: string | null;
+  /** A review comment's file and line; null for the rest. */
+  path: string | null;
+  line: number | null;
+  tone: GitHubActivityTone;
+}
+
+/** `GET /github/activity`: newest first. */
+export interface GitHubActivityPage {
+  items: GitHubActivityItem[];
+  /** For the older items; null at the end. */
+  cursor: string | null;
+  /** Where the person last looked (`POST /github/seen`); null before the first time. */
+  seenAt: string | null;
+}
+
+/** `GET /github/activity?since=&limit=&cursor=`. */
+export const GitHubActivityQuery = z.object({
+  since: z.iso.datetime({ offset: true }).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().min(1).max(2000).optional(),
+});
+export type GitHubActivityQuery = z.infer<typeof GitHubActivityQuery>;
+
+/** `POST /github/seen`: the person looked at the activity up to `at`. */
+export const GitHubSeenInput = z.object({ at: z.iso.datetime({ offset: true }) }).strict();
+export type GitHubSeenInput = z.infer<typeof GitHubSeenInput>;
+
+/** `GET /github/prs/{owner}/{name}/{number}/activity`: one PR's story, newest first, 100 at most. */
+export interface PrTimeline {
+  items: GitHubActivityItem[];
+}
+
+/** One check on a PR's head, as the Checks tab shows it. */
+export interface PrCheckRun {
+  name: string;
+  state: string;
+  verdict: "passed" | "failed" | "pending";
+  url: string | null;
+  /** The workflow run its Actions link names; null for another check. */
+  runId: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+/** `GET /github/prs/{owner}/{name}/{number}/checks`. */
+export interface PrChecksView {
+  /** The head they are on. */
+  head: string;
+  /** Failed first, then the ones that run, then passed. */
+  checks: PrCheckRun[];
+  /** For each failed workflow run, the failing lines of its log (`failureGist`), read once per run. */
+  failures: Array<{ runId: string; checks: string[]; gist: string }>;
+}
+
+/** `POST /github/prs/{owner}/{name}/{number}/threads`: a new review thread on one line of the diff. */
+export const PrLineCommentInput = z.object({
+  commitId: z.string().regex(/^[0-9a-f]{40}$/, "commitId: a commit's 40 hex digits"),
+  path: z.string().min(1).max(4096),
+  line: z.number().int().min(1),
+  side: z.enum(["RIGHT", "LEFT"]).default("RIGHT"),
+  startLine: z.number().int().min(1).optional(),
+  body: z.string().max(65_536).refine((b) => b.trim().length > 0, "body: it is empty"),
+}).strict();
+export type PrLineCommentInput = z.infer<typeof PrLineCommentInput>;
+
+/** `POST /github/prs/{owner}/{name}/{number}/update-branch`: GitHub merges the base into the branch, only while the head is `expectedHead`. */
+export const PrUpdateBranchInput = z.object({ expectedHead: z.string().regex(/^[0-9a-f]{40}$/, "expectedHead: a commit's 40 hex digits") }).strict();
+export type PrUpdateBranchInput = z.infer<typeof PrUpdateBranchInput>;
+
+/** `POST …/threads/{threadId}/resolve`: `false` opens the thread again. */
+export const PrResolveInput = z.object({ resolved: z.boolean() });
+export type PrResolveInput = z.infer<typeof PrResolveInput>;
