@@ -90,14 +90,15 @@ protocol JiraMachine: AnyObject {
     var gated: Bool { get }
     /// Where the person last looked, kept on the machine (`POST /jira/seen`).
     func markSeen(_ at: Date) async throws
-    /// A person's photo on a site, as the machine fetched it; nil when they have none or it can't be read.
-    func avatar(site: String, accountId: String) async -> Data?
+    /// A person's photo on a site, as the machine fetched it; nil when they have none. A read that failed, or that
+    /// the machine's change cut short, throws: it is asked again soon, where a person with no photo is not.
+    func avatar(site: String, accountId: String) async throws -> Data?
 }
 
 extension JiraMachine {
     var gated: Bool { false }
     func markSeen(_ at: Date) async throws {}
-    func avatar(site: String, accountId: String) async -> Data? { nil }
+    func avatar(site: String, accountId: String) async throws -> Data? { nil }
 }
 
 /// Why nothing was sent, for a person.

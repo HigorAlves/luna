@@ -243,7 +243,7 @@ struct JiraFeedWho: View {
             case .site:
                 tile(Color(hex: "#FB7570"), "exclamationmark.triangle").help("Site")
             case .you:
-                TaskAvatar(actor: .init(kind: .person, name: "You"), size: size).help("You")
+                JiraYouMark(site: site, size: size)
             case .person(let name, let accountId):
                 JiraPersonMark(name: name, accountId: accountId, site: site, size: size)
             }
@@ -271,13 +271,39 @@ struct JiraPersonMark: View {
             if let site, let accountId, let image = avatars.image(site: site, accountId: accountId) {
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: size, height: size).clipShape(Circle()).help(name)
+            } else if mine {
+                // Yours, as the board draws you, until your photo is here.
+                TaskAvatar(actor: .init(kind: .person, name: "You"), size: size).help(name)
             } else {
-                GitAvatar(login: name, mine: mine, size: size)
+                GitAvatar(login: name, size: size)
             }
         }
         .task(id: "\(site ?? "")/\(accountId ?? "")") {
             guard let site, let accountId else { return }
             await avatars.load(site: site, accountId: accountId)
         }
+    }
+}
+
+/// You: your photo on the site, read by your account there, as anyone else's is; the board's mark until it is here.
+struct JiraYouMark: View {
+    @Environment(JiraStore.self) private var jira
+    var site: String?
+    var size: CGFloat = 22
+
+    var body: some View {
+        JiraPersonMark(name: "You", accountId: Self.accountId(on: site, in: jira.machineReads?.sites ?? []), site: site ?? onlySite,
+                       mine: true, size: size)
+    }
+
+    private var onlySite: String? {
+        let sites = jira.machineReads?.sites ?? []
+        return sites.count == 1 ? sites[0].site : nil
+    }
+
+    /// Your account on the site; with one site, that site's.
+    nonisolated static func accountId(on site: String?, in sites: [JiraSiteFacts]) -> String? {
+        if let site { return sites.first { $0.site == site }?.account?.accountId }
+        return sites.count == 1 ? sites[0].account?.accountId : nil
     }
 }

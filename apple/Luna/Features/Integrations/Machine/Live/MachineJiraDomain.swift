@@ -411,10 +411,11 @@ extension MachineJiraDomain: JiraMachine {
         tell()
     }
 
-    func avatar(site: String, accountId: String) async -> Data? {
-        guard !gated else { return nil }
-        // `ask` gives nil for an answer that came after the machine changed; the call gives nil for no photo.
-        return (try? await ask { try await $0.jiraAvatar(site: site, accountId: accountId) }) ?? nil
+    func avatar(site: String, accountId: String) async throws -> Data? {
+        guard !gated else { throw CancellationError() }
+        // `ask` gives nil for an answer that came after the machine changed: not "no photo", so it throws.
+        guard let answer = try await ask({ try await $0.jiraAvatar(site: site, accountId: accountId) }) else { throw CancellationError() }
+        return answer
     }
 
     /// A question of the user's: refused in words while the machine can't be reached.

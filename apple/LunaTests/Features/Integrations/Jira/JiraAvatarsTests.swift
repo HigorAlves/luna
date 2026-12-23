@@ -8,6 +8,8 @@ private final class AvatarMachine: JiraMachine {
     var offline: String?
     var gated = false
     var photo: Data?
+    /// Makes the read fail, as a machine that changed under it does.
+    var failing = false
     var asked: [String] = []
     /// Lets a test hold an answer back so a second load meets the first.
     var pause = false
@@ -25,9 +27,12 @@ private final class AvatarMachine: JiraMachine {
     func importIssue(_ ref: JiraRef, edit: JiraImportEdit, start: Bool, key: String) async throws -> JiraImported { throw CancellationError() }
     func finish(_ made: JiraImported, edit: JiraImportEdit, start: Bool) async -> JiraImported { made }
 
-    func avatar(site: String, accountId: String) async -> Data? {
+    func avatar(site: String, accountId: String) async throws -> Data? {
         asked.append("\(site)/\(accountId)")
-        if pause { await Task.yield() }
+        if pause { for _ in 0..<5 { await Task.yield() } }
+        // A network read throws when its task is cancelled, as this one does.
+        try Task.checkCancellation()
+        if failing { throw CancellationError() }
         return photo
     }
 }
@@ -77,7 +82,44 @@ private final class Clock {
         #expect(avatars.image(site: Self.site, accountId: "J1") != nil)
     }
 
-    @Test func aFailureIsNotAskedAgainForTenMinutes() async {
+    @Test func aFailedReadIsAskedAgainAfterThirtySecondsAndRestsAfterThreeTries() async {
+        let machine = AvatarMachine()
+        machine.failing = true
+        let clock = Clock()
+        let avatars = make(machine, now: { clock.now })
+        await avatars.load(site: Self.site, accountId: "J1")
+        clock.now += 29
+        await avatars.load(site: Self.site, accountId: "J1")
+        #expect(machine.asked.count == 1)
+        clock.now += 2
+        await avatars.load(site: Self.site, accountId: "J1")
+        clock.now += 31
+        await avatars.load(site: Self.site, accountId: "J1")
+        #expect(machine.asked.count == 3)
+        clock.now += 31
+        await avatars.load(site: Self.site, accountId: "J1")
+        #expect(machine.asked.count == 3, "three failed reads in a row rest ten minutes")
+        clock.now += 600
+        machine.failing = false
+        machine.photo = Self.png
+        await avatars.load(site: Self.site, accountId: "J1")
+        #expect(avatars.image(site: Self.site, accountId: "J1") != nil)
+    }
+
+    @Test func aRowThatStopsWaitingLeavesTheReadToFinish() async {
+        let machine = AvatarMachine()
+        machine.photo = Self.png
+        machine.pause = true
+        let avatars = make(machine)
+        let row = Task { await avatars.load(site: Self.site, accountId: "J1") }
+        await Task.yield()
+        row.cancel()
+        await avatars.load(site: Self.site, accountId: "J1")
+        #expect(machine.asked.count == 1)
+        #expect(avatars.image(site: Self.site, accountId: "J1") != nil)
+    }
+
+    @Test func aPersonWithNoPhotoIsNotAskedAgainForTenMinutes() async {
         let machine = AvatarMachine()
         let clock = Clock()
         let avatars = make(machine, now: { clock.now })
