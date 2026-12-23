@@ -10,6 +10,8 @@ public enum StreamMessage: Equatable, Sendable {
     case githubAllPRs(PrSnapshot)
     /// What changed in the inbox since the poll before.
     case githubActivity([PrActivity])
+    /// What happened to Jira's issues and sites, worded by the machine (`jira.activity`).
+    case jiraActivity([MachineJiraActivity])
     /// A task changed (Luna keeps the PR tasks).
     case taskUpdated(MachineTask)
     /// A task is gone.
@@ -60,6 +62,8 @@ public enum StreamMessage: Equatable, Sendable {
             if let m = try? decoder.decode(SnapshotMessage.self, from: data) { return .githubAllPRs(m.snapshot) }
         case "github.activity":
             if let m = try? decoder.decode(ActivityMessage.self, from: data) { return .githubActivity(m.activity) }
+        case "jira.activity":
+            if let m = try? decoder.decode(JiraActivityMessage.self, from: data) { return .jiraActivity(m.items) }
         case "task.updated":
             if let m = try? decoder.decode(TaskMessage.self, from: data) { return .taskUpdated(m.task.numbered(m.seq)) }
         case "task.deleted":
@@ -97,6 +101,11 @@ public enum StreamMessage: Equatable, Sendable {
 
     private struct SnapshotMessage: Decodable { let snapshot: PrSnapshot }
     private struct ActivityMessage: Decodable { let activity: [PrActivity] }
+    private struct JiraActivityMessage: Decodable {
+        let items: [MachineJiraActivity]
+        enum CodingKeys: String, CodingKey { case items }
+        init(from decoder: Decoder) throws { items = try decoder.container(keyedBy: CodingKeys.self).decode(Lossy<MachineJiraActivity>.self, forKey: .items).elements }
+    }
     private struct TaskMessage: Decodable {
         let task: MachineTask
         let seq: Int?

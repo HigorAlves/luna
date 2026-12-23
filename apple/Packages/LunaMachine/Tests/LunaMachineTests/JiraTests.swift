@@ -92,7 +92,7 @@ private let acme = JiraRef(site: "acme.atlassian.net", key: "PLAT-412")
         let mapping = Sent(200, #"{"repos":[{"repo":"github.com/o/app","site":"acme.atlassian.net","project":"PLAT","mapped":true,"on":{}},{"repo":"github.com/o/api","site":null,"project":null,"mapped":false},{"site":"x"}]}"#)
         let maps = try await mapping.client.jiraRepoMapping()
         #expect(mapping.last?.url?.path() == "/jira/mapping")
-        #expect(maps == [MachineJiraRepoMap(repo: "github.com/o/app", site: "acme.atlassian.net", project: "PLAT"), MachineJiraRepoMap(repo: "github.com/o/api", site: nil, project: nil)])
+        #expect(maps == [MachineJiraRepoMap(repo: "github.com/o/app", site: "acme.atlassian.net", project: "PLAT", mapped: true), MachineJiraRepoMap(repo: "github.com/o/api", site: nil, project: nil)])
     }
 
     @Test func anImportAnswersEachIssueByItself() async throws {
