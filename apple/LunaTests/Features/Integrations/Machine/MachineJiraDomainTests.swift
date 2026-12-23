@@ -12,19 +12,35 @@ struct MachineJiraDomainTests {
     private let fake = FakeHost()
     private let acme = JiraRef(site: "acme.atlassian.net", key: "PLAT-412")
 
-    private nonisolated static func row(_ key: String, site: String = "acme.atlassian.net", task: String? = nil, refused: String? = nil) -> String {
+    private nonisolated static func row(_ key: String, site: String = "acme.atlassian.net", task: String? = nil, refused: String? = nil, assignee: String? = nil, extra: String = "") -> String {
         let reason = refused.map { "\"\($0)\"" } ?? "null"
-        return #"{"id":"\#(site)/\#(key)","site":"\#(site)","key":"\#(key)","url":"https://\#(site)/browse/\#(key)","project":"PLAT","summary":"\#(key) words","status":"To Do","statusCategory":"new","issueType":"Bug","priority":"High","dueAt":null,"labels":["a"],"updated":"x","assignee":null,"reporter":null,"taskId":\#(task.map { "\"\($0)\"" } ?? "null"),"actions":[{"id":"comment","allowed":\#(refused == nil),"reason":\#(reason),"confirm":null}]}"#
+        let who = assignee.map { "{\"id\":\"A1\",\"name\":\"\($0)\"}" } ?? "null"
+        return #"{"id":"\#(site)/\#(key)","site":"\#(site)","key":"\#(key)","url":"https://\#(site)/browse/\#(key)","project":"PLAT","summary":"\#(key) words","status":"To Do","statusCategory":"new","issueType":"Bug","priority":"High","dueAt":null,"labels":["a"],"updated":"x","assignee":\#(who),"reporter":null,"taskId":\#(task.map { "\"\($0)\"" } ?? "null"),"actions":[{"id":"comment","allowed":\#(refused == nil),"reason":\#(reason),"confirm":null}]\#(extra)}"#
     }
     private nonisolated static func page(_ rows: [String], _ sites: String = #"{"site":"acme.atlassian.net","error":null,"problem":null,"readAt":"2026-12-01T10:00:00Z","stale":false}"#) -> String {
         #"{"issues":[\#(rows.joined(separator: ","))],"sites":[\#(sites)],"cursor":null}"#
     }
-    private nonisolated static func site(_ name: String, problem: String = "null") -> String {
-        #"{"site":"\#(name)","url":"https://\#(name)","credential":"c-\#(name)","identity":{"accountId":"A1","displayName":"Higor","timeZone":"America/Sao_Paulo"},"tokenExpiresAt":"2026-12-12T00:00:00Z","polledAt":null,"error":null,"problem":\#(problem),"backoffUntil":null}"#
+    private nonisolated static func site(_ name: String, problem: String = "null", backoff: String = "null") -> String {
+        #"{"site":"\#(name)","url":"https://\#(name)","credential":"c-\#(name)","identity":{"accountId":"A1","displayName":"Higor","timeZone":"America/Sao_Paulo"},"tokenExpiresAt":"2026-12-12T00:00:00Z","polledAt":null,"error":null,"problem":\#(problem),"backoffUntil":\#(backoff)}"#
+    }
+
+    private nonisolated static let ticketId = "6f1b7e10-0000-4000-8000-000000000001"
+    /// A row's ticket, its last event and its comments, as the machine writes them.
+    private nonisolated static let rowFacts = ##","ticket":{"id":"6f1b7e10-0000-4000-8000-000000000001","state":"implementing","stage":"Build","blocked":{"wanted":"Done","current":"In review","why":"Jira refused","at":"2026-12-01T10:00:00Z"},"syncedAt":"2026-12-01T10:01:00Z"},"lastEvent":{"kind":"moved","by":"machine","text":"Luna moved it to In review","strong":"In review","at":"2026-12-01T10:02:00Z","tone":"plain"},"commentCount":3,"lastComment":{"author":"Jordan Reyes","authorId":"J1","at":"2026-12-01T10:03:00Z","mine":false,"excerpt":"Looks good"}"##
+    private nonisolated static func activity(_ id: String, _ at: String, key: String? = "PLAT-412", short: String = "Luna moved it to In review") -> String {
+        #"{"id":"\#(id)","at":"\#(at)","site":"acme.atlassian.net","key":\#(key.map { "\"\($0)\"" } ?? "null"),"taskId":null,"kind":"moved","by":"machine","text":"Luna moved \#(key ?? "it")","short":"\#(short)","strong":"In review","detail":null,"quote":null,"tone":"plain"}"#
+    }
+    private nonisolated static func entries(_ items: [String]) throws -> [MachineJiraActivity] {
+        try JSONDecoder().decode([MachineJiraActivity].self, from: Data("[\(items.joined(separator: ","))]".utf8))
     }
     private nonisolated static func status(_ sites: String...) -> String { #"{"configured":true,"site":null,"tokenExpiresAt":null,"error":null,"sites":[\#(sites.joined(separator: ","))]}"# }
 
-    private func script(sites: String = status(site("acme.atlassian.net"))) {
+    /// `activity: false` is an older machine: it has neither route and answers 404.
+    private func script(sites: String = status(site("acme.atlassian.net")), activity: Bool = true) {
+        if activity {
+            machine.answer("GET /jira/activity", 200, #"{"items":[\#(Self.activity("e2", "2026-12-01T10:02:00.000Z")),\#(Self.activity("e1", "2026-12-01T09:50:00.000Z", key: nil, short: "acme is back"))],"cursor":null,"seenAt":"2026-12-01T09:00:00.000Z"}"#)
+            machine.answer("GET /jira/mapping", 200, #"{"items":[{"repo":"github.com/acme/app","site":"acme.atlassian.net","project":"PLAT","mapped":true,"intake":{"jql":"project = PLAT","everySecs":900,"lastPolledAt":"2026-12-01T09:55:00Z","error":"The JQL was refused"},"on":{},"comments":"gates"}]}"#)
+        }
         machine.answer("GET /health", 200, #"{"ok":true,"instanceId":"i1"}"#)
         machine.answer("GET /tasks", 200, "[]")
                 machine.answer("GET /jira/status", 200, sites)
@@ -161,6 +177,162 @@ struct MachineJiraDomainTests {
             machine.changed(.project, #""id":"6f1b7e10-0000-4000-8000-0000000000aa""#)
             await eventually("again") { machine.count("GET /projects/6f1b7e10-0000-4000-8000-0000000000aa/settings") > before }
         }
+    }
+
+    private static let seen = JiraLink.date("2026-12-01T09:00:00.000Z")
+
+    @Test func theActivityAndTheSeenMarkAreRead() async {
+        script()
+        await started { _, d in
+            let r = d.reads
+            #expect(r.keepsActivity && r.activity.map(\.id) == ["e2", "e1"] && r.seenAt == Self.seen)
+            #expect(r.activity[0].issueId == "acme.atlassian.net/PLAT-412" && r.activity[0].kind == .moved && r.activity[0].by == .machine)
+            #expect(r.activity[0].short == "Luna moved it to In review" && r.activity[0].strong == "In review" && r.activity[1].issueId == nil)
+            #expect(machine.last("GET /jira/activity")?.query["limit"] == "100")
+        }
+    }
+
+    @Test func anOlderMachineHasNoActivityAndNothingElseChanges() async {
+        script(activity: false)
+        await started { _, d in
+            let r = d.reads
+            #expect(!r.keepsActivity && r.activity.isEmpty && r.seenAt == nil)
+            #expect(r.assigned.count == 2)
+            #expect(r.doneThisWeek.count == 1)
+            #expect(r.intake.count == 1)
+            let p = r.projects[UUID(uuidString: "6f1b7e10-0000-4000-8000-0000000000aa")!]
+            #expect(p?.projectKey == "PLAT" && p?.intakeEverySecs == nil && p?.intakePolledAt == nil && p?.intakeError == nil && p?.comments == "gates")
+        }
+    }
+
+    @Test func aRowCarriesItsTicketItsLastEventAndItsComments() async throws {
+        script()
+        machine.respond("GET /jira/issues") { _ in (200, Self.page([Self.row("PLAT-412", task: Self.ticketId, assignee: "Higor", extra: Self.rowFacts), Self.row("PLAT-1")])) }
+        let whole = String(Self.row("PLAT-412", extra: Self.rowFacts).dropLast())
+            + #","description":"d","components":["api"],"comments":[],"history":[{"at":"2026-12-01T09:30:00Z","author":"Jordan","authorId":"J1","field":"status","from":"To Do","to":"In Progress","text":"Jordan moved it from To Do to In Progress","strong":"In Progress"},{"at":"nope","author":"x","field":"status","text":"x"}],"activity":[\#(Self.activity("e2", "2026-12-01T10:02:00.000Z"))]}"#
+        machine.answer("GET /jira/issues/acme.atlassian.net/PLAT-412", 200, whole)
+        try await started { _, d in
+            let row = d.reads.assigned[0]
+            #expect(row.assignee == "Higor" && d.reads.assigned[1].assignee == nil && d.reads.assigned[1].ticketFacts == nil && d.reads.assigned[1].lastEvent == nil)
+            #expect(row.ticketFacts == JiraTicketFacts(taskId: UUID(uuidString: Self.ticketId), state: "implementing", stage: .build,
+                                                       blocked: JiraLink.Block(wanted: "Done", current: "In review", why: "Jira refused", at: "2026-12-01T10:00:00Z"),
+                                                       syncedAt: JiraLink.date("2026-12-01T10:01:00Z")))
+            #expect(row.lastEvent == JiraEventFact(kind: .moved, by: .machine, text: "Luna moved it to In review", strong: "In review", at: JiraLink.date("2026-12-01T10:02:00Z")!, tone: .plain))
+            #expect(row.commentFacts == JiraCommentFacts(count: 3, last: .init(author: "Jordan Reyes", authorId: "J1", at: JiraLink.date("2026-12-01T10:03:00Z")!, mine: false, excerpt: "Looks good")))
+            let read = try await d.issue(acme)
+            #expect(read.history.map(\.text) == ["Jordan moved it from To Do to In Progress"] && read.history[0].strong == "In Progress" && read.activity.map(\.id) == ["e2"])
+        }
+    }
+
+    @Test func aSitesProblemCodeAndBackoffAreKept() async {
+        let limited = #"{"code":"rate_limited","message":"acme is limiting"}"#
+        script(sites: Self.status(Self.site("acme.atlassian.net", problem: limited, backoff: #""2026-12-01T10:30:00Z""#), Self.site("home.atlassian.net")))
+        machine.respond("GET /jira/issues") { _ in
+            (200, Self.page([Self.row("PLAT-412")],
+                            #"{"site":"acme.atlassian.net","error":null,"problem":null,"readAt":"2026-12-01T10:00:00Z","stale":false},{"site":"home.atlassian.net","error":"home refused the token","problem":{"code":"unauthorized","message":"home refused the token"},"readAt":null,"stale":true}"#))
+        }
+        await started { _, d in
+            let acme = d.reads.sites[0], home = d.reads.sites[1]
+            #expect(acme.url == "https://acme.atlassian.net" && acme.problemCode == "rate_limited" && acme.backoffUntil == JiraLink.date("2026-12-01T10:30:00Z"))
+            #expect(home.problemCode == "unauthorized" && home.problem == "home refused the token" && home.backoffUntil == nil)
+        }
+    }
+
+    @Test func theMappingsIntakeLandsOnItsProject() async {
+        script()
+        await started { _, d in
+            let p = d.reads.projects[UUID(uuidString: "6f1b7e10-0000-4000-8000-0000000000aa")!]
+            #expect(p?.intakeEverySecs == 900 && p?.intakePolledAt == JiraLink.date("2026-12-01T09:55:00Z") && p?.intakeError == "The JQL was refused" && p?.comments == "gates")
+        }
+    }
+
+    @Test func anActivityMessageComesFirstAndMovesTheRowsLine() async throws {
+        script()
+        machine.respond("GET /jira/issues") { _ in (200, Self.page([Self.row("PLAT-412", extra: Self.rowFacts), Self.row("PLAT-1")])) }
+        let news = try Self.entries([
+            Self.activity("e3", "2026-12-01T08:00:00.000Z", short: "Luna moved it long ago"),
+            Self.activity("e2", "2026-12-01T10:02:00.000Z"),
+            Self.activity("e4", "2026-12-01T10:30:00.000Z", short: "Luna moved it to Done"),
+            Self.activity("e5", "2026-12-01T10:31:00.000Z", key: "PLAT-1", short: "Luna linked it"),
+            Self.activity("e6", "2026-12-01T10:32:00.000Z", key: nil, short: "acme failed"),
+        ])
+        try await started { _, d in
+            var told: JiraMachineReads?
+            d.onReads = { told = $0 }
+            d.heard(.jiraActivity(news))
+            #expect(d.reads.activity.map(\.id) == ["e3", "e2", "e4", "e5", "e6", "e1"] && d.reads.keepsActivity && told?.activity.count == 6)
+            #expect(d.reads.assigned[0].lastEvent?.text == "Luna moved it to Done", "the newest of them, not the last in the message")
+            #expect(d.reads.assigned[1].lastEvent?.text == "Luna linked it")
+            let many = try Self.entries((0..<250).map { Self.activity("n\($0)", "2026-12-02T10:00:00.000Z") })
+            d.heard(.jiraActivity(many))
+            #expect(d.reads.activity.count == 200 && d.reads.activity[0].id == "n0")
+        }
+    }
+
+    @Test func markSeenPostsAndNeverMovesBack() async throws {
+        script()
+        machine.answer("POST /jira/seen", 204, "")
+        try await started { _, d in
+            let later = try #require(JiraLink.date("2026-12-02T10:00:00.000Z"))
+            try await d.markSeen(later)
+            #expect(machine.last("POST /jira/seen")?.json == ["at": "2026-12-02T10:00:00.000Z"] && d.reads.seenAt == later)
+            try await d.markSeen(later - 3600)
+            #expect(machine.count("POST /jira/seen") == 2 && d.reads.seenAt == later)
+        }
+    }
+
+    @Test func markSeenOfflineIsRefusedInWords() async {
+        script()
+        machine.answer("POST /jira/seen", 204, "")
+        let (c, d) = make()
+        c.configurationChanged()
+        await eventually("live") { d.status == .live }
+        machine.fail("GET /health", .cannotConnectToHost)
+        machine.drop()
+        await eventually("down") { if case .down = d.status { true } else { false } }
+        await #expect(throws: JiraMachineRefusal.self) { try await d.markSeen(Date()) }
+        #expect(machine.count("POST /jira/seen") == 0 && d.offline?.contains("isn't running") == true)
+        machine.fail("GET /health", nil)
+        fake.on = false
+        c.configurationChanged()
+    }
+
+    @Test func gatedWhenDownOrTryingAgainAfterAFailure() {
+        let (c, d) = make()
+        d.statusChanged(.connecting)
+        #expect(!d.gated, "the first try is not a failure")
+        d.statusChanged(.down("The Harness isn't running."))
+        #expect(d.gated)
+        d.statusChanged(.connecting)
+        #expect(d.gated, "trying again keeps the page")
+        d.statusChanged(.live)
+        #expect(!d.gated)
+        withExtendedLifetime(c) {}
+    }
+
+    @Test func aMoveIsOnTheRowAtOnce() {
+        func issue(_ key: String, status: String, facts: Bool) -> JiraIssue {
+            var i = JiraIssue(key: key, url: "u", summary: "s", description: "", status: status, site: "acme.atlassian.net", isWhole: false)
+            if facts {
+                i.ticketFacts = JiraTicketFacts(taskId: nil, state: "implementing", stage: .build, blocked: nil, syncedAt: nil)
+                i.lastEvent = JiraEventFact(kind: .moved, by: .machine, text: "t", strong: nil, at: Date(timeIntervalSince1970: 1), tone: .plain)
+                i.commentFacts = JiraCommentFacts(count: 2, last: nil)
+            }
+            return i
+        }
+        let store = JiraStore()
+        store.preview(JiraMachineReads(assigned: [issue("PLAT-1", status: "To Do", facts: true), issue("PLAT-2", status: "To Do", facts: false)],
+                                       doneThisWeek: [issue("PLAT-1", status: "To Do", facts: true)], intake: [issue("PLAT-1", status: "To Do", facts: true)], state: .connected))
+        store.took(issue("PLAT-1", status: "In review", facts: false))
+        #expect(store.assigned.map(\.status) == ["In review", "To Do"] && store.doneThisWeek[0].status == "In review" && store.machineReads?.intake[0].status == "In review")
+        #expect(store.assigned[0].ticketFacts?.state == "implementing" && store.assigned[0].lastEvent?.text == "t" && store.assigned[0].commentFacts?.count == 2, "the row's facts stay")
+        #expect(store.machineReads?.assigned[0].status == "In review")
+        var own = issue("PLAT-1", status: "Done", facts: true)
+        own.commentFacts = JiraCommentFacts(count: 5, last: nil)
+        store.took(own)
+        #expect(store.assigned[0].commentFacts?.count == 5, "its own facts win")
+        store.took(issue("PLAT-9", status: "Done", facts: false))
+        #expect(store.assigned.count == 2 && store.doneThisWeek.count == 1)
     }
 
     // MARK: Writing

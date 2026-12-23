@@ -32,6 +32,16 @@ struct MachineBoardMapTests {
         #expect(t.isDone && t.completedAt == MachineBoardMap.date("2026-12-01T12:00:00Z") && t.machine?.isEnded == true)
     }
 
+    @Test func aLinkKeepsItsSiteAndWhatJiraRefused() {
+        let issue: WireValue = ["key": "PLAT-214", "url": "https://acme.atlassian.net/browse/PLAT-214", "site": "other.atlassian.net", "status": "In Progress",
+                                "blocked": ["wanted": "Done", "current": "In review", "why": "Jira refused", "at": "2026-12-01T10:00:00Z"]]
+        let link = MachineBoardMap.board(.init(tickets: ["t": TicketJSON.ticket(["jira": issue])])).tasks[0].jira
+        #expect(link?.site == "other.atlassian.net", "the machine's site, not the page's host")
+        #expect(link?.blocked == JiraLink.Block(wanted: "Done", current: "In review", why: "Jira refused", at: "2026-12-01T10:00:00Z"))
+        let bare = MachineBoardMap.board(.init(tickets: ["t": TicketJSON.ticket(["jira": ["key": "PLAT-1", "url": "https://acme.atlassian.net/browse/PLAT-1"]])])).tasks[0].jira
+        #expect(bare?.site == "acme.atlassian.net" && bare?.blocked == nil)
+    }
+
     @Test func itsGateItsSessionAndItsBudgetAreSaid() {
         let t = MachineBoardMap.board(.init(tickets: ["t": TicketJSON.ticket([
             "state": "awaiting_approval", "column": "Plan", "waitingOnYou": true, "gate": ["id": "g1", "state": "awaiting_approval", "requested": ["brief": "b"]],
