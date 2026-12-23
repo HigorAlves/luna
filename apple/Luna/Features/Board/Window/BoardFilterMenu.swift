@@ -81,13 +81,15 @@ struct BoardFilterBar: View {
     var running: Set<UUID> = []
     /// The header's Filter menu is open: the token of the category it opened on rings.
     var headerOpen = false
+    /// In the strip: no padding or background of its own.
+    var embedded = false
     @State private var open: BoardFilterCategory?
     @State private var adding = false
     @State private var saving = false
     @Environment(BoardStore.self) private var store
 
     /// Shown when a category narrows the board or a view is picked.
-    nonisolated static func shows(_ f: BoardLogic.Filter) -> Bool { f.activeCount > 0 || f.view != nil }
+    nonisolated static func shows(_ f: BoardLogic.Filter) -> Bool { f.activeCount > 0 || f.view != nil || !f.query.isEmpty }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -100,6 +102,12 @@ struct BoardFilterBar: View {
                 ForEach(BoardFilterCategory.active(filter)) { c in
                     token(c)
                 }
+                if !filter.query.isEmpty {
+                    FilterToken(key: "Search", symbol: "magnifyingglass", value: filter.query, onRemove: { filter.query = "" })
+                }
+                if let look = filter.look {
+                    FilterToken(key: "Needs a look", value: look.title, onRemove: { filter.look = nil })
+                }
                 ComposerChip(open: adding, help: "Add a filter", chevron: false, padding: 9, action: { adding.toggle() }) {
                     Label { Text("Filter") } icon: { Image(systemName: "plus").font(.system(size: 10, weight: .semibold)) }
                         .foregroundStyle(.secondary)
@@ -107,7 +115,7 @@ struct BoardFilterBar: View {
                 .popover(isPresented: $adding, arrowEdge: .bottom) { menu(start: nil) }
             }
             Spacer(minLength: 8)
-            if filter.view == nil {
+            if filter.view == nil, !embedded || Self.shows(filter) {
                 Button("Save as view") { saving = true }
                     .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
                     .padding(.horizontal, 9).frame(height: 26).contentShape(.rect)
@@ -119,13 +127,15 @@ struct BoardFilterBar: View {
                     }
                     .help("Keep these filters as a view in the sidebar")
             }
-            Button("Clear") { filter = filter.cleared }
-                .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).frame(height: 26).contentShape(.rect)
+            if !embedded || Self.shows(filter) {
+                Button("Clear") { filter = filter.cleared }
+                    .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 9).frame(height: 26).contentShape(.rect)
+            }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, embedded ? 0 : 16).padding(.vertical, embedded ? 0 : 10)
         // Its own strip on white under the band, as the study draws it.
-        .background(WindowChrome.raised)
+        .background(embedded ? Color.clear : WindowChrome.raised)
     }
 
     private func token(_ c: BoardFilterCategory) -> some View {
