@@ -299,6 +299,15 @@ final class KeyDesk {
         return true
     }
 
+    /// The x menu, from a click (a card's ⋯): as the x key opens it. False when it can't open now.
+    @discardableResult
+    func openMenu() -> Bool {
+        guard token != nil else { return later { $0.openMenu() } }
+        guard mayOpen() else { return false }
+        show(.menu(cursor: 0))
+        return true
+    }
+
     private func mayOpen() -> Bool {
         // Its own menu or sheet gives way; a question or a line being typed does not.
         if overlay != nil, let router, router.presenting === self {
