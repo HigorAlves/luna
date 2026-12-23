@@ -215,6 +215,8 @@ public struct TicketCard: Decodable, Equatable, Sendable {
     /// Where it came from, as the machine keeps it.
     public let sourceDetail: WireValue?
     public let owners: [String]
+    /// Intake's size of the issue (`classification.sizeBucket`: XS, S, M, L, XL). Nil when intake did not run.
+    public let sizeBucket: String?
     public let followers: [String]
     /// How many reports the card stands for.
     public let demand: Int?
@@ -235,11 +237,12 @@ public struct TicketCard: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case branch, resumeTo, archiveReason, workedMs, completedAt, diff, tests, retries, lastRun, jira, sla, stages, record, evidence, gate
-        case actualSeconds, rolledCount, lastRoll, source, owners, followers, demand, mergedInto, merged, related, dedup, splitFrom, splitInto, splitPart, links, dependsOn, base
+        case actualSeconds, rolledCount, lastRoll, source, owners, classification, followers, demand, mergedInto, merged, related, dedup, splitFrom, splitInto, splitPart, links, dependsOn, base
         case worktreePath
     }
     private struct Gate: Decodable { let requested: WireValue? }
     private struct Named: Decodable { let id: String }
+    private struct Classification: Decodable { let sizeBucket: String? }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -263,6 +266,7 @@ public struct TicketCard: Decodable, Equatable, Sendable {
         lastRoll = c.lenient(.lastRoll)
         sourceDetail = c.lenient(.source)
         owners = c.list(.owners)
+        sizeBucket = c.lenient(Classification.self, .classification)?.sizeBucket
         followers = c.list(.followers)
         demand = c.lenient(.demand)
         mergedInto = c.lenient(.mergedInto)
