@@ -15,7 +15,7 @@ extension AgentsView {
                 .transition(.opacity)
         } else if let page = nav.pageTask {
             // A ticket's full page, in place of the board; back and esc return.
-            BoardTaskPage(taskId: page, order: boardOrder, onOpenSession: openSession,
+            BoardTaskPage(taskId: page, section: nav.pageSection, order: boardOrder, onOpenSession: openSession,
                           onBack: { nav.pageTask = nil }, onOpen: { nav.pageTask = $0 })
                 .transition(.opacity)
         } else {
@@ -27,7 +27,7 @@ extension AgentsView {
     @ViewBuilder var boardInspector: some View {
         if let task = boardTask {
             BoardTaskInspector(taskId: task, onOpenSession: openSession, onClose: { boardTask = nil },
-                               onOpenPage: { nav.pageTask = task; boardTask = nil })
+                               onOpenPage: { section in nav.openPage(task, on: section); boardTask = nil })
         } else {
             ContentUnavailableView("Pick a card", systemImage: "rectangle.split.3x1",
                                    description: Text("Its fields, comments, runs and history show here."))

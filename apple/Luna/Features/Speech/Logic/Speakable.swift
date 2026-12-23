@@ -16,8 +16,8 @@ enum Speakable {
         var lines: [String] = []
         for block in MarkdownParser.parse(markdown) {
             switch block {
-            case .heading(_, let run), .paragraph(let run), .quote(let run): lines.append(sentence(run))
-            case .bullets(let items), .numbered(let items): lines += items.map(sentence)
+            case .heading(_, let run), .paragraph(let run), .quote(let run), .callout(_, let run): lines.append(sentence(run))
+            case .list(let items): lines += items.map { sentence($0.text) }
             case .code: lines.append("A code block.")
             case .table: lines.append("A table.")
             case .rule: continue

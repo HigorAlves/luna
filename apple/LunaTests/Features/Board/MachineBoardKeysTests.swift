@@ -103,7 +103,7 @@ struct MachineBoardKeysTests {
         let store = rig.store, router = KeyRouter()
         router.tabReachesButtons = { false }
         let workspace = TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }))
-        let w = KeyWindow(TicketPage(workspace: workspace, task: rig.task, order: [], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(router), width: 1200, height: 700)
+        let w = KeyWindow(TicketStoryPage(workspace: workspace, task: rig.task, order: [], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(router), width: 1200, height: 700)
         await w.settle { router.front != nil }
         await w.focused()
         await w.press("M")

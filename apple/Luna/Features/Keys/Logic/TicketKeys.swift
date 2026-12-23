@@ -1,4 +1,5 @@
 import Foundation
+import LunaMachine
 
 /// What a ticket's keys read of it, as the machine says it.
 struct TicketKeyFacts: Equatable, Sendable {
@@ -127,7 +128,7 @@ enum TicketGateKeys: KeySurface {
 /// The ticket's page: its sections, and the keys only it has.
 enum TicketPageKeys: KeySurface {
     enum Action: CaseIterable, Hashable, Sendable {
-        case section, nextSection, previousSection, references, fold, down, up, lineDown, lineUp, first, last, halfDown, halfUp, open
+        case section, nextSection, previousSection, references, fold, down, up, first, last, halfDown, halfUp, open
         case ship, edit, issue, engine, duplicate, undoDuplicate, useful, notUseful, comment, close
     }
 
@@ -135,7 +136,10 @@ enum TicketPageKeys: KeySurface {
         var ticket = TicketKeyFacts()
         var section: String = "overview"
         var sections = 1
+        /// The page's rows: the story's items, or a tab's list.
         var hasRows = false
+        /// The item picked in the story folds: a fold or a review's threads.
+        var foldable = false
         var hasReferences = false
         /// tab is on one: ↩ opens it.
         var onReference = false
@@ -146,21 +150,30 @@ enum TicketPageKeys: KeySurface {
     }
 
     static let scope = KeyScope.ticket
+
+    /// The tab a digit opens, among the tabs the ticket has; none for a digit past them.
+    nonisolated static func tab(digit n: Int, in tabs: [TicketStory.Tab]) -> TicketStory.Tab? { (1...9).contains(n) && n <= tabs.count ? tabs[n - 1] : nil }
+
+    /// The tab h or l reaches, round the end.
+    nonisolated static func step(_ by: Int, from tab: TicketStory.Tab, in tabs: [TicketStory.Tab]) -> TicketStory.Tab? {
+        guard !tabs.isEmpty else { return nil }
+        let at = tabs.firstIndex(of: tab) ?? 0
+        return tabs[((at + by) % tabs.count + tabs.count) % tabs.count]
+    }
+
     static let bindings: [KeyBinding<Action, Facts>] = [
-        .init(.section, "1-9", "jump to that section", .move, weight: 30, word: "section"),
-        .init(.nextSection, "l / right", "next section", .move, weight: 31, word: "next"),
-        .init(.previousSection, "h / left", "previous section", .move, weight: 31, word: "previous"),
-        .init(.down, "j / down", "next row", .move, weight: 25, word: "down"),
-        .init(.up, "k / up", "previous row", .move, weight: 25, word: "up"),
-        .init(.lineDown, "J", "a line down", .move, word: "line down"),
-        .init(.lineUp, "K", "a line up", .move, word: "line up"),
+        .init(.section, "1-9", "open that tab", .move, weight: 30, word: "tab"),
+        .init(.nextSection, "l / right", "next tab", .move, weight: 31, word: "next"),
+        .init(.previousSection, "h / left", "previous tab", .move, weight: 31, word: "previous"),
+        .init(.down, "j / down", "next item", .move, weight: 25, word: "down"),
+        .init(.up, "k / up", "previous item", .move, weight: 25, word: "up"),
         .init(.first, "gg", "the top", .move, word: "top"),
         .init(.last, "G", "the end", .move, word: "end"),
-        .init(.halfDown, "ctrl+d", "half a page down", .move, word: "half down"),
-        .init(.halfUp, "ctrl+u", "half a page up", .move, word: "half up"),
+        .init(.halfDown, "ctrl+d", "eight items down", .move, word: "half down"),
+        .init(.halfUp, "ctrl+u", "eight items up", .move, word: "half up"),
         .init(.references, "tab", "the next reference", .move, weight: 20, word: "references") { $0.hasReferences ? .on : .off("no references here") },
-        .init(.fold, "space", "fold or unfold it", .move, weight: 20, word: "fold") { $0.hasReferences ? .on : .off("nothing folds here") },
-        .init(.open, "enter", "open the row", .move, weight: 35, word: "open") { $0.hasRows || $0.onReference ? .on : .off("no rows here") },
+        .init(.fold, "space", "fold or unfold it", .move, weight: 20, word: "fold") { $0.hasReferences || $0.foldable ? .on : .off("nothing folds here") },
+        .init(.open, "enter", "open the item", .move, weight: 35, word: "open") { $0.hasRows || $0.onReference ? .on : .off("nothing to open here") },
         .init(.ship, "S", "ship: approve it", .gate, weight: 89, risk: .destructive, symbol: "shippingbox") { $0.ticket.at(["awaiting_ship"], "approve", or: "not at the ship gate") == .hidden ? .off("not at the ship gate") : $0.ticket.action("approve", or: "not at the ship gate") },
         .init(.edit, "e", "edit the ticket", .item, weight: 60, symbol: "pencil") { $0.ticket.needs($0.canEdit, or: "it can't be edited now") },
         .init(.comment, "c", "comment", .item, weight: 55, symbol: "text.bubble") { $0.ticket.needs() },
@@ -174,4 +187,56 @@ enum TicketPageKeys: KeySurface {
         .init(.notUseful, "n", "the evidence wasn't useful", .item, weight: 65, risk: .confirm, symbol: "hand.thumbsdown") { $0.section == "evidence" ? $0.ticket.needs($0.hasEvidence, or: "no evidence yet") : .hidden },
         .init(.close, "esc", "back to the board", .app, weight: 10, word: "back"),
     ]
+}
+
+/// The glance beside the board: four keys. Its gate is the page's `TicketGateKeys`, built with `onBoard: false`.
+enum TicketGlanceKeys: KeySurface {
+    enum Action: CaseIterable, Hashable, Sendable { case open, comment, issue, close }
+
+    /// Where a gate row goes from the glance.
+    enum Route: Equatable, Sendable {
+        case page(TicketSection)
+        case session
+        case verb
+    }
+
+    static let scope = KeyScope.ticket
+    /// The gate's surface, after the glance's own: the page's number.
+    static let gatePart = 1
+
+    static let bindings: [KeyBinding<Action, TicketKeyFacts>] = [
+        .init(.open, "enter", "open the full page", .move, weight: 35, word: "open") { $0.needs() },
+        .init(.comment, "c", "comment", .item, weight: 55, symbol: "text.bubble") { $0.needs() },
+        .init(.issue, "i", "open the linked issue", .item, weight: 46, symbol: "arrow.up.right.square") { f in
+            f.ticket == nil ? .off("no ticket selected") : f.hasIssue ? .on : .off("no issue linked")
+        },
+        .init(.close, "esc", "close", .app, weight: 10, word: "close"),
+    ]
+
+    /// The glance's keys, then the gate's.
+    nonisolated static func table(_ facts: TicketKeyFacts) -> KeyTable {
+        var facts = facts
+        facts.onBoard = false
+        return KeyTable([rows(facts, part: 0), TicketGateKeys.rows(facts, part: gatePart)])
+    }
+
+    /// A button's words: the label up to its first comma or colon, "Reject…" for "reject, with a comment".
+    nonisolated static func short(_ row: KeyRow) -> String {
+        let first = row.label.split(whereSeparator: { $0 == "," || $0 == ":" }).first.map(String.init) ?? row.label
+        return first.sentence + (row.risk == .none ? "" : "…")
+    }
+
+    /// The gate's rows that would be on if the Harness could be reached: offline, their buttons stay, off, and say why.
+    nonisolated static func wanted(_ facts: TicketKeyFacts) -> Set<KeyRow.ID> {
+        Set(table(facts).rows.filter { $0.id.part == gatePart && $0.isOn }.map(\.id))
+    }
+
+    nonisolated static func route(_ action: TicketGateKeys.Action, live: Bool) -> Route {
+        switch action {
+        case .answer: .page(.question)
+        case .openGate, .openExcuse: .page(.review)
+        case .run: live ? .session : .page(.runs)
+        default: .verb
+        }
+    }
 }

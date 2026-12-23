@@ -1,4 +1,5 @@
 import AppKit
+import LunaMachine
 import Observation
 
 /// What another part of Luna asks of the board's window: open a ticket, a
@@ -45,7 +46,18 @@ final class BoardNavigator {
     /// A ticket to show in the inspector.
     var openTask: UUID? = nil
     /// A ticket shown as its full page, in place of the board.
-    var pageTask: UUID? = nil
+    var pageTask: UUID? = nil {
+        // A section belongs to the ticket it was asked for.
+        didSet { if pageTask == nil || pageTask != oldValue { pageSection = nil } }
+    }
+    /// The section the page opens on; nil: the one the ticket's state opens on.
+    private(set) var pageSection: TicketSection? = nil
+
+    /// Opens a ticket's full page, on a section when one is asked for.
+    func openPage(_ id: UUID, on section: TicketSection? = nil) {
+        pageTask = id
+        pageSection = section
+    }
     /// The ritual shown in place of the board's band and columns, as a mode of Today.
     var ritual: Ritual? = nil
     /// The day the ritual is about, stamped as it opens (`open`): one finished

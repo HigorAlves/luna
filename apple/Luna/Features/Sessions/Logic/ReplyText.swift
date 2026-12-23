@@ -14,9 +14,15 @@ enum ReplyText {
         func words(_ run: String) -> String { String(MarkdownParser.inline(run).characters) }
         return MarkdownParser.parse(markdown).map { block -> String in
             switch block {
-            case .heading(_, let run), .paragraph(let run), .quote(let run): words(run)
-            case .bullets(let items): items.map { "• " + words($0) }.joined(separator: "\n")
-            case .numbered(let items): items.enumerated().map { "\($0.offset + 1). " + words($0.element) }.joined(separator: "\n")
+            case .heading(_, let run), .paragraph(let run), .quote(let run), .callout(_, let run): words(run)
+            case .list(let items): items.map { item in
+                let mark = switch item.marker {
+                case .bullet: "•"
+                case .number(let n): "\(n)."
+                case .task(let checked): checked ? "[x]" : "[ ]"
+                }
+                return String(repeating: "  ", count: item.level) + mark + " " + words(item.text)
+            }.joined(separator: "\n")
             case .code(_, let code): code
             case .table(let rows): rows.joined(separator: "\n")
             case .rule: "—"

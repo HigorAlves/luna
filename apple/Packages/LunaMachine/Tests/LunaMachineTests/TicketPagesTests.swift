@@ -51,6 +51,19 @@ struct TicketPagesTests {
         "cases": [["id": "S1", "title": "Row is there", "criterion_ref": "C1", "type": "happy", "layer": "unit", "approach": "run it"]],
     ]
 
+    /// Each plan gate is a version, oldest first; a version that isn't there reads as the newest.
+    @Test func anEarlierPlanIsItsOwnVersion() throws {
+        let first: WireValue = ["brief": "First plan."], second: WireValue = ["brief": "Second plan."]
+        let t: [String: WireValue] = ["state": "awaiting_approval", "gate": ["id": "g2", "state": "awaiting_approval", "requested": second]]
+        let d = detail(t, ["approvals": [gate("awaiting_approval", first, decision: "approved", more: ["id": "g1"]), gate("awaiting_approval", second, more: ["id": "g2"])]])
+        #expect(PlanPage.versions(d).count == 2 && PlanPage.versions(nil).isEmpty)
+        #expect(try #require(PlanPage(TicketFixture.ticket(t), d, version: 1)).brief == "First plan.")
+        #expect(try #require(PlanPage(TicketFixture.ticket(t), d, version: 1)).isOpen == false, "the first was decided")
+        #expect(try #require(PlanPage(TicketFixture.ticket(t), d, version: 2)).brief == "Second plan.")
+        #expect(try #require(PlanPage(TicketFixture.ticket(t), d)).brief == "Second plan.")
+        #expect(try #require(PlanPage(TicketFixture.ticket(t), d, version: 9)).brief == "Second plan.")
+    }
+
     @Test func thePlansPageTiesCriteriaToScenariosAndNamesTheGaps() throws {
         let t: [String: WireValue] = ["state": "awaiting_approval", "gate": ["id": "g", "state": "awaiting_approval", "requested": plan]]
         let page = try #require(PlanPage(TicketFixture.ticket(t), detail(t, ["approvals": [gate("awaiting_approval", plan)]])))

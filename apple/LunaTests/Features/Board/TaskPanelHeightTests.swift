@@ -6,7 +6,7 @@ import Testing
 import LunaCore
 import LunaDesign
 
-/// The right-side panels at short windows: every row of the page's rail and of the inspector is inside a scroll view, never clipped
+/// The right-side panels at short windows: every row of the story page and of the glance is inside a scroll view, never clipped
 /// to the window's height. Hosted windows from 680 (the shortest the window gets) up.
 @MainActor
 @Suite(.tags(.ui))
@@ -52,38 +52,45 @@ struct TaskPanelHeightTests {
         return out
     }
 
-    private func page(_ key: String, compact: Bool, longTitle: Bool = false) async throws -> some View {
+    private func page(_ key: String) async throws -> some View {
         let all = try JSONDecoder().decode([WireValue].self, from: Data(contentsOf: Self.fixtures.appending(path: "tasks.json")))
         let rig = MachineBoardRig(tickets: all)
         try await rig.live()
         let id = UUID(uuidString: rig.domain.tickets.values.first { $0.identifier == key }!.id)!
-        if longTitle { rig.store.edit(id) { $0.title = String(repeating: "Keep the cart across every browser session and device ", count: 3) } }
         let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
         let store = rig.store
-        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, drawsJourney: !compact)
-        return TicketPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }, compact: compact, onOpenPage: compact ? {} : nil).environment(store)
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, reads: TicketHost.reads(compact: false))
+        return TicketStoryPage(workspace: ws, task: store.task(id)!, order: [id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store)
             .keyRoot(KeyRouter())
     }
 
-    @Test(arguments: [680.0, 800, 1000])
-    func theInspectorScrollsFromItsHeadAndOnlyTheCommentBoxStays(_ height: Double) async throws {
-        let (window, root) = try await host(try await page("ATL-3", compact: true, longTitle: true), width: 360, height: height)
-        defer { window.close() }
-        let main = try #require(scrolls(root).max { $0.frame.height < $1.frame.height }, "the inspector has a scroll view")
-        #expect(main.frame.minY <= 1, "the head, the chips and the tabs scroll with the rest: nothing above them is pinned (top at \(main.frame.minY))")
-        #expect(main.frame.height >= height - 80, "only the comment box is pinned at the foot (scroll height \(main.frame.height) of \(height))")
-        if height == 680 { #expect(main.content > main.frame.height, "at the shortest window the inspector's content is longer than the window: it scrolls") }
+    private func glance(_ key: String) async throws -> some View {
+        let all = try JSONDecoder().decode([WireValue].self, from: Data(contentsOf: Self.fixtures.appending(path: "tasks.json")))
+        let rig = MachineBoardRig(tickets: all)
+        try await rig.live()
+        let id = UUID(uuidString: rig.domain.tickets.values.first { $0.identifier == key }!.id)!
+        let detail = try JSONDecoder().decode(TicketDetail.self, from: Data(contentsOf: Self.fixtures.appending(path: "detail-\(key).json")))
+        let store = rig.store
+        let ws = TicketWorkspace(id: id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }), detail: detail, reads: TicketHost.reads(compact: true))
+        return TicketGlanceView(workspace: ws, task: store.task(id)!, onOpenSession: { _ in }, onBack: {}, onOpenPage: { _ in }).environment(store).keyRoot(KeyRouter())
     }
 
-    @Test(arguments: [680.0, 800, 1000])
-    func thePagesRailScrollsOnItsOwnBelowTheBreakpointAndWithThePageAbove(_ height: Double) async throws {
-        let (narrow, narrowRoot) = try await host(try await page("ATL-3", compact: false), width: 1200, height: height)
-        let rail = scrolls(narrowRoot).filter { $0.frame.minX >= 1200 - BoardTaskPage.railWidth - 2 }
-        #expect(rail.count == 1 && (rail.first?.frame.height ?? 0) >= height - 120, "the narrow page's rail is one scroll view, as tall as the page below its band")
-        narrow.close()
-        let (wide, wideRoot) = try await host(try await page("ATL-3", compact: false), width: 1800, height: height)
-        let body = try #require(scrolls(wideRoot).max { $0.frame.width < $1.frame.width })
-        #expect(body.frame.width >= 1800 - 2 && body.content > body.frame.height, "the wide page scrolls as one, its rail with it")
-        wide.close()
+    @Test(arguments: [280.0, 360], [680.0, 800])
+    func theGlanceScrollsFromItsHeadAndOnlyTheCommentBoxStays(_ width: Double, _ height: Double) async throws {
+        let (window, root) = try await host(try await glance("ATL-3"), width: width, height: height)
+        defer { window.close() }
+        let main = try #require(scrolls(root).max { $0.frame.height < $1.frame.height }, "the glance has a scroll view")
+        #expect(main.frame.minY <= 1, "the head, the card and the strip scroll with the rest: nothing above them is pinned (top at \(main.frame.minY))")
+        #expect(main.frame.height >= height - 80, "only the comment box is pinned at the foot (scroll height \(main.frame.height) of \(height))")
+        if height == 680 { #expect(main.content > main.frame.height, "at the shortest window the glance is longer than the window: it scrolls") }
+    }
+
+    @Test(arguments: [1200.0, 1440], [680.0, 800, 1000])
+    func theStoryAndTheWorkbenchScrollBelowTheBandAtEveryHeight(_ width: Double, _ height: Double) async throws {
+        let (window, root) = try await host(try await page("ATL-3"), width: width, height: height)
+        defer { window.close() }
+        let main = try #require(scrolls(root).max { $0.frame.height < $1.frame.height }, "the story has a scroll view")
+        #expect(main.frame.height >= height - 220, "the story scrolls from under the band to the foot (scroll height \(main.frame.height) of \(height))")
+        #expect(main.frame.maxY <= height + 1, "the scroll view is not cut by the window's foot")
     }
 }

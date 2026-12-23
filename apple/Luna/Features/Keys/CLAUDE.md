@@ -23,7 +23,7 @@ The window's key registry and routing (KeyRouter, key surfaces) and the key view
 - `PaletteCommands.swift` — the `:` commands and what each asks first
 - `ProjectKeys.swift`
 - `PullKeys.swift`
-- `TicketKeys.swift`
+- `TicketKeys.swift` — `TicketPageKeys`: the page's keys, digits pick a workbench tab, j and k walk the feed; + `TicketGlanceKeys`: the ticket sidebar's four keys, its gate the page's (`onBoard` false), and where a gate row goes from it
 
 ### Views/
 - `ActionMenu.swift` — x

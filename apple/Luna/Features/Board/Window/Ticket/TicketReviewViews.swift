@@ -97,7 +97,7 @@ struct TicketReviewDraft: View {
                 field(draft, binding: Binding(get: { editingBody ?? "" }, set: { editingBody = $0 }), save: { editor.change(review) { $0.setBody(editingBody ?? "") }; editingBody = nil }, cancel: { editingBody = nil }, saveable: true)
             } else if !shown.isEmpty {
                 if readAll || !ReviewWords.isLong(shown) { TicketText(shown) }
-                else { Text(Self.inline(shown)).font(.system(size: 12.5)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading) }
+                else { TicketPreview(shown).body.lineLimit(3).frame(maxWidth: .infinity, alignment: .leading) }
                 HStack(spacing: 12) {
                     if ReviewWords.isLong(shown) { link(readAll ? "Show less" : "Read all") { readAll.toggle() } }
                     if editable { link("Edit body") { editingBody = shown } }
