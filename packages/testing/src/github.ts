@@ -7,7 +7,7 @@ import { type GitHub, GitHubError, type Posted } from "@hardness/application/sha
 type Methods = { [K in keyof GitHub]: GitHub[K] };
 /** What a test may give: the method, or (for a post whose id it does not care about) one that answers nothing. */
 export type Given = { [K in keyof GitHub]: GitHub[K] extends (...args: infer A) => Promise<Posted> ? (...args: A) => Promise<Posted | void> : GitHub[K] };
-const POSTS: ReadonlySet<keyof GitHub> = new Set(["commentOnIssue", "replyToThread"] as const);
+const POSTS: ReadonlySet<keyof GitHub> = new Set(["commentOnIssue", "replyToThread", "addReviewComment"] as const);
 
 export type FakeGitHub = { [K in keyof GitHub]: ReturnType<typeof vi.fn<Methods[K]>> } & {
   /** Every call, as `[method, ...args]`. */
@@ -37,6 +37,8 @@ const METHODS: Array<keyof GitHub> = [
   "postReview",
   "replyToThread",
   "resolveThread",
+  "unresolveThread",
+  "addReviewComment",
   "threadResolved",
   "threadPr",
   "branchHead",

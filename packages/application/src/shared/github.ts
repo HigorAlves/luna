@@ -118,6 +118,19 @@ export interface PrActivity {
   url: string | null;
   /** The review this belongs to: a review's own id, a review comment's `pull_request_review_id`; null for a conversation comment (and absent when GitHub does not say). */
   reviewId?: string | null;
+  /** A review comment's file and line; absent for the rest. */
+  path?: string | null;
+  line?: number | null;
+}
+
+/** A new review thread on one line of a PR's diff. */
+export interface NewReviewComment {
+  commitId: string;
+  path: string;
+  line: number;
+  side: "RIGHT" | "LEFT";
+  startLine?: number;
+  body: string;
 }
 
 /** A submitted review: who, its state, the commit it was given on (when GitHub says) and when. */
@@ -212,6 +225,10 @@ export interface GitHub {
   postReview(slug: string, number: number, review: ReviewPost): Promise<void>;
   replyToThread(slug: string, threadId: string, body: string): Promise<Posted>;
   resolveThread(slug: string, threadId: string): Promise<void>;
+  /** Opens a resolved review thread again. */
+  unresolveThread(slug: string, threadId: string): Promise<void>;
+  /** Opens a review thread on a line of the PR's diff: one review comment at `commitId`. */
+  addReviewComment(slug: string, number: number, comment: NewReviewComment): Promise<Posted>;
   /** Whether someone resolved the thread meanwhile; false when GitHub cannot say. */
   threadResolved(slug: string, threadId: string): Promise<boolean>;
   /** The PR a review thread is on, read as `slug`'s account; null when the id is no thread it can see. A node id names no repository, so a write from outside checks it first. */
@@ -273,7 +290,7 @@ export interface GitHub {
   /** Replaces a PR's body. */
   updatePrBody(slug: string, number: number, body: string): Promise<void>;
   /** A PR's conversation comments (not its review comments), every page, with each author's login (null for a deleted user). */
-  listPrComments(slug: string, number: number): Promise<Array<{ id: number; body: string; url: string; author: string | null }>>;
+  listPrComments(slug: string, number: number): Promise<Array<{ id: number; body: string; url: string; author: string | null; at?: string | null }>>;
   updateComment(slug: string, commentId: number, body: string): Promise<void>;
   /** The head commit of the PR as GitHub sees it, or null when it says none. */
   prHeadSha(slug: string, number: number): Promise<string | null>;
@@ -324,6 +341,8 @@ export function refusingGitHub(error: GitHubError): GitHub {
     postReview: refuse,
     replyToThread: refuse,
     resolveThread: refuse,
+    unresolveThread: refuse,
+    addReviewComment: refuse,
     threadResolved: () => Promise.resolve(false),
     threadPr: refuse,
     listReadyIssues: refuse,

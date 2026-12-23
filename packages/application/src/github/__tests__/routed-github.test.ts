@@ -26,6 +26,8 @@ const WRITES: Array<[keyof GitHub, unknown[]]> = [
   ["postReview", ["o/a", 1, { event: "COMMENT", body: "b", comments: [] }]],
   ["replyToThread", ["o/a", "T1", "b"]],
   ["resolveThread", ["o/a", "T1"]],
+  ["unresolveThread", ["o/a", "T1"]],
+  ["addReviewComment", ["o/a", 1, { commitId: "abc", path: "a.ts", line: 1, side: "RIGHT", body: "x" }]],
   ["commentOnIssue", ["o/a", 1, "b"]],
   ["createIssue", ["o/a", { title: "t", body: "b" }]],
   ["openPr", ["o/a", { title: "t", body: "b", head: "h", draft: false }]],

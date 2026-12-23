@@ -21,6 +21,7 @@ import {
   type GitHub,
   type MergedPr,
   type NewPr,
+  type NewReviewComment,
   type Posted,
   type PrActivity,
   type PrRef,
@@ -52,6 +53,7 @@ export interface OctokitLike {
       merge(params: Record<string, unknown>): Promise<unknown>;
       update(params: Record<string, unknown>): Promise<unknown>;
       createReview(params: Record<string, unknown>): Promise<unknown>;
+      createReviewComment(params: Record<string, unknown>): Promise<{ data?: { id?: number; html_url?: string } }>;
       listFiles: unknown;
       listReviewComments: unknown;
       listReviews: unknown;
@@ -117,6 +119,7 @@ const ENQUEUE_MUTATION = `mutation($id:ID!,$sha:GitObjectID){ enqueuePullRequest
 /** A file bigger than this is not read through the contents API (CODEOWNERS is small). */
 export const FILE_AT_REF_MAX_BYTES = 256 * 1024;
 const RESOLVE_MUTATION = `mutation($threadId:ID!){ resolveReviewThread(input:{threadId:$threadId}){thread{isResolved}} }`;
+const UNRESOLVE_MUTATION = `mutation($threadId:ID!){ unresolveReviewThread(input:{threadId:$threadId}){thread{isResolved}} }`;
 const RESOLVED_QUERY = `query($threadId:ID!){ node(id:$threadId){ ... on PullRequestReviewThread{isResolved} } }`;
 const READY_MUTATION = `mutation($id:ID!){ markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}} }`;
 
@@ -216,7 +219,7 @@ const SEARCH_MAX_PAGES = 10;
 
 const AFFILIATIONS = "[OWNER,COLLABORATOR,ORGANIZATION_MEMBER]";
 /** The nested lists the bulk read keeps short: it reads hundreds of PRs a call, and GitHub prices a call by the nodes it could return. */
-const BULK_LIMITS = { requests: 50, threads: 50, contexts: 50 };
+const BULK_LIMITS = { requests: 50, threads: 50, contexts: 50, labels: 5, reviews: 5 };
 /** Pass 1 pages the repositories this many at a time; it asks for a count and no PR, so a page is cheap. */
 const REPOS_PAGE = 100;
 /** The most PRs one repo gives per page. */
@@ -653,7 +656,7 @@ export class OctokitGitHub implements GitHub {
 
   async prActivity(slug: string, number: number, since: string | null): Promise<PrActivity[]> {
     const { owner, repo } = repoRef(slug);
-    type Row = { id: number; user: { login: string; type?: string } | null; author_association?: string | null; body?: string | null; created_at?: string; html_url?: string | null; pull_request_review_id?: number | null };
+    type Row = { id: number; user: { login: string; type?: string } | null; author_association?: string | null; body?: string | null; created_at?: string; html_url?: string | null; pull_request_review_id?: number | null; path?: string | null; line?: number | null; original_line?: number | null };
     type ReviewRow = { id: number; user: { login: string; type?: string } | null; author_association?: string | null; body?: string | null; state: string; submitted_at?: string | null; html_url?: string | null };
     const sinceParam = since ? { since } : {};
     const [comments, reviewComments, reviews] = await call(`listing the activity of ${slug}#${number}`, () =>
@@ -666,7 +669,7 @@ export class OctokitGitHub implements GitHub {
     const isBot = (u: { login: string; type?: string } | null) => u !== null && (u.type === "Bot" || u.login.endsWith("[bot]"));
     const out: PrActivity[] = [
       ...comments.map((c): PrActivity => ({ id: `comment:${c.id}`, kind: "comment", actor: c.user?.login ?? null, isBot: isBot(c.user), association: c.author_association ?? null, body: c.body ?? "", state: null, at: c.created_at ?? "", url: c.html_url ?? null, reviewId: null })),
-      ...reviewComments.map((c): PrActivity => ({ id: `review_comment:${c.id}`, kind: "review_comment", actor: c.user?.login ?? null, isBot: isBot(c.user), association: c.author_association ?? null, body: c.body ?? "", state: null, at: c.created_at ?? "", url: c.html_url ?? null, reviewId: c.pull_request_review_id ? String(c.pull_request_review_id) : null })),
+      ...reviewComments.map((c): PrActivity => ({ id: `review_comment:${c.id}`, kind: "review_comment", actor: c.user?.login ?? null, isBot: isBot(c.user), association: c.author_association ?? null, body: c.body ?? "", state: null, at: c.created_at ?? "", url: c.html_url ?? null, reviewId: c.pull_request_review_id ? String(c.pull_request_review_id) : null, ...(c.path ? { path: c.path } : {}), ...((c.line ?? c.original_line) != null ? { line: (c.line ?? c.original_line) as number } : {}) })),
       ...reviews
         // A review is given at the same moment as its inline comments, which set `since`: `>=` keeps its summary; the cursor's `seen` list keeps it from being read twice.
         .filter((r) => r.submitted_at && (!since || r.submitted_at >= since))
@@ -763,6 +766,10 @@ export class OctokitGitHub implements GitHub {
     await call(`resolving thread ${threadId}`, () => this.octokit.graphql(RESOLVE_MUTATION, { threadId }));
   }
 
+  async unresolveThread(_slug: string, threadId: string): Promise<void> {
+    await call(`opening thread ${threadId} again`, () => this.octokit.graphql(UNRESOLVE_MUTATION, { threadId }));
+  }
+
   async threadResolved(_slug: string, threadId: string): Promise<boolean> {
     try {
       const data = await this.octokit.graphql<{ node: { isResolved?: boolean } | null }>(RESOLVED_QUERY, { threadId });
@@ -810,6 +817,25 @@ export class OctokitGitHub implements GitHub {
     refuseShipCommand(body);
     const { owner, repo } = repoRef(slug);
     const { data } = await call(`commenting on ${slug}#${number}`, () => this.octokit.rest.issues.createComment({ owner, repo, issue_number: number, body }));
+    return { id: String(data?.id ?? ""), url: data?.html_url ?? "" };
+  }
+
+  async addReviewComment(slug: string, number: number, comment: NewReviewComment): Promise<Posted> {
+    refuseShipCommand(comment.body);
+    const { owner, repo } = repoRef(slug);
+    const { data } = await call(`commenting on a line of ${slug}#${number}`, () =>
+      this.octokit.rest.pulls.createReviewComment({
+        owner,
+        repo,
+        pull_number: number,
+        commit_id: comment.commitId,
+        path: comment.path,
+        line: comment.line,
+        side: comment.side,
+        ...(comment.startLine !== undefined ? { start_line: comment.startLine, start_side: comment.side } : {}),
+        body: comment.body,
+      }),
+    );
     return { id: String(data?.id ?? ""), url: data?.html_url ?? "" };
   }
 
@@ -1175,12 +1201,12 @@ export class OctokitGitHub implements GitHub {
     await call(`updating the body of ${slug}#${number}`, () => this.octokit.rest.pulls.update({ owner, repo, pull_number: number, body }));
   }
 
-  async listPrComments(slug: string, number: number): Promise<Array<{ id: number; body: string; url: string; author: string | null }>> {
+  async listPrComments(slug: string, number: number): Promise<Array<{ id: number; body: string; url: string; author: string | null; at?: string | null }>> {
     const { owner, repo } = repoRef(slug);
     const rows = await call(`listing the comments of ${slug}#${number}`, () =>
-      this.octokit.paginate<{ id: number; body?: string | null; html_url: string; user?: { login?: string } | null }>(this.octokit.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 }),
+      this.octokit.paginate<{ id: number; body?: string | null; html_url: string; created_at?: string | null; user?: { login?: string } | null }>(this.octokit.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 }),
     );
-    return rows.map((c) => ({ id: c.id, body: c.body ?? "", url: c.html_url, author: c.user?.login ?? null }));
+    return rows.map((c) => ({ id: c.id, body: c.body ?? "", url: c.html_url, author: c.user?.login ?? null, at: c.created_at ?? null }));
   }
 
   async updateComment(slug: string, commentId: number, body: string): Promise<void> {
