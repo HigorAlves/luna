@@ -2,7 +2,7 @@ import { TestPipeline } from "@hardness/testing/pipeline";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { IssueContext, JiraIntakeAnswer, TaskClassification } from "@hardness/contracts";
+import type { IssueContext, JiraIntakeAnswer, NewJiraOutcome, TaskClassification } from "@hardness/contracts";
 import type { DataSource } from "typeorm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { previewOn } from "@hardness/testing/policies";
@@ -11,7 +11,7 @@ import { DEFAULT_POLICY, type JiraPolicy } from "@hardness/domain/projects";
 import { freshTestDatabase } from "@hardness/testing/database";
 import { fakeJira, issueOf, intakeOn } from "@hardness/testing/jira";
 import { holding, screeningMachine } from "@hardness/testing/screening-machine";
-import type { JiraIssue } from "../jira.ts";
+import { JiraError, type Jira, type JiraIssue } from "../jira.ts";
 import { PolicyStore } from "@application/projects/policy.ts";
 import { ProjectSettings, memoryProjectSettings } from "@application/projects/project-settings.ts";
 import { JiraIntake, briefComment, intakeCandidates, intakeCheckouts } from "../jira-intake.ts";
@@ -40,8 +40,9 @@ const verdicts: Record<string, JiraIntakeAnswer> = {
 
 const classified = (kind: string, confidence = 0.9): TaskClassification => ({ kind, area: "machine", ready: kind !== "question", size: 1, confidence, at: "2026-10-28T12:00:00.000Z", model: "typesafe-ai/jev" });
 
-function wire(over: { questionnaires?: { fromJira: (issue: JiraIssue) => Promise<unknown> }; tickets?: { ingest: (...args: never[]) => Promise<unknown>; screenAndHold?: (...args: never[]) => Promise<unknown> }; auto?: boolean; triager?: boolean; comments?: JiraPolicy["comments"]; classify?: (issue: IssueContext) => TaskClassification | null | Promise<TaskClassification | null> } = {}) {
+function wire(over: { questionnaires?: { fromJira: (issue: JiraIssue) => Promise<unknown> }; tickets?: { ingest: (...args: never[]) => Promise<unknown>; screenAndHold?: (...args: never[]) => Promise<unknown> }; auto?: boolean; triager?: boolean; comments?: JiraPolicy["comments"]; outcomes?: { note(outcome: NewJiraOutcome): Promise<void> }; failing?: Partial<Record<keyof Jira, Error>>; classify?: (issue: IssueContext) => TaskClassification | null | Promise<TaskClassification | null> } = {}) {
   const jira = fakeJira({
+    ...(over.failing ? { failing: over.failing } : {}),
     issues: [
       { key: "PLAT-1", summary: "Login page", description: "Users sign in.\n\n- [ ] bad password errors", issueType: "Story" },
       { key: "PLAT-2", summary: "Make search faster", description: "", updated: "u2" },
@@ -66,6 +67,7 @@ function wire(over: { questionnaires?: { fromJira: (issue: JiraIssue) => Promise
     ...(classifier ? { classifier } : {}),
     ...(over.questionnaires ? { questionnaires: over.questionnaires } : {}),
     ...(over.tickets ? { tickets: over.tickets as never } : {}),
+    ...(over.outcomes ? { outcomes: over.outcomes } : {}),
     now: () => now,
     log: (l) => logs.push(l),
   });
@@ -368,5 +370,97 @@ describe("JiraIntake with the safety screen", () => {
     expect(screened).toEqual(["PLAT-1", "PLAT-2", "PLAT-3"]);
     expect(triaged).toEqual(["PLAT-1", "PLAT-2", "PLAT-3"]);
     expect(await pipeline.list()).toHaveLength(1);
+  });
+});
+
+describe("JiraIntake records what it did with no ticket", () => {
+  const recorder = () => {
+    const notes: NewJiraOutcome[] = [];
+    return { notes, outcomes: { note: async (o: NewJiraOutcome) => void notes.push(o) } };
+  };
+  const site = "acme.atlassian.net";
+
+  it("notes a brief with its reason and its first three questions of 200 characters, and a refusal with its reason, once each", async () => {
+    const { notes, outcomes } = recorder();
+    verdicts["PLAT-2"] = { ...verdicts["PLAT-2"]!, questions: ["a", "b", "c", "d"].map((q) => ({ question: q.repeat(300), recommended: null })) };
+    const { intake } = wire({ outcomes });
+    await intake.tick();
+    await intake.pollRepo("/r/a", "project = PLAT");
+    expect(notes).toEqual([
+      { site, key: "PLAT-2", kind: "intake.brief", payload: { reason: "which search?", questions: ["a", "b", "c"].map((q) => q.repeat(200)) } },
+      { site, key: "PLAT-3", kind: "intake.declined", payload: { reason: "needs production credentials" } },
+    ]);
+  });
+
+  it("notes a question that Jev is sure of as declined", async () => {
+    const { notes, outcomes } = recorder();
+    const { intake } = wire({ outcomes, classify: (issue) => classified(issue.title === "Rotate the prod password" ? "question" : "feature") });
+    await intake.tick();
+    expect(notes.filter((n) => n.key === "PLAT-3")).toEqual([{ site, key: "PLAT-3", kind: "intake.declined", payload: { reason: expect.stringContaining("reads as a question") } }]);
+  });
+
+  it("notes an issue the screen held, but not one held because the screen failed", async () => {
+    const { notes, outcomes } = recorder();
+    const held = holding("suspicious");
+    await wire({ outcomes, tickets: screeningMachine(db, held.screen).machine as never }).intake.tick();
+    expect(notes.map((n) => [n.key, n.kind, n.payload])).toEqual([["PLAT-1", "intake.held", {}], ["PLAT-2", "intake.held", {}], ["PLAT-3", "intake.held", {}]]);
+    await db.query("truncate tickets");
+    notes.length = 0;
+    const failed = holding("suspicious", ["screen_failed"]);
+    await wire({ outcomes, tickets: screeningMachine(db, failed.screen).machine as never }).intake.tick();
+    expect(notes).toEqual([]);
+  });
+
+  it("notes a compliance request on both paths, and a draft the ticket machine made", async () => {
+    const { notes, outcomes } = recorder();
+    const classify = (issue: IssueContext) => classified(issue.source === "jira:PLAT-2" ? "compliance_request" : "feature");
+    const questionnaires = { fromJira: async () => ({ id: "q" }) };
+    await wire({ outcomes, questionnaires, classify }).intake.tick();
+    expect(notes.filter((n) => n.key === "PLAT-2")).toEqual([{ site, key: "PLAT-2", kind: "intake.compliance", payload: {} }]);
+    notes.length = 0;
+    await db.query("truncate tasks cascade");
+    const tickets = { ingest: async () => undefined };
+    await wire({ outcomes, tickets, questionnaires, classify }).intake.tick();
+    expect(notes.map((n) => [n.key, n.kind])).toEqual([["PLAT-1", "intake.drafted"], ["PLAT-2", "intake.compliance"], ["PLAT-3", "intake.drafted"]]);
+  });
+
+  it("goes on when a note throws, and changes nothing without an outcomes store", async () => {
+    const throwing = { note: async () => Promise.reject(new Error("db down")) };
+    const sync = { note: () => { throw new Error("sync"); } } as unknown as { note(o: NewJiraOutcome): Promise<void> };
+    for (const outcomes of [throwing, sync]) {
+      const { intake, jira } = wire({ outcomes });
+      await intake.tick();
+      expect(jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+    }
+    const plain = wire();
+    await plain.intake.tick();
+    expect(plain.jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+  });
+});
+
+describe("JiraIntake.polled", () => {
+  it("is null before a pass, gives the time after one, and the error of a failing poll until the next good one", async () => {
+    const failing = wire({ failing: { search: new JiraError("Jira is down", 503) } });
+    expect(failing.intake.polled("/r/a")).toBeNull();
+    await failing.intake.tick();
+    expect(failing.intake.polled("/r/a")).toEqual({ lastPolledAt: "2026-10-28T12:00:00.000Z", error: "Jira answered 503" });
+    expect(failing.intake.polled("/r/other")).toBeNull();
+    const ok = wire();
+    await ok.intake.tick();
+    expect(ok.intake.polled("/r/a")).toEqual({ lastPolledAt: "2026-10-28T12:00:00.000Z", error: null });
+  });
+
+  it("clears the error when the next poll runs to its end", async () => {
+    const failing: Partial<Record<keyof Jira, Error>> = { search: new JiraError("Jira is down", 503) };
+    const jira = fakeJira({ issues: [{ key: "PLAT-1", summary: "x" }], failing });
+    const pipeline = new TestPipeline(db, new StubStages().runnerFor, { inline: true, jiraSite: "https://acme.atlassian.net" });
+    let now = new Date("2026-10-28T12:00:00Z");
+    const intake = new JiraIntake({ pipeline, ...intakeOn(jira, { for: async () => ({ ...DEFAULT_POLICY, jira: policy }) }), repos: async () => ["/r/a"], triager: null, now: () => now, log: () => {} });
+    await intake.tick();
+    expect(intake.polled("/r/a")?.error).toBe("Jira answered 503");
+    delete failing.search;
+    now = new Date("2026-10-28T12:06:00Z");
+    await intake.tick();
+    expect(intake.polled("/r/a")).toEqual({ lastPolledAt: "2026-10-28T12:06:00.000Z", error: null });
   });
 });
