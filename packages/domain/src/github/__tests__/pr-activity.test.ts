@@ -1,7 +1,7 @@
 import type { PrSnapshot, PullRequest } from "@hardness/contracts";
 import { describe, expect, it } from "vitest";
 
-import { activityOf, digestOf } from "../pr-activity.ts";
+import { activityOf, changesOf, digestOf, pushesOf } from "../pr-activity.ts";
 
 const pr = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
   repo: "o/a",
@@ -77,5 +77,99 @@ describe("digestOf: one line of what waits on you", () => {
       "2 PRs are waiting for your review · 1 of your PRs has failing checks · 1 is ready to merge",
     );
     expect(digestOf(snap([pr(7)]))).toBeNull();
+  });
+});
+
+describe("changesOf: what the feed records between two polls", () => {
+  const WHEN = new Date(AT);
+  const kinds = (got: { kind: string }[]) => got.map((g) => g.kind);
+
+  it("gives nothing on the first poll", () => {
+    expect(changesOf(snap([], null), snap([theirs(1)]), WHEN)).toEqual([]);
+  });
+
+  it("a review asked, with who asked and the team", () => {
+    const asked = theirs(1);
+    const got = changesOf(snap([]), snap([{ ...asked, reviewRequestedBy: "ana-l", requestedTeam: "o/core" }]), WHEN);
+    expect(got).toEqual([{ at: WHEN, kind: "review_requested", repo: "o/a", number: 1, title: "PR 1", url: "https://github.com/o/a/pull/1", actor: "ana-l", payload: { team: "o/core" } }]);
+    expect(changesOf(snap([]), snap([asked]), WHEN)[0]).toMatchObject({ actor: null, payload: {} });
+  });
+
+  it("a PR first seen gives only a review asked", () => {
+    const first = pr(5, { checks: red, split: "ci_failed", commentCount: 3, unresolvedThreads: 2, mergeState: "BEHIND" });
+    expect(changesOf(snap([]), snap([first, { ...theirs(6), headSha: "a" }]), WHEN).map((f) => f.number)).toEqual([6]);
+    expect(changesOf(snap([]), snap([theirs(6)]), WHEN, new Set(), new Set(["o/a#6"]))).toEqual([]);
+  });
+
+  it("checks failed with names, and red suppression as activityOf has it", () => {
+    const failed = pr(3, { checks: { ...red, total: 4, failed: [{ name: "lint", state: "FAILURE", url: null }, { name: "test", state: "FAILURE", url: null }] }, split: "ci_failed" });
+    const got = changesOf(snap([pr(3)]), snap([failed]), WHEN);
+    expect(got).toMatchObject([{ kind: "checks_failed", actor: null, payload: { checks: ["lint", "test"], failed: 2, total: 4 } }]);
+    expect(changesOf(snap([pr(3)]), snap([failed]), WHEN, new Set(["o/a#3"]))).toEqual([]);
+    expect(kinds(changesOf(snap([failed]), snap([pr(3, { checks: green, split: "mine" })]), WHEN))).toEqual(["checks_passed"]);
+    expect(changesOf(snap([failed]), snap([pr(3, { checks: green, split: "ready_to_merge" })]), WHEN).map((f) => f.kind)).toEqual(["ready_to_merge"]);
+  });
+
+  it("changes requested names who asked", () => {
+    const after = pr(3, { reviewDecision: "CHANGES_REQUESTED", latestReviews: [{ author: "bo", state: "CHANGES_REQUESTED", at: null }] });
+    expect(changesOf(snap([pr(3)]), snap([after]), WHEN)).toMatchObject([{ kind: "changes_requested", actor: "bo" }]);
+  });
+
+  it("a push with a commit count and without one", () => {
+    const a = pr(4, { headSha: "a", commitCount: 2, headAuthor: "mkato", mine: false });
+    expect(changesOf(snap([a]), snap([{ ...a, headSha: "b", commitCount: 4 }]), WHEN)).toMatchObject([{ kind: "pushed", actor: "mkato", payload: { commits: 2 } }]);
+    const bare = pr(4, { headSha: "a", mine: false });
+    expect(changesOf(snap([bare]), snap([{ ...bare, headSha: "b" }]), WHEN)).toMatchObject([{ kind: "pushed", actor: null, payload: {} }]);
+    expect(changesOf(snap([a]), snap([a]), WHEN)).toEqual([]);
+  });
+
+  it("a new approval per person; an old one is no news", () => {
+    const one = { author: "ana", state: "APPROVED" as const, at: null };
+    const two = { author: "bo", state: "APPROVED" as const, at: null };
+    const a = pr(4, { latestReviews: [one] });
+    expect(changesOf(snap([a]), snap([{ ...a, latestReviews: [one, two] }]), WHEN)).toMatchObject([{ kind: "approved", actor: "bo" }]);
+    expect(changesOf(snap([a]), snap([a]), WHEN)).toEqual([]);
+    expect(changesOf(snap([pr(4)]), snap([a]), WHEN)).toEqual([]);
+  });
+
+  it("a comment with its actor and excerpt; two new comments with no actor", () => {
+    const a = pr(4, { commentCount: 1 });
+    const last = { author: "ana", at: AT, excerpt: "Looks fine" };
+    expect(changesOf(snap([a]), snap([{ ...a, commentCount: 2, lastComment: last }]), WHEN)).toMatchObject([{ kind: "commented", actor: "ana", payload: { comments: 1, quote: "Looks fine" } }]);
+    expect(changesOf(snap([a]), snap([{ ...a, commentCount: 3, lastComment: last }]), WHEN)).toMatchObject([{ kind: "commented", actor: null, payload: { comments: 2 } }]);
+    expect(changesOf(snap([a]), snap([{ ...a, commentCount: 3, lastComment: last }]), WHEN)[0]?.payload.quote).toBeUndefined();
+  });
+
+  it("conflicts and behind only on the change", () => {
+    const a = pr(4, { baseRef: "develop" });
+    expect(changesOf(snap([a]), snap([{ ...a, mergeable: "CONFLICTING" }]), WHEN)).toMatchObject([{ kind: "conflict", payload: { base: "develop" } }]);
+    expect(changesOf(snap([{ ...a, mergeState: "DIRTY" }]), snap([{ ...a, mergeState: "DIRTY" }]), WHEN)).toEqual([]);
+    expect(changesOf(snap([a]), snap([{ ...a, mergeState: "BEHIND" }]), WHEN)).toMatchObject([{ kind: "behind", payload: { base: "develop" } }]);
+    expect(changesOf(snap([{ ...a, mergeState: "BEHIND" }]), snap([{ ...a, mergeState: "BEHIND" }]), WHEN)).toEqual([]);
+  });
+
+  it("threads rose", () => {
+    const a = pr(4, { unresolvedThreads: 1 });
+    expect(changesOf(snap([a]), snap([{ ...a, unresolvedThreads: 3 }]), WHEN)).toMatchObject([{ kind: "threads", payload: { threads: 2 } }]);
+    expect(changesOf(snap([a]), snap([{ ...a, unresolvedThreads: 0 }]), WHEN)).toEqual([]);
+  });
+});
+
+describe("pushesOf: pushes on PRs you reviewed", () => {
+  const WHEN = new Date(AT);
+  const reviewed = pr(7, { mine: false, author: "them", headSha: "a", commitCount: 1, headAuthor: "them", myReview: { state: "APPROVED", submittedAt: AT } });
+  const moved = { ...reviewed, headSha: "b", commitCount: 3 };
+
+  it("records a push on a PR you reviewed", () => {
+    expect(pushesOf(snap([reviewed]), snap([moved]), WHEN)).toMatchObject([{ kind: "pushed", actor: "them", payload: { commits: 2, reviewed: true } }]);
+  });
+
+  it("records none on your own PR or one you did not review", () => {
+    expect(pushesOf(snap([{ ...reviewed, mine: true }]), snap([{ ...moved, mine: true }]), WHEN)).toEqual([]);
+    expect(pushesOf(snap([{ ...reviewed, myReview: null }]), snap([{ ...moved, myReview: null }]), WHEN)).toEqual([]);
+  });
+
+  it("records none for a key the inbox holds", () => {
+    expect(pushesOf(snap([reviewed]), snap([moved]), WHEN, new Set(["o/a#7"]))).toEqual([]);
   });
 });
