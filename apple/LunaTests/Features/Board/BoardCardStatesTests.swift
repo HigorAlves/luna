@@ -97,7 +97,7 @@ struct BoardCardStatesTests {
         try await rig.live()
         #expect(BoardCardView.isWatching(rig.task))
         #expect(BoardCardView.nowLine(task: rig.task, session: nil, state: nil) == "Watching · CI is pending")
-        #expect(BoardCardView.footer(rig.task) == nil)
+        #expect(BoardCardState.needs(rig.task) == nil)
         // A round that works (a rebase, a fix) is work again: the band turns while it runs.
         rig.says(["state": "awaiting_ship", "column": "Ship", "running": true, "shipWait": waiting, "activity": ["label": "Fixing 2 review comments", "at": "2026-12-01T10:05:00.000Z"]], seq: 110)
         #expect(!BoardCardView.isWatching(rig.task))
@@ -109,7 +109,8 @@ struct BoardCardStatesTests {
         try await rig.live()
         #expect(BoardCardView.isWatching(rig.task))
         #expect(BoardCardView.nowLine(task: rig.task, session: nil, state: nil) == "Watching · ready to merge")
-        #expect(BoardCardView.footer(rig.task) == BoardCardView.Footer(tone: .ok, symbol: "arrow.triangle.merge", text: "Ready to merge", opens: .pullRequest))
+        let n = BoardCardState.needs(rig.task)
+        #expect(n?.tone == .good && n?.text == "Ready to merge" && n?.verb == "Release" && n?.opens == .ticket)
     }
 
     @Test func aRunningStageOutsideShipIsNeverWatching() async throws {

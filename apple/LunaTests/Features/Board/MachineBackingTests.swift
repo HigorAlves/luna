@@ -85,7 +85,7 @@ struct MachineBackingTests {
         rig.machine.fail("POST /tasks", nil)
         answer("POST /tasks", 200, ["id": .string(made.id.uuidString.lowercased()), "title": "New", "seq": 150])
         #expect(rig.store.task(made.id)?.machine?.unmade?.contains("hasn't answered") == true)
-        #expect(BoardCardView.machineLine(rig.store.task(made.id)!.machine!, isDone: false)?.hasPrefix("Not made") == true && BoardCardView.footer(rig.store.task(made.id)!)?.opens == .edit)
+        #expect(BoardCardView.machineLine(rig.store.task(made.id)!.machine!, isDone: false)?.hasPrefix("Not made") == true && BoardCardState.needs(rig.store.task(made.id)!)?.opens == .edit)
         // The machine doesn't have it: no key of a ticket's is for it.
         let store = rig.store
         let runs = RunController(store: { store }, sessions: AgentSessionStore(makeTransport: { _, _, _, _, _ in FakeTransport() }, held: HookServer.HeldRequests()),
