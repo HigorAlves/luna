@@ -437,6 +437,15 @@ describe("avatar", () => {
     expect(await down.jira.avatar("A1")).toBeNull();
   });
 
+  it("tells a photo it could not read from a person with none, so the first is asked again", async () => {
+    const down = photos({ json: user("https://cdn.example.com/a.png") }, { status: 503 });
+    await expect(down.jira.avatar("A1")).rejects.toBeInstanceOf(JiraError);
+    const busy = photos({ json: user("https://cdn.example.com/a.png") }, { status: 429 });
+    await expect(busy.jira.avatar("A1")).rejects.toBeInstanceOf(JiraError);
+    const gone = photos({ json: user("https://cdn.example.com/a.png") }, { status: 404 });
+    expect(await gone.jira.avatar("A1")).toBeNull();
+  });
+
   it("never fetches a photo, or follows its redirect, to an address or a name inside the network", async () => {
     for (const host of ["localhost", "127.0.0.1", "10.0.0.5", "[::1]", "printer.local", "db.internal", "intranet"]) expect(photoHostAllowed(host)).toBe(false);
     for (const host of ["avatar-management--avatars.us-west-2.prod.public.atl-paas.net", "secure.gravatar.com"]) expect(photoHostAllowed(host)).toBe(true);

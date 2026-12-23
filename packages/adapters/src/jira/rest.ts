@@ -359,8 +359,8 @@ export function createJira(options: JiraRestOptions): Jira {
         try {
           response = await (own ? doFetch : plain)(url.toString(), { method: "GET", headers: { Accept: "image/*", ...(own ? { Authorization: auth } : {}) }, redirect: "manual", signal });
         } catch (error) {
-          // A photo that cannot be fetched from a CDN is no sign that the site is down.
-          if (!own) return null;
+          // A read that failed is not "no photo": it throws, so it is not remembered as one. The site's health takes no
+          // note of a photo (JiraSites).
           throw new JiraError(`GET avatar: ${error instanceof Error ? error.message : String(error)}`);
         }
         if (response.status >= 300 && response.status < 400 && response.status !== 304) {
@@ -376,6 +376,8 @@ export function createJira(options: JiraRestOptions): Jira {
         }
         if (own && response.status === 401) throw new JiraAuthError(`Jira rejected the token on GET avatar (expired or revoked)`, null);
         if (own && response.status === 429) throw new JiraRateLimitError("Jira rate limit on GET avatar", null);
+        // A busy or broken host is a failed read, asked again later; any other refusal means there is no photo to show.
+        if (response.status === 429 || response.status >= 500) throw new JiraError(`GET avatar: ${url.host} answered ${response.status}`, response.status);
         if (!response.ok) return null;
         const contentType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
         if (!PHOTO_TYPES.has(contentType)) return null;
