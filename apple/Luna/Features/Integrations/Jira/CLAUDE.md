@@ -5,6 +5,7 @@ Jira as the Luna machine has it: issue types, links, sync, inbox rules and windo
 ## Files
 
 ### Live/
+- `JiraAvatars.swift` — people's Jira photos, asked of the machine once each and kept in memory only (the newest 200); a failure waits 10 min
 - `JiraCommentDigest.swift` — context from the comments on the Import sheet's click: the prompt, the engine, the sheet's state
 - `JiraMachine.swift`
 - `JiraStore.swift`

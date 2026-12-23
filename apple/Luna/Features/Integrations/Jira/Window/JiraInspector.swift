@@ -151,7 +151,8 @@ struct JiraInspector: View {
             }
             if let assignee {
                 chip {
-                    GitAvatar(login: assignee, mine: assignee == "You", size: 14)
+                    JiraPersonMark(name: assignee, accountId: issue.assigneeId, site: issue.site,
+                                   mine: assignee == "You", size: 14)
                     Text(assignee).lineLimit(1)
                 }
             }
@@ -221,9 +222,10 @@ struct JiraInspector: View {
         } else {
             switch tab {
             case .activity:
-                JiraActivityList(entries: JiraFeed.issueActivity(issue, next: f.next, accountId: window.account(of: issue)?.accountId, now: now))
+                JiraActivityList(entries: JiraFeed.issueActivity(issue, next: f.next, accountId: window.account(of: issue)?.accountId, now: now),
+                                 site: issue.site)
             case .comments:
-                JiraCommentsList(comments: issue.comments, accountId: window.account(of: issue)?.accountId,
+                JiraCommentsList(comments: issue.comments, site: issue.site, accountId: window.account(of: issue)?.accountId,
                                  commentOff: window.offline ?? issue.off["comment"], onComment: { window.commenting = issue })
             case .description:
                 JiraDescriptionCard(description: issue.description)

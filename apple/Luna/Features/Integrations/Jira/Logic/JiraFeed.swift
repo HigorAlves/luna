@@ -19,7 +19,7 @@ enum JiraFeedFilter: String, CaseIterable, Sendable {
 enum JiraFeedAction: Equatable, Sendable { case move, openTicket, renew }
 
 struct JiraFeedEntry: Identifiable, Equatable, Sendable {
-    enum Who: Equatable, Sendable { case luna, intake, jira, site, you, person(String) }
+    enum Who: Equatable, Sendable { case luna, intake, jira, site, you, person(String, accountId: String?) }
     let id: String
     let at: Date
     let who: Who
@@ -33,6 +33,9 @@ struct JiraFeedEntry: Identifiable, Equatable, Sendable {
     let quote: String?
     let tone: JiraTone
     let action: JiraFeedAction?
+
+    /// The site of the issue ("acme.atlassian.net"), read from `issueId`: a person's photo is asked of it.
+    var site: String? { issueId?.components(separatedBy: "/").first }
 }
 
 struct JiraFeedDay: Identifiable, Equatable, Sendable {
@@ -47,7 +50,7 @@ struct JiraFeedDay: Identifiable, Equatable, Sendable {
 
 /// One line of an issue's Activity tab.
 struct JiraStoryEntry: Identifiable, Equatable, Sendable {
-    enum Who: Equatable, Sendable { case luna, intake, jira, site, you, person(String), next }
+    enum Who: Equatable, Sendable { case luna, intake, jira, site, you, person(String, accountId: String?), next }
     let id: String
     let who: Who
     let text: String
@@ -67,7 +70,7 @@ enum JiraFeed {
         for row in rows {
             guard let last = row.issue.commentFacts?.last, !last.mine else { continue }
             all.append(JiraFeedEntry(
-                id: "comment/\(row.issue.id)/\(Int(last.at.timeIntervalSince1970))", at: last.at, who: .person(last.author),
+                id: "comment/\(row.issue.id)/\(Int(last.at.timeIntervalSince1970))", at: last.at, who: .person(last.author, accountId: last.authorId),
                 issueId: row.issue.id, key: row.issue.key, text: "\(last.author) commented on \(row.issue.key)",
                 strong: last.author, detail: nil, quote: last.excerpt, tone: .plain, action: nil))
         }
@@ -133,7 +136,7 @@ enum JiraFeed {
                                                tone: e.tone, when: when(e.at, now: now, calendar: calendar)), host))
         }
         for (i, c) in issue.history.enumerated() {
-            let who: JiraStoryEntry.Who = c.authorId != nil && c.authorId == accountId ? .you : .person(c.author)
+            let who: JiraStoryEntry.Who = c.authorId != nil && c.authorId == accountId ? .you : .person(c.author, accountId: c.authorId)
             items.append((c.at, JiraStoryEntry(id: "history/\(i)", who: who, text: c.text, strong: c.strong, quote: nil, tone: .plain,
                                                when: when(c.at, now: now, calendar: calendar)), false))
         }
@@ -152,7 +155,7 @@ enum JiraFeed {
                 }
             }
             let name = mine ? "You" : c.author
-            items.append((at, JiraStoryEntry(id: "comment/\(i)", who: mine ? .you : .person(c.author), text: "\(name) commented", strong: name,
+            items.append((at, JiraStoryEntry(id: "comment/\(i)", who: mine ? .you : .person(c.author, accountId: c.authorId), text: "\(name) commented", strong: name,
                                              quote: firstLine(c.text), tone: .plain, when: when(at, now: now, calendar: calendar)), false))
         }
         let sorted = items.enumerated()

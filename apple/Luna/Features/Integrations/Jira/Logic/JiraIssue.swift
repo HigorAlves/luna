@@ -120,6 +120,8 @@ struct JiraIssue: Identifiable, Equatable, Sendable {
     var off: [String: String] = [:]
     /// The assignee's name; nil when nobody, or not read.
     var assignee: String? = nil
+    /// The assignee's account id on the issue's site, for their photo.
+    var assigneeId: String? = nil
     var ticketFacts: JiraTicketFacts? = nil
     var lastEvent: JiraEventFact? = nil
     var commentFacts: JiraCommentFacts? = nil

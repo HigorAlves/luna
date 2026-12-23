@@ -35,8 +35,9 @@ import Foundation
         JiraIssueItem(issue: issue(key, last: last), ticket: nil)
     }
 
-    static func comment(_ author: String, at date: Date, mine: Bool = false, excerpt: String = "Same on Sequoia.") -> JiraCommentFacts.Last {
-        JiraCommentFacts.Last(author: author, authorId: nil, at: date, mine: mine, excerpt: excerpt)
+    static func comment(_ author: String, at date: Date, mine: Bool = false, excerpt: String = "Same on Sequoia.",
+                        authorId: String? = nil) -> JiraCommentFacts.Last {
+        JiraCommentFacts.Last(author: author, authorId: authorId, at: date, mine: mine, excerpt: excerpt)
     }
 
     static func stamp(_ date: Date) -> String {
@@ -51,15 +52,16 @@ import Foundation
 
     @Test func entriesMergeTheMachinesAndTheCommentsNewestFirst() {
         let acts = [Self.activity("a", Self.at(1, 8, 0)), Self.activity("b", Self.at(1, 7, 0))]
-        let rows = [Self.row("PLAT-430", last: Self.comment("Jordan Reyes", at: Self.at(1, 7, 30)))]
+        let rows = [Self.row("PLAT-430", last: Self.comment("Jordan Reyes", at: Self.at(1, 7, 30), authorId: "J1"))]
         let entries = JiraFeed.entries(activity: acts, rows: rows)
         #expect(entries.map(\.id).count == 3)
         #expect(entries.map(\.at) == [Self.at(1, 8, 0), Self.at(1, 7, 30), Self.at(1, 7, 0)])
         let c = entries[1]
-        #expect(c.who == .person("Jordan Reyes"))
+        #expect(c.who == .person("Jordan Reyes", accountId: "J1"))
         #expect(c.text == "Jordan Reyes commented on PLAT-430")
         #expect(c.quote == "Same on Sequoia.")
         #expect(c.issueId == "acme.atlassian.net/PLAT-430")
+        #expect(c.site == "acme.atlassian.net")
         #expect(c.key == "PLAT-430")
     }
 
@@ -212,7 +214,8 @@ import Foundation
         issue.comments = [JiraComment(author: "Jordan Reyes", authorId: "J1", text: "Is `released` sent?\nSecond line", created: Self.stamp(Self.at(1, 8, 0)))]
         let next = JiraNextMove(text: "next", strong: nil)
         let list = JiraFeed.issueActivity(issue, next: next, accountId: "H1", now: Self.now, calendar: Self.calendar)
-        #expect(list.map(\.who) == [.next, .luna, .person("Marta Kato"), .person("Jordan Reyes"), .person("Marta Kato")])
+        #expect(list.map(\.who) == [.next, .luna, .person("Marta Kato", accountId: "M1"), .person("Jordan Reyes", accountId: "J1"),
+                                         .person("Marta Kato", accountId: "M1")])
         #expect(list.map(\.when) == ["next", "08:02", "08:01", "08:00", "Mon 11:02"])
         #expect(list[3].text == "Jordan Reyes commented")
         #expect(list[3].quote == "Is `released` sent?")

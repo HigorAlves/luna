@@ -1,5 +1,6 @@
 import SwiftUI
 import LunaDesign
+import LunaMachine
 
 /// What changed: the machine's activity and the comments of others, by day, newest first.
 struct JiraFeedView: View {
@@ -126,7 +127,7 @@ struct JiraFeedView: View {
             Text(Self.time(e.at))
                 .font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
                 .frame(width: 40, alignment: .trailing).padding(.top, 3)
-            JiraFeedWho(who: e.who)
+            JiraFeedWho(who: e.who, site: e.site)
             VStack(alignment: .leading, spacing: 0) {
                 Text(Self.line(e)).font(.system(size: 12.5)).lineSpacing(1.5).padding(.top, 1)
                 if let detail = e.detail {
@@ -222,35 +223,61 @@ struct JiraFeedView: View {
     }
 }
 
-/// The mark of who did it: 22 pt, round for Luna and people, a rounded tile for the rest.
+/// The mark of who did it: 22 pt. Luna, Jira and you are drawn as the board's `TaskAvatar` draws them, so one actor looks the same
+/// across the app; a person wears their Jira photo; the intake and a site keep their tiles.
 struct JiraFeedWho: View {
     let who: JiraFeedEntry.Who
+    /// The person's site, where their photo is asked.
+    var site: String? = nil
+    var size: CGFloat = 22
 
     var body: some View {
         Group {
             switch who {
             case .luna:
-                Circle().fill(LinearGradient(colors: [SettingsTheme.accent, Color(hex: "#B888FA")],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay { Circle().fill(.white).frame(width: 4, height: 4).offset(x: -3.3, y: -4.4) }
-                    .help("Luna")
+                TaskAvatar(actor: .init(kind: .system, name: "Luna"), size: size).help("Luna")
             case .intake:
                 tile(Color.primary.opacity(0.55), "tray").help("Intake")
             case .jira:
-                tile(JiraInk.mark, "ticket").help("Jira")
+                TaskAvatar(actor: .init(kind: .system, name: "Jira"), size: size).help("Jira")
             case .site:
                 tile(Color(hex: "#FB7570"), "exclamationmark.triangle").help("Site")
             case .you:
-                GitAvatar(login: "You", mine: true, size: 22)
-            case .person(let name):
-                GitAvatar(login: name, size: 22)
+                TaskAvatar(actor: .init(kind: .person, name: "You"), size: size).help("You")
+            case .person(let name, let accountId):
+                JiraPersonMark(name: name, accountId: accountId, site: site, size: size)
             }
         }
-        .frame(width: 22, height: 22)
+        .frame(width: size, height: size)
     }
 
     private func tile(_ fill: Color, _ symbol: String) -> some View {
         RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill)
             .overlay { Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white) }
+    }
+}
+
+/// A person: their Jira photo in a circle once it is loaded, else their initials (yours on the accent).
+struct JiraPersonMark: View {
+    let name: String
+    let accountId: String?
+    let site: String?
+    var mine = false
+    var size: CGFloat = 22
+    var avatars: JiraAvatars = .shared
+
+    var body: some View {
+        Group {
+            if let site, let accountId, let image = avatars.image(site: site, accountId: accountId) {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size).clipShape(Circle()).help(name)
+            } else {
+                GitAvatar(login: name, mine: mine, size: size)
+            }
+        }
+        .task(id: "\(site ?? "")/\(accountId ?? "")") {
+            guard let site, let accountId else { return }
+            await avatars.load(site: site, accountId: accountId)
+        }
     }
 }

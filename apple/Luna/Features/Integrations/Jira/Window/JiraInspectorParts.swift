@@ -229,6 +229,8 @@ struct JiraSyncCard: View {
 /// comes first, dashed, as what has not happened yet.
 struct JiraActivityList: View {
     let entries: [JiraStoryEntry]
+    /// The issue's site, where a person's photo is asked.
+    let site: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -243,7 +245,7 @@ struct JiraActivityList: View {
     private func row(_ entry: JiraStoryEntry) -> some View {
         let next = entry.who == .next
         return HStack(alignment: .top, spacing: 9) {
-            JiraWho(who: entry.who)
+            JiraWho(who: entry.who, site: site)
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(jiraParts(entry.text, strong: entry.strong).foregroundStyle(entry.tone == .warn ? InspectorInk.approval : (entry.tone == .bad ? InspectorInk.removed : Color.primary)))\(Text("  " + entry.when).font(.system(size: 11)).foregroundStyle(.tertiary))")
                     .font(.system(size: 12)).lineSpacing(1.5)
@@ -268,12 +270,13 @@ struct JiraActivityList: View {
 /// The 22 pt mark of who did it, as the feed draws it. The next move's is empty and dashed.
 private struct JiraWho: View {
     let who: JiraStoryEntry.Who
+    let site: String?
 
     var body: some View {
         // The feed's marks, so one actor looks the same in the feed and here.
         switch who {
         case .you: JiraFeedWho(who: .you).ringed()
-        case .person(let name): JiraFeedWho(who: .person(name)).ringed()
+        case .person(let name, let accountId): JiraFeedWho(who: .person(name, accountId: accountId), site: site).ringed()
         case .luna: JiraFeedWho(who: .luna).ringed()
         case .jira: JiraFeedWho(who: .jira).ringed()
         case .intake: JiraFeedWho(who: .intake).ringed()
@@ -298,6 +301,8 @@ private extension View {
 /// The issue's comments as rows, then the field that writes one.
 struct JiraCommentsList: View {
     let comments: [JiraComment]
+    /// The issue's site, where a person's photo is asked.
+    let site: String?
     let accountId: String?
     let commentOff: String?
     var onComment: () -> Void
@@ -331,7 +336,7 @@ struct JiraCommentsList: View {
 
     private func row(_ c: JiraComment) -> some View {
         HStack(alignment: .top, spacing: 9) {
-            GitAvatar(login: c.author, mine: JiraInbox.isMine(c, accountId: accountId), size: 22)
+            JiraPersonMark(name: c.author, accountId: c.authorId, site: site, mine: JiraInbox.isMine(c, accountId: accountId), size: 22)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(c.author).font(.system(size: 12, weight: .semibold))

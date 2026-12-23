@@ -244,7 +244,7 @@ final class MachineJiraDomain: MachineDomain {
                   statusCategory: row.statusCategory.flatMap(JiraStatusCategory.init), issueType: row.issueType, priority: row.priority,
                   dueAt: row.dueAt, labels: row.labels, updated: row.updated, site: row.ref.site, isWhole: false, ticketId: row.taskId.flatMap(UUID.init),
                   off: row.actions.reduce(into: [:]) { if let why = $1.reason { $0[$1.id] = why } },
-                  assignee: row.assignee?.name, ticketFacts: row.ticket.map(ticketFacts), lastEvent: row.lastEvent.flatMap(event),
+                  assignee: row.assignee?.name, assigneeId: row.assignee?.id, ticketFacts: row.ticket.map(ticketFacts), lastEvent: row.lastEvent.flatMap(event),
                   commentFacts: row.commentCount.map { count in
                       JiraCommentFacts(count: count, last: row.lastComment.flatMap { c in
                           JiraLink.date(c.at).map { JiraCommentFacts.Last(author: c.author, authorId: c.authorId, at: $0, mine: c.mine, excerpt: c.excerpt) }
@@ -409,6 +409,12 @@ extension MachineJiraDomain: JiraMachine {
         guard reads.seenAt.map({ at > $0 }) ?? true else { return }
         reads.seenAt = at
         tell()
+    }
+
+    func avatar(site: String, accountId: String) async -> Data? {
+        guard !gated else { return nil }
+        // `ask` gives nil for an answer that came after the machine changed; the call gives nil for no photo.
+        return (try? await ask { try await $0.jiraAvatar(site: site, accountId: accountId) }) ?? nil
     }
 
     /// A question of the user's: refused in words while the machine can't be reached.
