@@ -3,6 +3,7 @@
 // mapping in force. Each call goes to the site it names. A list asks every site at once, and one that fails keeps the rows it
 // last read. Nothing here runs by itself: every write is a person's request.
 import {
+  type JiraActivityItem,
   type JiraFieldView,
   type JiraImportInput,
   type JiraImportRow,
@@ -14,14 +15,16 @@ import {
   type JiraLink,
   type JiraNewIssueInput,
   type JiraRepoView,
+  type JiraRowEvent,
   type JiraSiteRead,
   type JiraTransitionInput,
   type JiraTransitionView,
   type TaskState,
+  columnOf,
   isTerminal,
 } from "@hardness/contracts";
 
-import { screenFields } from "@hardness/domain/jira";
+import { commentFactsOf, historyOf, screenFields } from "@hardness/domain/jira";
 import { canonicalTicketOf, cardText, screenedIssue } from "@hardness/domain/tickets";
 import { jiraOf } from "@hardness/domain/jira";
 import { issueId, siteOfLink } from "@hardness/domain/shared";
@@ -127,6 +130,15 @@ export interface JiraIssuesOptions {
   publishChanged?(site: string): void;
   /** Publishes a ticket whose link was written. */
   publish?(task: TaskRow): void;
+  /** The machine's records of Jira (`JiraActivity`). Absent: rows have no last event and a read has no activity. */
+  activity?: {
+    /** The newest worded fact of each issue, by its id (`site/KEY`): its tickets' last events and its last outcome. */
+    latest(of: { taskIds: readonly string[]; issues: readonly { site: string; key: string }[] }): Promise<Map<string, JiraRowEvent>>;
+    /** What happened to one issue, newest first, 50 at most. */
+    forIssue(site: string, key: string): Promise<JiraActivityItem[]>;
+  } | null;
+  /** A checkout's intake poll (`JiraIntake.polled`). */
+  intakeOf?(repoPath: string): { lastPolledAt: string; error: string | null } | null;
   now?: () => Date;
 }
 
@@ -141,7 +153,7 @@ export const LIST_MAX = 50;
 /** How many lists' rows are kept for a site that fails. */
 const KEPT_LISTS = 100;
 
-type Open = Map<string, string>;
+type Open = Map<string, TaskRow>;
 interface Read {
   rows: JiraIssue[];
   next: string | null;
@@ -169,13 +181,15 @@ export class JiraIssues {
     const reads = await Promise.all(asked.map((site) => this.readSite(site, jqls.get(site) ?? [], limit, tokens?.get(site.site) ?? null)));
     const rows = reads.flatMap((r, i) => r.rows.map((issue) => this.row(asked[i]!, issue, open)));
     rows.sort((a, b) => (Date.parse(b.updated ?? "") || 0) - (Date.parse(a.updated ?? "") || 0));
+    const events = await this.latest(rows);
+    for (const row of rows) row.lastEvent = events.get(row.id) ?? null;
     const next = new Map(reads.flatMap((r, i) => (r.next ? [[asked[i]!.site, r.next] as const] : [])));
     return { issues: rows, sites: reads.map((r) => r.read), cursor: next.size > 0 ? writeCursor(next) : null };
   }
 
   async detail(site: string, key: string): Promise<JiraIssueDetail> {
     const on = this.options.sites.resolve(site);
-    return this.view(on, await this.issue(on, key), await this.open());
+    return { ...this.view(on, await this.issue(on, key), await this.open()), activity: await this.activityOf(site, key) };
   }
 
   async comment(site: string, key: string, body: string): Promise<{ id: string | null; url: string }> {
@@ -212,7 +226,7 @@ export class JiraIssues {
       await this.options.pipeline.record(task.id, "jira.transitioned", { from: before.status, to: after.status, by: "person" });
     });
     this.options.publishChanged?.(on.site);
-    return this.view(on, after, await this.open());
+    return { ...this.view(on, after, await this.open()), activity: await this.activityOf(site, key) };
   }
 
   async create(input: JiraNewIssueInput): Promise<JiraIssueRow> {
@@ -291,7 +305,7 @@ export class JiraIssues {
         problem: found.site ? null : found.why,
         mapped: named,
         project: jira?.project ?? null,
-        intake: jira?.intake ?? null,
+        intake: jira?.intake ? { ...jira.intake, ...polled(this.options.intakeOf?.(path)) } : null,
         on: defined(jira?.on ?? {}),
         comments: jira?.comments ?? "milestones",
         fields: defined(jira?.fields ?? {}),
@@ -402,7 +416,7 @@ export class JiraIssues {
     for (const task of await this.options.pipeline.list()) {
       const link = isTerminal(task.state) ? null : jiraOf(task);
       const site = link ? (siteOfLink(link) ?? this.options.sites.forLink(link)?.site) : null;
-      if (link && site) out.set(issueId(site, link.key), task.id);
+      if (link && site) out.set(issueId(site, link.key), task);
     }
     return out;
   }
@@ -420,7 +434,9 @@ export class JiraIssues {
 
   private row(on: JiraSite, issue: JiraIssue, open: Open): JiraIssueRow {
     const id = issueId(on.site, issue.key);
-    const taskId = open.get(id) ?? null;
+    const task = open.get(id) ?? null;
+    const taskId = task?.id ?? null;
+    const link = task ? jiraOf(task) : null;
     return {
       id,
       site: on.site,
@@ -438,6 +454,9 @@ export class JiraIssues {
       assignee: issue.assignee ? { id: issue.assignee.id, name: issue.assignee.name ?? null } : null,
       reporter: issue.reporter ? { id: issue.reporter.id, name: issue.reporter.name ?? null } : null,
       taskId,
+      ticket: task ? { id: task.id, state: task.state, stage: columnOf(task.state, task.resumeTo, task.session), blocked: link?.blocked ?? null, syncedAt: link?.syncedAt ?? null } : null,
+      lastEvent: null,
+      ...commentFactsOf(issue, on.me?.accountId ?? null),
       actions: actionsOf(on, taskId),
     };
   }
@@ -448,10 +467,24 @@ export class JiraIssues {
       description: issue.description,
       components: issue.components ?? [],
       comments: issue.comments.map((c) => ({ id: c.id ?? null, author: c.author, authorId: c.authorId, body: c.text, created: c.created })),
+      history: historyOf(issue.changes ?? []),
     };
+  }
+
+  private async activityOf(site: string, key: string): Promise<JiraActivityItem[]> {
+    return (await this.options.activity?.forIssue(site, key)) ?? [];
+  }
+
+  /** The last event of each row's issue, asked once for the page. A failed read leaves the rows with none. */
+  private async latest(rows: JiraIssueRow[]): Promise<Map<string, JiraRowEvent>> {
+    const { activity } = this.options;
+    if (!activity || rows.length === 0) return new Map();
+    const taskIds = rows.flatMap((r) => (r.taskId ? [r.taskId] : []));
+    return activity.latest({ taskIds, issues: rows.map((r) => ({ site: r.site, key: r.key })) }).catch(() => new Map());
   }
 }
 
+const polled = (poll: { lastPolledAt: string; error: string | null } | null | undefined) => (poll ? { lastPolledAt: poll.lastPolledAt, error: poll.error } : {});
 const projectOf = (key: string): string => key.slice(0, key.lastIndexOf("-"));
 const defined = <T>(record: Partial<Record<string, T>>): Record<string, T> => Object.fromEntries(Object.entries(record).filter((e): e is [string, T] => e[1] !== undefined));
 const noIssue = (key: string) => (error: unknown): never => {
