@@ -1,5 +1,6 @@
 import SwiftUI
 import LunaDesign
+import LunaMachine
 import AppKit
 
 /// The one board, as the Luna UI Study draws it: the eight stages under
@@ -34,6 +35,9 @@ struct BoardView: View {
     @State var sheet: NewTaskDraft?
     @State private var showDisplay = false
     @State private var showFilter = false
+    @State private var showInsights = false
+    /// Read only while the panel shows.
+    @State private var insights = BoardInsightsReader()
     @State private var error: String?
     /// A choice Start offers in place of one that can't run: the user's click runs on it.
     @State private var errorOffer: (task: UUID, choice: HarnessChoice)?
@@ -245,6 +249,7 @@ struct BoardView: View {
                 else if !reading, b.tasks.isEmpty { emptyBoard }
                 else if b.view.layout == .list { list(groups, b) }
                 else { columns(groups, b, reading: reading) }
+                if showsColumns, showInsights { insightsPanel(matching, b) }
             }
             .overlay {
                 // Columns stay; the board says so once, with a way out.
@@ -447,6 +452,11 @@ struct BoardView: View {
                                  onSave: { store.saveViewOptions(shownOptions, to: filter.view); viewDraft = nil })
             }
         }
+        if !inboxMode, !nav.today {
+            ComposerChip(open: showInsights, help: "Insights", chevron: false, action: toggleInsights) {
+                Image(systemName: "chart.bar").accessibilityLabel("Insights")
+            }
+        }
         if b.settings.rituals, !inboxMode {
             // One ritual button, the one that fits the hour (the study's Rituals);
             // its right-click holds both. With none offered (between noon and the
@@ -636,6 +646,19 @@ struct BoardView: View {
         return pick.map { ($0, BoardCardView.Context($0, in: b)) }
     }
 
+    private func toggleInsights() { withAnimation(Motion.select(reduceMotion)) { showInsights.toggle() } }
+
+    /// The board's flow beside it. The task reads the machine once per shown project, and again only when it changes.
+    private func insightsPanel(_ shown: [BoardTask], _ b: Board) -> some View {
+        let project = b.project(filter.project)
+        let source = store.tickets
+        return BoardInsightsPanel(insights: BoardInsights.make(open: shown, metrics: insights.metrics, series: insights.series),
+                                  scope: project?.name ?? "every project", hasSource: source != nil,
+                                  reading: insights.isReading, problem: insights.problem, onClose: toggleInsights)
+            .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+            .task(id: filter.project) { await insights.read(source, repo: project?.repo) }
+    }
+
     private func columns(_ groups: [Group], _ b: Board, reading: Bool) -> some View {
         let cols = groups.compactMap { g in g.stage.map { BoardColumns.Column(stage: $0, count: g.tasks.count, folded: g.collapsed) } }
         let width = BoardColumns.width(available: boardWidth, open: cols.filter { !$0.folded }.count, rails: cols.filter(\.folded).count,
@@ -658,7 +681,9 @@ struct BoardView: View {
                          onDropTemplate: { tpl in focused = store.use(template: tpl)?.id },
                          onFold: { stage, on in store.setCollapsed(stage, on) },
                          onSelectAll: { stage in selection.formUnion(byStage[stage]?.map(\.id) ?? []) },
-                         onShowOnly: { filter.stages = [$0.rawValue] }) { t in card(t, b) }
+                         onShowOnly: { filter.stages = [$0.rawValue] },
+                         firstPass: { BoardInsights.firstPass($0, scoreboard: insights.metrics?.scoreboard) },
+                         onInsights: { _ in withAnimation(Motion.select(reduceMotion)) { showInsights = true } }) { t in card(t, b) }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boardWidth = $0 }
             .animation(Motion.select(reduceMotion), value: Self.layoutKey(groups))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
