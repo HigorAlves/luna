@@ -8,7 +8,7 @@ struct PullKeysTests {
     private static let pick = PullKeys.Facts(off: [:])
 
     @Test func theTableHolds() {
-        var facts = [Self.pick, PullKeys.Facts(off: nil, hasRows: false)]
+        var facts = [Self.pick, PullKeys.Facts(off: nil, hasRows: false), PullKeys.Facts(off: [:], inFeed: true, hasUnseen: true), PullKeys.Facts(off: [:], inFeed: true)]
         facts.append(.init(off: Dictionary(uniqueKeysWithValues: GitAction.menu.map { ($0, "why") }), cloneOff: "already checked out", filtered: true, refreshing: true, hasAll: false))
         #expect(KeyAudit.problems(PullKeys.self, facts: facts) == [])
         #expect(KeyAudit.problems(composed: [PullKeys.rows(Self.pick), KeyShell.rows(.init(), part: 1)]) == [])
@@ -26,13 +26,30 @@ struct PullKeysTests {
 
     @Test func eachKeyIsThePlans() {
         let does: [String: PullKeys.Action] = ["m": .merge, "c": .fixCI, "v": .review, "t": .threads, "X": .close, "o": .open, "C": .clone,
-                                               "f": .filter, "F": .everyRepo, "R": .refresh, "1": .split, "6": .split, "7": .allRepos,
-                                               "j": .down, "k": .up, "h": .previousSplit, "l": .nextSplit, "G": .last, "/": .find]
+                                               "f": .filter, "F": .everyRepo, "R": .refresh, "1": .split, "9": .split, "0": .allRepos,
+                                               "j": .down, "k": .up, "h": .previousSplit, "l": .nextSplit, "G": .last, "/": .find,
+                                               "enter": .openReview, "x": .menu]
         var facts = Self.pick
         facts.filtered = true
         for (key, wanted) in does { #expect(action(key, facts) == wanted, "\(key)") }
-        #expect(press("enter") == .none, "↩ does nothing here")
-        #expect(press("8") == .none && press("M") == .none && press("r") == .none)
+        #expect(press("M") == .none && press("r") == .none)
+    }
+
+    @Test func xIsTheGitMenuNotTheShells() {
+        let rows = PullKeys.rows(Self.pick)
+        guard case .run(let row) = press("x") else { Issue.record("x did not run"); return }
+        #expect(PullKeys.action(of: row.id) == .menu && rows.contains { $0.id == row.id })
+        guard case .off(_, "no pull request is picked") = press("x", .init(off: nil)) else { Issue.record("x ran with none picked"); return }
+        guard case .off(_, "no pull request is picked") = press("enter", .init(off: nil)) else { Issue.record("enter ran with none picked"); return }
+    }
+
+    @Test func eMarksSeenOnlyInWhatChanged() {
+        #expect(press("e") == .none, "hidden outside the feed")
+        var facts = Self.pick
+        facts.inFeed = true
+        guard case .off(_, "nothing new") = press("e", facts) else { Issue.record("e ran with nothing new"); return }
+        facts.hasUnseen = true
+        #expect(action("e", facts) == .markSeen)
     }
 
     @Test func mergeAndCloseAskAndOnlyYAnswersThem() {
@@ -49,21 +66,25 @@ struct PullKeysTests {
         facts.cloneOff = "already checked out"
         guard case .off(_, "already checked out") = press("C", facts) else { Issue.record("C ran"); return }
         facts.hasAll = false
-        guard case .off = press("7", facts) else { Issue.record("7 ran"); return }
+        guard case .off = press("0", facts) else { Issue.record("0 ran"); return }
     }
 
     @Test func theKeycapsAreTheKeysAsTyped() {
         #expect(GitAction.menu.map { PullKeys.keycap($0) } == ["c", "t", "v", "m", "X", "o"])
-        #expect(PullKeys.keys(.split) == "1–6" && PullKeys.keys(.refresh) == "R")
+        #expect(PullKeys.keys(.split) == "1–9" && PullKeys.keys(.refresh) == "R")
     }
 
-    @Test func theSplitsAreTheSidebarsSevenAndWalkRound() {
-        #expect(PullKeys.views == [.split(.reviewRequested), .split(.updatedSinceReview), .split(.ciFailed), .split(.changesRequested), .split(.readyToMerge), .split(.ciRunning), .split(.mine), .allRepos])
-        // The digits count the rows as they are drawn.
-        #expect(GitSplit.allCases.map(GitView.split) + [.allRepos] == PullKeys.views)
-        #expect(PullKeys.step(from: .needsYou, by: 1, hasAll: true) == .split(.reviewRequested))
+    @Test func theDigitsFollowTheSidebarAndHAndLWalkRound() {
+        #expect(PullKeys.views == [.needsYou, .harness, .split(.reviewRequested), .split(.updatedSinceReview), .split(.ciFailed), .split(.changesRequested), .split(.readyToMerge), .split(.ciRunning), .split(.mine)])
+        #expect(PullKeys.views == GitGroups.digits)
+        #expect(PullKeys.views.last == GitGroupKind.mine.view, "9 is Mine")
+        #expect(PullKeys.step(from: .needsYou, by: 1, hasAll: true) == .changed)
+        #expect(PullKeys.step(from: .changed, by: 1, hasAll: true) == .harness)
+        #expect(PullKeys.step(from: .harness, by: -1, hasAll: true) == .changed)
         #expect(PullKeys.step(from: .needsYou, by: -1, hasAll: true) == .allRepos)
-        #expect(PullKeys.step(from: .allRepos, by: 1, hasAll: true) == .split(.reviewRequested))
-        #expect(PullKeys.step(from: .split(.mine), by: 1, hasAll: false) == .split(.reviewRequested))
+        #expect(PullKeys.step(from: .allRepos, by: 1, hasAll: true) == .needsYou)
+        #expect(PullKeys.step(from: .split(.mine), by: 1, hasAll: true) == .allRepos)
+        #expect(PullKeys.step(from: .split(.mine), by: 1, hasAll: false) == .needsYou)
+        #expect(PullKeys.step(from: .repository("a/b"), by: 1, hasAll: true) == .needsYou)
     }
 }

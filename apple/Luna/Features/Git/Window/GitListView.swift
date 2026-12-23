@@ -240,6 +240,9 @@ struct GitListView: View {
         case .filter: filtering = true
         case .everyRepo: git.repository = nil
         case .refresh: git.refresh()
+        case .openReview: git.openReview()
+        case .menu: menuFor = git.selected
+        case .markSeen: Task { await git.markSeen() }
         case .fixCI, .review, .threads, .open:
             if let pick = git.pick, let a = PullKeys.action(action) { run(a, pick) }
         // Asked first: their prompts act.
