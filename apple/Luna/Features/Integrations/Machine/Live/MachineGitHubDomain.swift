@@ -6,7 +6,7 @@ import Observation
 // MARK: - MachineGitHubDomain
 // GitHub from the Luna machine: the first domain on the one connection, and the
 // only GitHub Luna has. Once the stream is ready it reads the inbox, the
-// all-list and the tasks; the machine sends the lists only when they change, so
+// all-list, the tasks and what happened; the machine sends the lists only when they change, so
 // a ping reads them again once they are two minutes old: "read … ago" stays
 // true and held lines get their turn. What it hears goes to `GitHubActivity`,
 // which the buddy, Home, the Inbox, scenes and mentions read.
@@ -53,6 +53,12 @@ final class MachineGitHubDomain: MachineDomain {
     private(set) var readers: [MachineReader] = []
     /// The PR tasks the machine runs, by task id.
     private(set) var tasks: [String: MachineTask] = [:]
+    /// What happened on the pull requests, newest first, 200 at most, as the machine worded it.
+    private(set) var events: [GitEvent] = []
+    /// Where the person last looked, kept on the machine (`POST /github/seen`).
+    private(set) var seenAt: Date?
+    /// The machine answered `GET /github/activity`.
+    private(set) var keepsActivity = false
 
     @ObservationIgnored private let link: MachineLink
     @ObservationIgnored private let host: MachineHost
@@ -136,6 +142,9 @@ final class MachineGitHubDomain: MachineDomain {
         book.forget()
         absent = []
         heardAt = .distantPast
+        if !events.isEmpty { events = [] }
+        if seenAt != nil { seenAt = nil }
+        if keepsActivity { keepsActivity = false }
         refreshReaders()
         host.all(nil)
         host.forget()
@@ -183,6 +192,32 @@ final class MachineGitHubDomain: MachineDomain {
         absent.subtract(tasks.keys)
         for id in list?.unreadable ?? [] { host.log("Harness: couldn't read task \(id)") }
         readNamedTasks()
+        try await readActivity(asked)
+    }
+
+    /// The feed and the seen mark. An older machine answers 404: both stay empty. A read that fails keeps what is held.
+    private func readActivity(_ asked: Int) async throws {
+        let page = try? await link.client.githubActivity(limit: 100)
+        try Task.checkCancellation()
+        guard still(asked), let page else { return }
+        events = Array(page.items.compactMap(MachineGitHub.event).prefix(Self.keptEvents))
+        keepsActivity = true
+        if let at = page.seenAt.flatMap(MachineGitHub.date), seenAt.map({ at > $0 }) ?? true { seenAt = at }
+    }
+
+    /// Moves the mark forward only; nil when it went through, else why not.
+    func markSeen(_ at: Date) async -> String? {
+        if case .down = status { return "The Harness can't be reached: nothing was kept." }
+        let asked = asking
+        do {
+            try await link.client.githubSeen(at: at)
+        } catch {
+            return Self.words(error)
+        }
+        guard still(asked) else { return "The Harness went away: nothing was kept." }
+        // A mark never moves back.
+        if seenAt.map({ at > $0 }) ?? true { seenAt = at }
+        return nil
     }
 
     /// A ping reads the lists again once they are `rereadAfter` old.
@@ -202,6 +237,8 @@ final class MachineGitHubDomain: MachineDomain {
     nonisolated static let clockSkew: TimeInterval = 120
     /// The lists are read again once this old: Luna's own poll's interval.
     nonisolated static let rereadAfter: TimeInterval = 120
+    /// How many events it keeps.
+    nonisolated static let keptEvents = 200
 
     // MARK: Accounts
 
@@ -379,6 +416,7 @@ final class MachineGitHubDomain: MachineDomain {
         case .githubPRs(let snapshot): heard(inbox: snapshot)
         case .githubAllPRs(let snapshot): heard(all: snapshot)
         case .githubActivity(let activity): host.activity(activity)
+        case .githubFeed(let items): took(items)
         case .taskUpdated(let task): hold(task)
         case .taskDeleted(let id, let seq): book.drop(id, seq: seq)
         case .changed(let change) where change.area == .credentials:
@@ -394,6 +432,14 @@ final class MachineGitHubDomain: MachineDomain {
             host.log("Harness: couldn't read \(event)" + (id.map { " " + $0 } ?? ""))
         default: break
         }
+    }
+
+    /// New events come first, one per id. One already held stays as it is.
+    private func took(_ items: [MachineGitHubActivity]) {
+        var seen = Set(events.map(\.id))
+        let fresh = items.compactMap(MachineGitHub.event).filter { seen.insert($0.id).inserted }
+        events = Array((fresh + events).prefix(Self.keptEvents))
+        keepsActivity = true
     }
 
     /// Whether a list is as new as the one held, by the machine's poll: a push and a ping's read come in

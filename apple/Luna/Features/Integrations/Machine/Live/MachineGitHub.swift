@@ -70,6 +70,20 @@ enum MachineGitHub {
         pr.createdAt = p.createdAt.flatMap(date) ?? .distantPast
         pr.reviewRequestedAt = p.reviewRequestedAt.flatMap(date)
         pr.machine = facts(p)
+        // Each is set only when the machine sends it, so an older machine's row keeps its shape.
+        pr.headCommittedAt = p.headCommittedAt.flatMap(date)
+        pr.additions = p.additions
+        pr.deletions = p.deletions
+        pr.changedFiles = p.changedFiles
+        pr.commentCount = p.commentCount
+        pr.commitCount = p.commitCount
+        pr.headAuthor = p.headAuthor
+        pr.labels = (p.labels ?? []).map { GitHubLabel(name: $0.name, hex: $0.color.trimmingCharacters(in: CharacterSet(charactersIn: "#"))) }
+        pr.requested = (p.requestedReviewers ?? []).map { GitReviewer(login: $0.login, team: $0.team) }
+        pr.requestedTeam = p.requestedTeam
+        pr.askedBy = p.reviewRequestedBy
+        pr.reviews = (p.latestReviews ?? []).compactMap(review)
+        pr.lastComment = p.lastComment.flatMap(lastComment)
         return pr
     }
 
@@ -94,7 +108,69 @@ enum MachineGitHub {
         facts.head = p.headSha
         facts.myReview = p.myReview.map { MyReviewFacts(verdict: verdict($0.state), at: date($0.submittedAt)) }
         facts.updatedSinceMyReview = p.updatedSinceMyReview ?? false
+        facts.blocker = p.blocker.map(blocker)
         return facts
+    }
+
+    /// A review that approved or asked for changes; any other word is no verdict.
+    private nonisolated static func review(_ r: PrLatestReview) -> GitLatestReview? {
+        switch r.state {
+        case .approved: GitLatestReview(author: r.author, verdict: .approved, at: r.at.flatMap(date))
+        case .changesRequested: GitLatestReview(author: r.author, verdict: .changesRequested, at: r.at.flatMap(date))
+        case .unknown: nil
+        }
+    }
+
+    /// Nil when its time can't be read: the row then shows no comment instead of a wrong time.
+    private nonisolated static func lastComment(_ c: PrLastComment) -> GitLastComment? {
+        date(c.at).map { GitLastComment(author: c.author, at: $0, excerpt: c.excerpt) }
+    }
+
+    private nonisolated static func blocker(_ b: PrBlocker) -> GitBlocker {
+        let kind: GitBlocker.Kind = switch b.kind {
+        case .draft: .draft
+        case .reviewAsked: .reviewAsked
+        case .checkFailed: .checkFailed
+        case .changesRequested: .changesRequested
+        case .threadsOpen: .threadsOpen
+        case .conflicts: .conflicts
+        case .behind: .behind
+        case .checksRunning: .checksRunning
+        case .reviewMissing: .reviewMissing
+        case .blocked: .blocked
+        case .unknown: .unknown
+        }
+        return GitBlocker(kind: kind, reason: b.reason, checks: b.checks, who: b.who)
+    }
+
+    /// One thing that happened, as Git shows it; nil when its time can't be read.
+    nonisolated static func event(_ a: MachineGitHubActivity) -> GitEvent? {
+        guard let at = date(a.at) else { return nil }
+        let kind: GitEventKind = switch a.kind {
+        case .reviewRequested: .reviewRequested
+        case .checksFailed: .checksFailed
+        case .checksPassed: .checksPassed
+        case .readyToMerge: .readyToMerge
+        case .changesRequested: .changesRequested
+        case .pushed: .pushed
+        case .approved: .approved
+        case .commented: .commented
+        case .conflict: .conflict
+        case .behind: .behind
+        case .threads: .threads
+        case .opened: .opened
+        case .reviewed: .reviewed
+        case .unknown: .unknown
+        }
+        let tone: GitEventTone = switch a.tone {
+        case .warn: .warn
+        case .bad: .bad
+        case .good: .good
+        case .plain, .unknown: .plain
+        }
+        return GitEvent(id: a.id, at: at, kind: kind, repository: a.repo, number: a.number, title: a.title, url: URL(string: a.url),
+                        actor: a.actor, mine: a.mine, text: a.text, short: a.short, strong: a.strong, detail: a.detail,
+                        quote: a.quote, path: a.path, line: a.line, tone: tone)
     }
 
     /// Who a write on it goes as: the account its repository is routed to, asked as it is sent. With none,
@@ -238,7 +314,7 @@ enum MachineGitHub {
         let word = c.state.uppercased()
         let verdict: GitHubCheck.Verdict = GitHubCheck.runFailed.contains(word) || word == "ERROR" ? .failed
             : ["SUCCESS", "SKIPPED", "NEUTRAL"].contains(word) ? .passed : .pending
-        return GitHubCheck(name: c.name, state: c.state, verdict: verdict, url: c.url.flatMap(URL.init(string:)))
+        return GitHubCheck(name: c.name, state: c.state, verdict: verdict, url: c.url.flatMap(URL.init(string:)), required: c.required)
     }
 
     nonisolated static func date(_ iso: String) -> Date? {
