@@ -179,6 +179,15 @@ struct MachineBackingTests {
         #expect(rig.store.task(TicketJSON.id) == nil)
     }
 
+    @Test func aFocusSendsWhenItBegan() async throws {
+        try await rig.live()
+        let began = Date(timeIntervalSince1970: 1_700_000_000)
+        rig.store.addActual(seconds: 600, to: TicketJSON.id, on: "2026-12-01", startedAt: began)
+        rig.store.addActual(seconds: 300, to: TicketJSON.id, on: "2026-12-01")
+        #expect(rig.seen.focused.map(\.1) == [600, 300])
+        #expect(rig.seen.starts == [began, nil])
+    }
+
     @Test func downNothingIsSentAndWhatWasReadStays() async throws {
         try await rig.live()
         rig.down()
@@ -394,6 +403,30 @@ struct MachineReportsTests {
         reports.focus(TicketJSON.id, seconds: 60, day: "2026-12-01")
         await eventually("told") { reports.pending == 0 }
         #expect(said == ["The Harness didn't take a session's report: The session ended."] && machine.count("POST /planner/focus") == 1)
+    }
+
+    @Test func anOlderMachineTakesTheMinutesWithoutTheStart() async throws {
+        let c = client
+        let reports = MachineReports(store: file, client: { c })
+        machine.respond("POST /planner/focus") { call in
+            return call.json?["startedAt"] != nil ? (400, #"{"error":"invalid_request","message":"Unrecognized key"}"#) : (201, "{}")
+        }
+        reports.focus(TicketJSON.id, seconds: 600, day: "2026-12-01", startedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        await eventually("told") { reports.pending == 0 }
+        let calls = machine.calls.filter { $0.key == "POST /planner/focus" }
+        #expect(calls.count == 2 && calls[0].json?["startedAt"]?.string != nil && calls[1].json?["startedAt"] == nil)
+        #expect(calls[1].headers["Idempotency-Key"] == (calls[0].headers["Idempotency-Key"] ?? "") + ".plain")
+        #expect(calls[1].json?["seconds"] == 600)
+    }
+
+    @Test func aRefusalWithoutAStartIsLetGoAndSaid() async {
+        var said: [String] = []
+        let c = client
+        let reports = MachineReports(store: file, client: { c }, say: { said.append($0) })
+        machine.answer("POST /planner/focus", 400, #"{"error":"invalid_request","message":"Bad day"}"#)
+        reports.focus(TicketJSON.id, seconds: 60, day: "nope")
+        await eventually("told") { reports.pending == 0 }
+        #expect(machine.count("POST /planner/focus") == 1 && said == ["The Harness didn't take the minutes focused: Bad day"])
     }
 
     @Test func oneThatDidntGoStaysFirst() async throws {

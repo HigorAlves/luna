@@ -251,8 +251,10 @@ final class BoardStore {
 
     /// Focused time on a task: its actual time, and the day's share in its
     /// focus log (`BoardLogic.logFocus`), which the Focus tab's week reads.
-    func addActual(seconds: Int, to taskId: UUID, on day: String = FocusStore.dayString(from: Date())) {
+    func addActual(seconds: Int, to taskId: UUID, on day: String = FocusStore.dayString(from: Date()), startedAt: Date? = nil) {
         guard seconds > 0 else { return }
+        // Before the edit: the backing reads the start when the edit becomes a focus change.
+        backing?.noteFocusStart(taskId, at: startedAt)
         edit(taskId) {
             $0.actualSeconds += seconds
             $0.focusLog = BoardLogic.logFocus(seconds, on: day, in: $0.focusLog)
@@ -355,13 +357,12 @@ final class BoardStore {
         }
     }
 
-    /// The estimates suggested, kept, and their labels on the cards that have none.
+    /// The estimates suggested, kept. Keep writes no label: it would add them without saying so.
     func setEstimates(_ estimates: [PlanSuggestions.Suggestion]) {
         update { b in
             for s in estimates {
                 if let i = b.tasks.firstIndex(where: { $0.id == s.taskId }) {
                     b.tasks[i].estimateMinutes = s.minutes
-                    if let l = s.label, b.tasks[i].labels.isEmpty { b.tasks[i].labels = [l] }
                 }
             }
         }
@@ -369,6 +370,38 @@ final class BoardStore {
 
     /// A kept plan's one Undo.
     func undoPlan(_ undo: BoardPlanUndo) { update { undo.undo(in: &$0) } }
+
+    /// The last plan change, for its one Undo (the toast, and ⌘Z through the window's undo manager). A new change replaces it.
+    private(set) var planUndo: BoardPlanUndo?
+    /// Bumped for each plan change: the toast's 8 s start again, and BoardView registers one undo.
+    private(set) var planUndoCount = 0
+
+    /// A plan change with its Undo: keeps `ids`' plan fields, runs `change`, keeps the undo with its words.
+    /// Plan changes are drops, moves, All to tomorrow, an estimate picked, Keep one and Keep all.
+    func planChange(_ ids: [UUID], words: String, _ change: () -> Void) {
+        var undo = BoardPlanUndo.before(ids, in: board)
+        undo.words = words
+        change()
+        planUndo = undo.isEmpty ? nil : undo
+        planUndoCount += 1
+    }
+
+    /// Adds Keep's focus blocks to the last plan change's undo (Keep all keeps blocks too).
+    func notePlanBlocks(_ ids: [UUID]) {
+        guard var undo = planUndo else { return }
+        undo.focusBlocks += ids
+        planUndo = undo
+    }
+
+    /// Puts the last plan change back. False when there is none.
+    @discardableResult func undoPlanChange() -> Bool {
+        guard let undo = planUndo else { return false }
+        planUndo = nil
+        update { undo.undo(in: &$0) }
+        return true
+    }
+
+    func dismissPlanUndo() { planUndo = nil }
 
     // MARK: - Saved views
 

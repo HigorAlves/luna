@@ -45,7 +45,7 @@ struct BoardVerbsTests {
         #expect(store.task(late.id)?.day == "2025-10-09" && store.task(late.id)?.startMinute == 540 && store.task(late.id)?.estimateMinutes == 45)
         #expect(store.task(open.id)?.startMinute == 600 && store.task(open.id)?.estimateMinutes == 25, "its own estimate stays")
         store.setEstimates([.init(taskId: open.id, minutes: 90, label: "deep")])
-        #expect(store.task(open.id)?.estimateMinutes == 90 && store.task(open.id)?.labels == ["deep"])
+        #expect(store.task(open.id)?.estimateMinutes == 90 && store.task(open.id)?.labels == [], "Keep sets the estimate only")
         undo.focusBlocks = store.keepFocusBlocks([.init(start: 780, minutes: 30, taskId: open.id)], on: "2025-10-09")
         #expect(store.board.focusBlocks.count == 1 && undo.focusBlocks.count == 1)
         store.undoPlan(undo)

@@ -8,7 +8,20 @@ struct BoardPlanUndo {
 
     var tasks: [UUID: Was] = [:]
     var focusBlocks: [UUID] = []
+    /// What the toast says.
+    var words = ""
     var isEmpty: Bool { tasks.isEmpty && focusBlocks.isEmpty }
+
+    /// The plan fields of `ids` as they are in `board` now (day, start, estimate, labels).
+    nonisolated static func before(_ ids: [UUID], in board: Board) -> BoardPlanUndo {
+        var undo = BoardPlanUndo()
+        for id in ids {
+            if let t = board.tasks.first(where: { $0.id == id }) {
+                undo.tasks[id] = Was(day: t.day, start: t.startMinute, estimate: t.estimateMinutes, labels: t.labels)
+            }
+        }
+        return undo
+    }
 
     /// The one Undo: the cards put back as they were, the blocks it kept taken out.
     nonisolated func undo(in b: inout Board) {

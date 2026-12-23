@@ -17,7 +17,9 @@ final class MachineBacking {
     /// Opens a ticket's page: a gate is answered there, never from a card.
     private let opening: @MainActor (UUID) -> Void
     /// Minutes focused, told when they can be (`MachineOutbox`).
-    private let focused: @MainActor (UUID, Int, String) -> Void
+    private let focused: @MainActor (UUID, Int, String, Date?) -> Void
+    /// When each ticket's focus began, until its minutes are taken (`noteFocusStart`).
+    private var focusStarts: [UUID: Date] = [:]
 
     /// Something of the machine's was heard while it is there.
     var onLive: () -> Void = {}
@@ -64,7 +66,7 @@ final class MachineBacking {
          now: @escaping () -> Date = Date.init, pause: Duration = .milliseconds(600), keepAfter: Duration = .seconds(10),
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          open: (@MainActor (UUID) -> Void)? = nil, navigator: BoardNavigator = .shared,
-         focused: @escaping @MainActor (UUID, Int, String) -> Void = { _, _, _ in }) {
+         focused: @escaping @MainActor (UUID, Int, String, Date?) -> Void = { _, _, _, _ in }) {
         self.source = source
         localFile = local
         cacheFile = cache
@@ -225,6 +227,9 @@ final class MachineBacking {
 
     // MARK: - Your changes
 
+    /// The start of the focus whose minutes the next `.focus` change of this ticket carries.
+    func noteFocusStart(_ id: UUID, at: Date?) { focusStarts[id] = at }
+
     private func take(_ change: MachineBoardChange, board: Board) {
         switch change {
         case .refused(let why): host?.refuse(why)
@@ -234,7 +239,7 @@ final class MachineBacking {
             let ticket = MachineBoardMap.wire(id)
             guard let seq = shown[ticket] ?? source.version(of: ticket) else { host?.refuse("The Harness doesn't have this ticket."); refresh(); return }
             outgoing.edit(ticket, changes, over: seq)
-        case .focus(let id, let seconds, let day): focused(id, seconds, day)
+        case .focus(let id, let seconds, let day): focused(id, seconds, day, focusStarts.removeValue(forKey: id))
         // Offline, an agent's word is its session's report's.
         case .comment where readOnly != nil: break
         default:
