@@ -45,6 +45,13 @@ struct AgentsViewTests {
         #expect(WindowModeSwitch.badgeText(7) == "7" && WindowModeSwitch.badgeText(120) == "99+")
     }
 
+    @Test func jiraCarriesItsNeedsYouOnItsCornerWithItsWords() {
+        #expect(AgentsView.modes(gitBadge: 0, jiraBadge: 3).map(\.badge) == [nil, nil, nil, nil, 3, nil])
+        #expect(AgentsView.modes(gitBadge: 0, jiraBadge: 3).first { $0.mode == .jira }?.said == "3 Jira issues need you")
+        #expect(AgentsView.modes(gitBadge: 0, jiraBadge: 1).first { $0.mode == .jira }?.said == "1 Jira issue needs you")
+        #expect(AgentsView.modes(gitBadge: 0, jiraBadge: 0).first { $0.mode == .jira }?.badge == nil, "no badge at 0")
+    }
+
     /// The row sits just under the traffic lights, not under the hidden toolbar's height; in full screen (no lights) near the top.
     @Test func theRowSitsJustUnderTheTrafficLights() {
         // The lights' middle, half a light, then 10 pt.

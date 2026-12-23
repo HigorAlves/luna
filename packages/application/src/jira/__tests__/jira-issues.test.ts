@@ -1,4 +1,4 @@
-import { JiraImportInput, type JiraLink, JiraSettings, type TaskState } from "@hardness/contracts";
+import { JiraImportInput, columnOf, type JiraLink, JiraSettings, type TaskState } from "@hardness/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { sameLink } from "@hardness/domain/jira";
@@ -15,7 +15,7 @@ import type { NewTask } from "@application/pipeline/pipeline.ts";
 
 const PATHS: Record<string, string> = { "github.com/acme/app": "/r/app", "github.com/acme/ops": "/r/ops" };
 
-function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<string, unknown>; intake?: string; projectRepoOf?: JiraIssuesOptions["projectRepoOf"]; start?: (id: string) => Promise<{ state: TaskState }>; tickets?: JiraIssuesOptions["tickets"] } = {}) {
+function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<string, unknown>; intake?: string; projectRepoOf?: JiraIssuesOptions["projectRepoOf"]; start?: (id: string) => Promise<{ state: TaskState }>; tickets?: JiraIssuesOptions["tickets"]; activity?: JiraIssuesOptions["activity"]; intakeOf?: JiraIssuesOptions["intakeOf"] } = {}) {
   let now = new Date("2026-12-01T12:00:00Z");
   const set = siteSet(
     over.options ?? {
@@ -59,6 +59,8 @@ function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<
     publishChanged: (site) => void changed.push(site),
     ...(over.tickets ? { tickets: over.tickets } : {}),
     ...(over.projectRepoOf ? { projectRepoOf: over.projectRepoOf } : {}),
+    ...(over.activity ? { activity: over.activity } : {}),
+    ...(over.intakeOf ? { intakeOf: over.intakeOf } : {}),
     now: () => now,
   });
   return { ...set, issues, rows, created, events, changed, later: (ms: number) => (now = new Date(now.getTime() + ms)) };
@@ -324,5 +326,142 @@ describe("the mapping in force", () => {
   it("reports the site of a repository that names only its project, when one site has that project", async () => {
     const { issues } = wire({ options: { [ACME]: { projects: [{ id: "1", key: "PLAT", name: "Platform" }] }, [BETA]: { projects: [{ id: "2", key: "OPS", name: "Ops" }] } } });
     expect(await issues.mappings()).toContainEqual(expect.objectContaining({ repo: "github.com/acme/ops", site: ACME, problem: null, project: "PLAT" }));
+  });
+});
+
+describe("what a row and a read carry", () => {
+  const event = { kind: "moved", by: "luna", text: "Luna moved it", strong: null, at: "2026-12-01T10:00:00.000Z", tone: "normal" } as never;
+  const open = (rows: Map<string, TaskRow>, over: Record<string, unknown> = {}) =>
+    rows.set("t", { id: "t", state: "implementing", resumeTo: null, session: null, source: null, jira: { key: "PLAT-1", url: `https://${ACME}/browse/PLAT-1`, syncedAt: "2026-12-01T11:00:00.000Z", blocked: null }, ...over } as unknown as TaskRow);
+
+  it("has its open ticket's facts, or none", async () => {
+    const { issues, rows } = wire();
+    open(rows, { jira: { key: "PLAT-1", url: `https://${ACME}/browse/PLAT-1`, syncedAt: "2026-12-01T11:00:00.000Z", blocked: { wanted: "Done", current: "To Do", why: "no", at: "2026-12-01T11:00:00.000Z" } } });
+    const page = await issues.list({ view: "mine" });
+    const [mine, beta, other] = page.issues;
+    expect(mine!.ticket).toEqual({ id: "t", state: "implementing", stage: columnOf("implementing", null, null), blocked: { wanted: "Done", current: "To Do", why: "no", at: "2026-12-01T11:00:00.000Z" }, syncedAt: "2026-12-01T11:00:00.000Z" });
+    expect(beta!.ticket).toBeNull();
+    expect(other!.ticket).toBeNull();
+  });
+
+  it("has the last event from the activity, asked once for the page", async () => {
+    const latest = vi.fn(async () => new Map([[`${ACME}/PLAT-1`, event]]));
+    const { issues, rows } = wire({ activity: { latest, forIssue: async () => [] } });
+    open(rows);
+    const page = await issues.list({ view: "mine" });
+    expect(page.issues.map((i) => i.lastEvent)).toEqual([event, null, null]);
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(latest).toHaveBeenCalledWith({ taskIds: ["t"], issues: [{ site: ACME, key: "PLAT-1" }, { site: BETA, key: "PLAT-1" }, { site: ACME, key: "PLAT-2" }] });
+  });
+
+  it("has no last event with no activity, and keeps its rows when the activity fails", async () => {
+    expect((await wire().issues.list({ view: "mine" })).issues.every((i) => i.lastEvent === null)).toBe(true);
+    const failing = wire({ activity: { latest: () => Promise.reject(new Error("db")), forIssue: async () => [] } });
+    expect((await failing.issues.list({ view: "mine" })).issues).toHaveLength(3);
+  });
+
+  it("counts comments and marks the last as mine by the site's identity", async () => {
+    const comments = [
+      { id: "1", author: "Ana", authorId: "A-ANA", text: "# first", created: "2026-11-30T10:00:00.000Z" },
+      { id: "2", author: "Higor", authorId: "A-ME", text: "> last one\nmore", created: "2026-11-30T11:00:00.000Z" },
+    ];
+    const { issues, sites } = wire({ options: { [ACME]: { issues: [{ key: "PLAT-1", comments }, { key: "PLAT-2" }], transitions: WORKFLOW } } });
+    await sites.resolve(ACME).jira.me();
+    const [one, two] = (await issues.list({ view: "mine", site: ACME })).issues;
+    expect(one).toMatchObject({ commentCount: 2, lastComment: { author: "Higor", mine: true, excerpt: "last one" } });
+    expect(two).toMatchObject({ commentCount: 0, lastComment: null });
+  });
+
+  it("has history and activity on a read, and activity on a move", async () => {
+    const item = { id: "i" } as never;
+    const forIssue = vi.fn(async () => [item]);
+    const changes = [{ at: "2026-11-30T10:00:00.000Z", author: "Ana", authorId: null, items: [{ field: "priority", from: "Low", to: "High" }] }];
+    const { issues } = wire({ activity: { latest: async () => new Map(), forIssue }, options: { [ACME]: { issues: [{ key: "PLAT-1", status: "To Do", changes }], transitions: WORKFLOW } } });
+    const read = await issues.detail(ACME, "PLAT-1");
+    expect(read.history).toEqual([expect.objectContaining({ field: "priority", text: "Ana set the priority to High" })]);
+    expect(read.activity).toEqual([item]);
+    expect((await issues.transition(ACME, "PLAT-1", { to: "In Progress" })).activity).toEqual([item]);
+    expect(forIssue).toHaveBeenCalledWith(ACME, "PLAT-1");
+  });
+
+  it("has no activity on a read with no activity", async () => {
+    expect((await wire().issues.detail(ACME, "PLAT-1")).activity).toEqual([]);
+  });
+
+  it("gives the mapping's intake its last poll and error", async () => {
+    const intakeOf = (path: string) => (path === "/r/app" ? { lastPolledAt: "2026-12-01T11:59:00.000Z", error: "boom" } : null);
+    const { issues } = wire({ intake: "project = PLAT", intakeOf, repos: { "github.com/acme/app": { site: ACME, project: "PLAT" } } });
+    const out = await issues.mappings();
+    expect(out.find((r) => r.repo === "github.com/acme/app")!.intake).toEqual({ jql: "project = PLAT", everySecs: 300, lastPolledAt: "2026-12-01T11:59:00.000Z", error: "boom" });
+    expect(out.find((r) => r.repo === "github.com/acme/ops")!.intake).toEqual({ jql: "project = PLAT", everySecs: 300 });
+  });
+});
+
+describe("a person's photo", () => {
+  const photo = { bytes: new Uint8Array([1, 2, 3]), contentType: "image/png" };
+  const withPhoto = () => wire({ options: { [ACME]: { avatars: { A1: photo } }, [BETA]: {} } });
+
+  it("asks the site once for two asks, and once for a person with no photo until the miss runs out", async () => {
+    const { issues, fakes, later } = withPhoto();
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(await issues.avatar(ACME, "A2")).toBeNull();
+    expect(await issues.avatar(ACME, "A2")).toBeNull();
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2"]);
+    later(31 * 60_000);
+    await issues.avatar(ACME, "A2");
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2", "A2"]);
+    later(6 * 3_600_000);
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1", "A2", "A2", "A1"]);
+  });
+
+  it("keeps each site's people apart, and 300 photos at most", async () => {
+    const { issues, fakes } = withPhoto();
+    await issues.avatar(ACME, "A1");
+    await issues.avatar(BETA, "A1");
+    expect(fakes[BETA]!.avatarAsks).toEqual(["A1"]);
+    for (let i = 0; i < 300; i++) await issues.avatar(ACME, `P${i}`);
+    await issues.avatar(ACME, "A1");
+    expect(fakes[ACME]!.avatarAsks.filter((id) => id === "A1")).toHaveLength(2);
+  });
+
+  it("does not remember a failure, and a photo's rate limit holds no site", async () => {
+    const { issues, fakes } = withPhoto();
+    const avatar = fakes[ACME]!.avatar;
+    fakes[ACME]!.avatar = () => Promise.reject(new JiraRateLimitError("slow", 60_000));
+    await expect(issues.avatar(ACME, "A1")).rejects.toBeInstanceOf(JiraRateLimitError);
+    fakes[ACME]!.avatar = avatar;
+    expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1"]);
+  });
+
+  it("fetches a person once for asks at the same time, and four people at most at once", async () => {
+    const { issues, fakes } = withPhoto();
+    const opened: string[] = [];
+    const gates = new Map<string, () => void>();
+    let running = 0;
+    let most = 0;
+    fakes[ACME]!.avatar = (id: string) => {
+      opened.push(id);
+      running++;
+      most = Math.max(most, running);
+      return new Promise((resolve) => gates.set(id, () => { running--; resolve(id === "A1" ? photo : null); }));
+    };
+    const asks = [issues.avatar(ACME, "A1"), issues.avatar(ACME, "A1"), ...["P1", "P2", "P3", "P4", "P5"].map((id) => issues.avatar(ACME, id))];
+    await vi.waitFor(() => expect(opened).toHaveLength(4));
+    expect(opened).toEqual(["A1", "P1", "P2", "P3"]);
+    for (const id of ["A1", "P1", "P2", "P3"]) gates.get(id)!();
+    await vi.waitFor(() => expect(opened).toHaveLength(6));
+    for (const id of ["P4", "P5"]) gates.get(id)!();
+    const got = await Promise.all(asks);
+    expect(got[0]).toEqual(photo);
+    expect(got[1]).toEqual(photo);
+    expect(most).toBe(4);
+  });
+
+  it("refuses a site that is not configured", async () => {
+    await expect(withPhoto().issues.avatar("gone.atlassian.net", "A1")).rejects.toBeInstanceOf(UnknownSiteError);
   });
 });

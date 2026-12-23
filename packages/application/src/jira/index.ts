@@ -1,3 +1,4 @@
+export * from "./jira-activity.ts";
 export * from "./jira-intake.ts";
 export * from "./jira-issues.ts";
 export * from "./jira-mapping.ts";

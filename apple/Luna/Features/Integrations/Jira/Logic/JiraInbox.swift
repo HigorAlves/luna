@@ -1,9 +1,9 @@
 import Foundation
 
 // MARK: - JiraInbox
-// Jira, the window's fourth mode: your issues by status, what the intake
-// would take in, the tickets that carry an issue and the ones whose sync is
-// blocked. Every rule here is pure: what Jira's reads left, the board and a
+// Jira, the window's fourth mode, in the six views of the study: what needs
+// you, what changed, your issues, what the intake would take in, the issues
+// on the board and the ones due this week. Every rule here is pure: what Jira's reads left, the board and a
 // project's settings go in; the views, sections, counts and words come out.
 // Nothing is fetched or written from this file.
 
@@ -11,20 +11,28 @@ import Foundation
 /// looked up by its key.
 enum JiraView: Hashable, Sendable {
     case assigned, intake, linked, dueThisWeek
+    /// Every open row the window knows; `JiraStory` says which wait on you.
+    case needs
+    /// Every open row the window knows; its views order them.
+    case changed
     /// A Jira project's issues, by its key: PLAT.
     /// `site` nil: the only one, or every site that has it.
     case project(String, site: String? = nil)
     /// An issue looked up by its key from the search, or just made.
     case found
 
-    /// The sidebar's views, in its order.
+    /// The four lists the counts and `JiraWindow.show(key:)` read.
     static let sidebar: [JiraView] = [.assigned, .intake, .linked, .dueThisWeek]
+    /// The six views of the study, in its order.
+    static let shown: [JiraView] = [.needs, .changed, .assigned, .intake, .linked, .dueThisWeek]
 
     var label: String {
         switch self {
+        case .needs: "Needs you"
+        case .changed: "What changed"
         case .assigned: "Assigned to me"
-        case .intake: "New from intake"
-        case .linked: "Linked to tickets"
+        case .intake: "From intake"
+        case .linked: "On the board"
         case .dueThisWeek: "Due this week"
         case .project(let key, _): key
         case .found: "Found"
@@ -34,6 +42,8 @@ enum JiraView: Hashable, Sendable {
     /// An SF Symbol, as the study's glyphs read.
     var symbol: String {
         switch self {
+        case .needs: "bell"
+        case .changed: "waveform.path.ecg"
         case .assigned: "person"
         case .intake: "tray"
         case .linked: "link"
@@ -255,6 +265,8 @@ enum JiraInbox {
         }
         let mine = unique(inputs.assigned + inputs.doneThisWeek)
         switch view {
+        case .needs, .changed:
+            return unique(mine + linkedIssues { _ in true } + intake).map(row)
         case .assigned:
             return mine.map(row)
         case .intake:
@@ -339,15 +351,6 @@ enum JiraInbox {
         }
     }
 
-    /// "7 open · 5 on the board · by status": the open rows, how many of
-    /// them a ticket carries, and how they're grouped; "8 open on 2 sites" where sites meet.
-    static func subtitle(_ sections: [JiraSection]) -> String {
-        let open = sections.filter { $0.kind != .done }.flatMap(\.rows)
-        let onBoard = open.filter { $0.ticket != nil }.count
-        let sites = Set(open.compactMap(\.issue.site)).count
-        return "\(open.count) open\(sites > 1 ? " on \(sites) sites" : "") · \(onBoard) on the board · by status"
-    }
-
     // MARK: Due
 
     /// Whole days from today to the due day, both in the account's zone; nil
@@ -426,35 +429,6 @@ enum JiraInbox {
 
     /// The stages a ticket goes through in order; a run's two states are not steps.
     static let steps: [JiraStage] = [.triage, .approved, .build, .verify, .evidence, .ship, .done]
-
-    /// What makes a ticket enter each stage, for the pending line.
-    static func trigger(_ stage: JiraStage) -> String {
-        switch stage {
-        case .intake: "when it lands"
-        case .triage: "when Triage starts"
-        case .approved: "when the plan is approved"
-        case .build: "when the build starts"
-        case .verify: "when the work is verified"
-        case .evidence: "when the evidence is in"
-        case .ship: "when the PR opens"
-        case .done: "when the PR merges"
-        case .waiting: "when it waits on you"
-        case .blocked: "when its run is blocked"
-        }
-    }
-
-    /// The next move the mapping will make: "Done → Done, when the PR
-    /// merges". The first stage after the ticket's that moves the issue to a
-    /// status other than the one it is in; nil when none is left.
-    static func nextStep(stage: BoardStage, issueStatus: String?, settings: JiraProjectSettings) -> String? {
-        guard settings.isLinked, let at = steps.firstIndex(of: JiraStage(stage)) ?? (stage == .intake ? -1 : nil) else { return nil }
-        for s in steps.dropFirst(at + 1) {
-            guard let status = settings.status(for: s) else { continue }
-            if let current = issueStatus, current.caseInsensitiveCompare(status) == .orderedSame { continue }
-            return "\(s.name) → \(status), \(trigger(s))"
-        }
-        return nil
-    }
 
     /// The branch the ticket works on, or the one its project's pattern names for the issue.
     static func branch(ticket: BoardTask?, issue: JiraIssue, settings: JiraProjectSettings) -> String? {

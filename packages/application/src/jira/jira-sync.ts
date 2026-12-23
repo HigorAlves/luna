@@ -187,7 +187,9 @@ export class JiraSync {
       const refused = event.payload.secret === true || carriesSecret(raw);
       // Onto the issue the card came from: its source's key, never a manual link that names another one.
       const from = task.source?.kind === "jira" ? this.options.sites.forSource(task.source) : null;
-      if (policy.comments !== "none" && task.source?.kind === "jira" && from && body && !refused) await this.comment(from.pass([loop]).guard(from.jira), { key: task.source.key }, body);
+      if (policy.comments !== "none" && task.source?.kind === "jira" && from && body && !refused && (await this.comment(from.pass([loop]).guard(from.jira), { key: task.source.key }, body))) {
+        await this.options.pipeline.record(task.id, "jira.commented", { kind: "reply" });
+      }
       return;
     }
 
@@ -203,7 +205,9 @@ export class JiraSync {
 
     if (event.kind === "sla.reminder") {
       // One line per gate entry (the tick records one); only for a repo that asked for gate comments.
-      if (policy.comments === "gates") await this.comment(jira, link, `Reminder: waiting at ${String(event.payload.gate)} since ${(task.stateSince ?? task.createdAt).toISOString()}.`);
+      if (policy.comments === "gates" && (await this.comment(jira, link, `Reminder: waiting at ${String(event.payload.gate)} since ${(task.stateSince ?? task.createdAt).toISOString()}.`))) {
+        await this.options.pipeline.record(task.id, "jira.commented", { kind: "reminder", gate: event.payload.gate });
+      }
       return;
     }
 
@@ -222,11 +226,21 @@ export class JiraSync {
     const from = event.payload.from as TaskState;
     if (policy.comments !== "none") {
       // An intake import was already told "Picked up" by JiraIntake when the ticket was made.
-      if (from === "draft" && event.payload.event === "start" && task.source?.kind !== "jira") await this.comment(jira, link, `Picked up as task #${task.id.slice(0, 8)} on the Luna board.`);
-      else if (to === "closed") await this.comment(jira, link, await this.closing(task));
-      else if (to === "archived") await this.comment(jira, link, archivedNotice(event.payload.archiveReason));
+      // The record says what was sent, so the feed can word it: only an answered comment is recorded.
+      const said = async (text: string, payload: Record<string, unknown>) => {
+        if (await this.comment(jira, link, text)) await this.options.pipeline.record(task.id, "jira.commented", payload);
+      };
+      if (from === "draft" && event.payload.event === "start" && task.source?.kind !== "jira") await said(`Picked up as task #${task.id.slice(0, 8)} on the Luna board.`, { kind: "picked_up" });
+      else if (to === "closed") await said(await this.closing(task), { kind: "closed" });
+      else if (to === "archived") await said(archivedNotice(event.payload.archiveReason), { kind: "archived", reason: event.payload.archiveReason ?? null });
       else if (policy.comments === "gates" && needsYou(to, from, event.payload.gate === true)) {
-        await this.comment(jira, link, to === "escalated" ? `Escalated: ${safe(String(event.payload.reason ?? "see the board"))}.` : `Needs you: ${ASKS[to] ?? to}.`);
+        if (to === "escalated") {
+          const reason = safe(String(event.payload.reason ?? "see the board"));
+          await said(`Escalated: ${reason}.`, { kind: "escalated", reason });
+        } else {
+          const ask = ASKS[to] ?? to;
+          await said(`Needs you: ${ask}.`, { kind: "needs_you", ask });
+        }
       }
     }
     const wanted = policy.on[to];
@@ -321,7 +335,7 @@ export class JiraSync {
       await jira.transition(link.key, match.id, names.length > 0 ? values : undefined);
       // The move is made: it is kept even when the pass has ended since. The link is stored before the event is recorded, so whoever reacts to the event reads what it says.
       await this.setLink(task, { ...link, status: match.to.name, syncedAt: this.now().toISOString(), blocked: null });
-      await pipeline.record(task.id, "jira.transitioned", { from: current, to: match.to.name, ...(names.length > 0 ? { fields: names } : {}) });
+      await pipeline.record(task.id, "jira.transitioned", { from: current, to: match.to.name, by: "machine", ...(names.length > 0 ? { fields: names } : {}) });
     } catch (error) {
       // Stopped, not refused: the link is not marked blocked for it.
       if (isFenced(error)) throw error;

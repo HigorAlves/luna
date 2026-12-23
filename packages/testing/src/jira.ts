@@ -20,6 +20,8 @@ export interface FakeJiraOptions {
   projects?: JiraProject[];
   fields?: JiraField[];
   issueTypes?: JiraIssueType[];
+  /** Photos by account id. */
+  avatars?: Record<string, { bytes: Uint8Array; contentType: string }>;
   me?: { accountId: string; displayName: string; email: string | null; timeZone: string | null };
 }
 
@@ -34,6 +36,8 @@ export interface FakeJira extends Jira {
   /** The next search answers these keys (then every issue). */
   searchHits: string[] | null;
   nextKey: number;
+  /** The account ids `avatar()` was asked for. */
+  avatarAsks: string[];
 }
 
 export const SITE = "https://acme.atlassian.net";
@@ -76,6 +80,7 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     searches: [],
     searchHits: null,
     nextKey: 500,
+    avatarAsks: [],
     async me() {
       fail("me");
       return options.me ?? { accountId: "A-ME", displayName: "Higor", email: "me@acme.com", timeZone: "America/Sao_Paulo" };
@@ -135,6 +140,11 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       fail("attachments");
       find(key);
       return (options.attachments?.[key] ?? []).map((f) => ({ id: f.id, name: f.name, mimetype: f.mimetype, size: Buffer.byteLength(f.text) }));
+    },
+    async avatar(accountId) {
+      fail("avatar");
+      fake.avatarAsks.push(accountId);
+      return options.avatars?.[accountId] ?? null;
     },
     async downloadAttachment(id) {
       fail("downloadAttachment");

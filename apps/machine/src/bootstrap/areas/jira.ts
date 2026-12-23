@@ -1,14 +1,14 @@
 // The Jira area (RFC 0015): what `main.ts` wires for Jira, as one factory. Deps in; the routes, the loops and the parts other areas
 // take (the sites, the mapping, the sync) out. The loops run on timers and do nothing while `settings/jira` is off; JiraSync goes by
 // `settings/tickets`. A credential or a setting that changes takes effect at the next read, with no restart.
-import type { JiraProblemCode, JiraSettings, TaskState } from "@hardness/contracts";
+import type { JiraActivityItem, JiraProblemCode, JiraSettings, TaskState } from "@hardness/contracts";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 
 import type { Fence } from "@hardness/application/ops";
 import { JiraTickets } from "@hardness/adapters/tickets";
 import { createJira } from "@hardness/adapters/jira";
 import { jiraIssuesRoutes } from "@hardness/adapters/http";
-import { type Jira, noTokenJira } from "@hardness/application/jira";
+import { type Jira, JiraActivity, type JiraActivityStore, noTokenJira } from "@hardness/application/jira";
 import { JiraIntake, type JiraIntakeOptions } from "@hardness/application/jira";
 import { JiraIssues, type JiraIssuesOptions } from "@hardness/application/jira";
 import { JiraMapping } from "@hardness/application/jira";
@@ -54,7 +54,11 @@ export interface JiraAreaDeps {
     task(task: TaskRow): void;
     /** `jira.changed`. */
     changed(site: string): void;
+    /** What the activity feed worded, as `jira.activity`. */
+    activity?(items: JiraActivityItem[]): void;
   };
+  /** The machine's records of Jira. Absent: no activity, no routes for it. */
+  activity?: JiraActivityStore;
   intake: Pick<JiraIntakeOptions, "triager" | "classifier" | "tickets" | "questionnaires">;
   /** The Ticket Machine's events on each linked issue. */
   ticketEvents?: JiraWatchOptions["tickets"];
@@ -74,6 +78,8 @@ export interface JiraArea {
   mapping: JiraMapping;
   tasks: JiraTasks;
   issues: JiraIssues;
+  /** Null without a store. */
+  activity: JiraActivity | null;
   sync: JiraSync;
   locks: KeyedLock;
   /** What `values` of `settings/jira` may hold, and how a PATCH is laid over it: for `settings.define("jira", …)`, before the API serves. */
@@ -103,11 +109,25 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
   const now = deps.now ? { now: deps.now } : {};
   const enabled = (): boolean => deps.settings.jira().enabled;
   const values = (): JiraSettings => deps.settings.jira().values;
+  const activity = deps.activity ? new JiraActivity({ store: deps.activity, ...(deps.publish.activity ? { publish: deps.publish.activity } : {}), ...now }) : null;
+  // A site's problem is also an outcome of the site, for the feed. `sites` is read when a call has said it, never before.
+  const noted: NonNullable<JiraAreaDeps["noted"]> = (id, what) => {
+    deps.noted?.(id, what);
+    if (!activity || "identity" in what) return;
+    const site = sites.list().find((s) => s.credentialId === id);
+    if (!site) return;
+    const { problem } = what;
+    void activity.note(
+      problem
+        ? { site: site.site, key: null, kind: "site.failed", payload: { code: problem.code, message: problem.message, backoffUntil: site.backoffUntil?.toISOString() ?? null } }
+        : { site: site.site, key: null, kind: "site.back", payload: {} },
+    );
+  };
   const sites = new JiraSites({
     credentials: deps.credentials,
     connect: deps.connect ?? ((c) => createJira({ site: `https://${siteHost(c.site)}`, email: c.email, token: c.token, cloudId: c.cloudId })),
     onChanged: deps.publish.changed,
-    ...(deps.noted ? { noted: deps.noted } : {}),
+    ...(deps.noted || activity ? { noted } : {}),
     ...now,
   });
   const mapping = new JiraMapping({ sites, settings: values, repoOf: deps.repos.repoOf, checkouts: deps.repos.checkouts, policies: deps.policies });
@@ -118,7 +138,7 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
   const watch = new JiraWatch({ pipeline, sites, enabled, intervalMs: WATCH_EVERY_MS, publish: deps.publish.task, retryBlocked: (task) => sync.retry(task), ...(deps.ticketEvents ? { tickets: deps.ticketEvents } : {}), ...now });
   // The projects whose settings ask for a Jira intake.
   const intakeRepos = async () => intakeCandidates(await deps.repos.checkouts(), async (repoPath) => (await mapping.for(repoPath)).jira?.intake ?? null, deps.repos.active);
-  const intake = new JiraIntake({ ...deps.intake, pipeline, sites, mapping, enabled, locks, repos: intakeRepos, ...now });
+  const intake = new JiraIntake({ ...deps.intake, ...(activity ? { outcomes: activity } : {}), pipeline, sites, mapping, enabled, locks, repos: intakeRepos, ...now });
   const tasks = new JiraTasks({ sites, pipeline, mapping, locks, ...now });
   const issues = new JiraIssues({
     sites,
@@ -133,12 +153,13 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
     ...(deps.intake.tickets ? { tickets: deps.intake.tickets } : {}),
     publishChanged: deps.publish.changed,
     publish: deps.publish.task,
+    ...(activity ? { activity, intakeOf: (repoPath: string) => intake.polled(repoPath) } : {}),
     ...now,
   });
   const client = (site?: string | null): Jira => sites.resolve(site).jira;
 
   return {
-    routes: [jiraIssuesRoutes({ issues, sends: deps.sends })],
+    routes: [jiraIssuesRoutes({ issues, sends: deps.sends, ...(activity ? { activity } : {}) })],
     loops: [
       { name: "jira watch", gate: "jira", start: () => watch.start(), stop: () => watch.stop(), settled: () => watch.settled(), fence: watch.fence },
       { name: "jira intake", gate: "jira", start: () => intake.start(), stop: () => intake.stop(), settled: () => intake.settled(), fence: intake.fence },
@@ -148,12 +169,17 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
     mapping,
     tasks,
     issues,
+    activity,
     sync,
     locks,
     settingsValues: jiraValues,
     credentialsChanged: () => void sites.list(),
     capability: () => ({ id: "jira", enabled: enabled(), sites: sites.list().map((s) => s.site) }),
-    onEvent: (event) => void sync.handle(event),
+    onEvent: (event) => {
+      void sync.handle(event);
+      // An activity item names an event as `e<row id>`; the event row has the bare id.
+      if (activity && event.kind.startsWith("jira.")) void activity.announce(`e${event.id}`);
+    },
     siteNames: () => sites.list().map((s) => s.site),
     ticketsPort: (site) => new JiraTickets(client(site)),
     client,

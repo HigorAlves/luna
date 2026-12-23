@@ -25,7 +25,7 @@ public struct TicketCard: Decodable, Equatable, Sendable {
 
     /// The linked Jira issue as the machine last saw it.
     public struct Jira: Decodable, Equatable, Sendable {
-        public struct Blocked: Decodable, Equatable, Sendable { public let wanted: String; public let current: String?; public let why: String }
+        public struct Blocked: Decodable, Equatable, Sendable { public let wanted: String; public let current: String?; public let why: String; public let at: String? }
         public let key: String
         public let url: String?
         public let site: String?
@@ -34,6 +34,7 @@ public struct TicketCard: Decodable, Equatable, Sendable {
         public let priority: String?
         public let dueAt: String?
         public let blocked: Blocked?
+        public let syncedAt: String?
     }
 
     /// The machine's clocks; each is missing while its condition doesn't hold.

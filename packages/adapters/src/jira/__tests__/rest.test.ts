@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { JiraAuthError, JiraError, JiraFieldsError, JiraForbiddenError, JiraNotFoundError, JiraRateLimitError, jiraWhy } from "@hardness/application/jira";
-import { createJira } from "../rest.ts";
+import { createJira, photoHostAllowed } from "../rest.ts";
 
 interface Call {
   url: string;
@@ -54,7 +54,7 @@ describe("createJira", () => {
   it("reads an issue with basic auth and the fields the machine needs, description and comments as markdown", async () => {
     const { jira, calls } = wire({ json: issueJson });
     const issue = await jira.issue("PLAT-123");
-    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-123?fields=*all&expand=names");
+    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-123?fields=*all&expand=names%2Cchangelog");
     expect(calls[0]!.headers.Authorization).toBe(`Basic ${Buffer.from("me@acme.com:tok").toString("base64")}`);
     expect(issue).toEqual({
       key: "PLAT-123",
@@ -79,7 +79,43 @@ describe("createJira", () => {
     const { jira, calls } = wire({ json: issueJson });
     await jira.issue("PLAT-123");
     const query = new URL(calls[0]!.url).searchParams;
-    expect([query.get("fields"), query.get("expand")]).toEqual(["*all", "names"]);
+    expect([query.get("fields"), query.get("expand")]).toEqual(["*all", "names,changelog"]);
+  });
+
+  it("reads an issue's history oldest first, one change per history with all its items", async () => {
+    const histories = [
+      { created: "2026-10-29T10:00:00.000+0000", author: { accountId: "A1", displayName: "Ana" }, items: [{ field: "status", fromString: "To Do", toString: "In Progress" }, { field: "assignee", fromString: null, toString: "Ana" }] },
+      { created: "2026-10-28T09:00:00.000+0000", items: [{ field: "priority", fromString: "Low", toString: "High" }] },
+    ];
+    const { jira } = wire({ json: { ...issueJson, changelog: { histories } } });
+    const issue = await jira.issue("PLAT-123");
+    expect(issue.changes).toEqual([
+      { at: "2026-10-28T09:00:00.000+0000", author: "someone", authorId: null, items: [{ field: "priority", from: "Low", to: "High" }] },
+      {
+        at: "2026-10-29T10:00:00.000+0000",
+        author: "Ana",
+        authorId: "A1",
+        items: [
+          { field: "status", from: "To Do", to: "In Progress" },
+          { field: "assignee", from: null, to: "Ana" },
+        ],
+      },
+    ]);
+  });
+
+  it("gives no changes when the answer has no changelog, and for a search's rows", async () => {
+    const one = wire({ json: issueJson });
+    expect("changes" in (await one.jira.issue("PLAT-123"))).toBe(false);
+    const many = wire({ json: { issues: [issueJson] } });
+    const page = await many.jira.search("project = PLAT");
+    expect("changes" in page.issues[0]!).toBe(false);
+  });
+
+  it("counts the comments from comment.total, not from the comments it holds", async () => {
+    const { jira } = wire({ json: { ...issueJson, fields: { ...issueJson.fields, comment: { ...issueJson.fields.comment, total: 12 } } } });
+    const issue = await jira.issue("PLAT-123");
+    expect(issue.commentCount).toBe(12);
+    expect(issue.comments).toHaveLength(1);
   });
 
   it("adds each rich-text custom field that holds text to the description, under its name", async () => {
@@ -360,5 +396,78 @@ describe("createJira", () => {
     expect((error as Error).message).toContain("secret plan");
     expect(jiraWhy(error)).toBe("Jira answered 400");
     expect(jiraWhy(new Error("secret plan"))).toBe("Error");
+  });
+});
+
+describe("avatar", () => {
+  const SITE_HOST = "acme.atlassian.net";
+  const user = (url: string | null) => ({ accountId: "A1", avatarUrls: url === null ? {} : { "48x48": url, "24x24": "https://other.example/small.png" } });
+  type Reply = { status?: number; headers?: Record<string, string>; json?: unknown; body?: Uint8Array };
+  /** The first answer is Jira's user lookup; every later one is a photo fetch, recorded with its Authorization header. */
+  function photos(lookup: Reply, ...fetched: Reply[]) {
+    const calls: Array<{ url: string; auth: string | undefined; redirect: string | undefined }> = [];
+    const queue = [lookup, ...fetched];
+    const fetchFake = (async (url: string, init: { headers?: Record<string, string>; redirect?: string }) => {
+      calls.push({ url, auth: init.headers?.Authorization, redirect: init.redirect });
+      const r = queue.shift() ?? { status: 500 };
+      const body = r.json === undefined ? (r.body ?? new Uint8Array()) : JSON.stringify(r.json);
+      return new Response(body as BodyInit, { status: r.status ?? 200, headers: r.headers ?? {} });
+    }) as unknown as typeof fetch;
+    return { jira: createJira({ site: `https://${SITE_HOST}`, email: "me@acme.com", token: "tok", fetch: fetchFake, sleep: async () => {} }), calls };
+  }
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const image = (type = "image/png", body = png): Reply => ({ headers: { "content-type": type }, body });
+  const AUTH = `Basic ${Buffer.from("me@acme.com:tok").toString("base64")}`;
+
+  it("asks for the person and reads the 48 px photo, with the site's auth on the site's own host", async () => {
+    const { jira, calls } = photos({ json: user(`https://${SITE_HOST}/photo/A1`) }, image());
+    expect(await jira.avatar("A1")).toEqual({ bytes: png, contentType: "image/png" });
+    expect(calls[0]!.url).toBe(`https://${SITE_HOST}/rest/api/3/user?accountId=A1`);
+    expect(calls[1]).toMatchObject({ url: `https://${SITE_HOST}/photo/A1`, auth: AUTH });
+  });
+
+  it("sends no auth to another host, and none after a redirect", async () => {
+    const { jira, calls } = photos({ json: user("https://secure.gravatar.com/a.png") }, image("image/jpeg; charset=x"));
+    expect((await jira.avatar("A1"))?.contentType).toBe("image/jpeg");
+    expect(calls[1]!.auth).toBeUndefined();
+    const hop = photos({ json: user(`https://${SITE_HOST}/photo/A1`) }, { status: 302, headers: { location: "https://cdn.example/a.webp" } }, image("image/webp"));
+    expect((await hop.jira.avatar("A1"))?.contentType).toBe("image/webp");
+    expect(hop.calls[2]).toMatchObject({ url: "https://cdn.example/a.webp", auth: undefined });
+    const down = photos({ json: user(`https://${SITE_HOST}/p`) }, { status: 302, headers: { location: "http://cdn.example/a.png" } });
+    expect(await down.jira.avatar("A1")).toBeNull();
+  });
+
+  it("tells a photo it could not read from a person with none, so the first is asked again", async () => {
+    const down = photos({ json: user("https://cdn.example.com/a.png") }, { status: 503 });
+    await expect(down.jira.avatar("A1")).rejects.toBeInstanceOf(JiraError);
+    const busy = photos({ json: user("https://cdn.example.com/a.png") }, { status: 429 });
+    await expect(busy.jira.avatar("A1")).rejects.toBeInstanceOf(JiraError);
+    const gone = photos({ json: user("https://cdn.example.com/a.png") }, { status: 404 });
+    expect(await gone.jira.avatar("A1")).toBeNull();
+  });
+
+  it("never fetches a photo, or follows its redirect, to an address or a name inside the network", async () => {
+    for (const host of ["localhost", "127.0.0.1", "10.0.0.5", "[::1]", "printer.local", "db.internal", "intranet"]) expect(photoHostAllowed(host)).toBe(false);
+    for (const host of ["avatar-management--avatars.us-west-2.prod.public.atl-paas.net", "secure.gravatar.com"]) expect(photoHostAllowed(host)).toBe(true);
+    const { jira, calls } = photos({ json: user("https://cdn.example.com/a.png") }, { status: 302, headers: { location: "https://169.254.169.254/latest" } });
+    expect(await jira.avatar("A1")).toBeNull();
+    expect(calls.map((c) => c.url)).toEqual([expect.stringContaining("/user?accountId=A1"), "https://cdn.example.com/a.png"]);
+  });
+
+  it("refuses http, SVG, other types, a body over 256 KB and a photo that is not there", async () => {
+    const http = photos({ json: user("http://secure.gravatar.com/a.png") });
+    expect(await http.jira.avatar("A1")).toBeNull();
+    expect(http.calls).toHaveLength(1);
+    for (const type of ["image/svg+xml", "text/html", "application/octet-stream"]) expect(await photos({ json: user("https://c.example/a") }, image(type)).jira.avatar("A1"), type).toBeNull();
+    expect(await photos({ json: user("https://c.example/a") }, image("image/png", new Uint8Array(256 * 1024 + 1))).jira.avatar("A1")).toBeNull();
+    expect((await photos({ json: user("https://c.example/a") }, image("image/png", new Uint8Array(256 * 1024))).jira.avatar("A1"))?.bytes).toHaveLength(256 * 1024);
+    expect(await photos({ json: user("https://c.example/a") }, { status: 404 }).jira.avatar("A1")).toBeNull();
+    expect(await photos({ json: user(null) }).jira.avatar("A1")).toBeNull();
+  });
+
+  it("answers null for a person Jira does not know, and maps the site's errors as every call does", async () => {
+    expect(await photos({ status: 404, json: { errorMessages: ["no user"] } }).jira.avatar("A1")).toBeNull();
+    await expect(photos({ status: 401, json: {} }).jira.avatar("A1")).rejects.toBeInstanceOf(JiraAuthError);
+    await expect(photos({ json: user(`https://${SITE_HOST}/p`) }, { status: 401 }).jira.avatar("A1")).rejects.toBeInstanceOf(JiraAuthError);
   });
 });

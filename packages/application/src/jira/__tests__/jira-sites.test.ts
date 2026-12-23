@@ -153,6 +153,21 @@ describe("JiraSites", () => {
     expect(sites.statuses()[0]!.problem).toBeNull();
   });
 
+  it("never takes a person's photo for the site's health: its failure holds nothing, and its answer clears nothing", async () => {
+    const acme = fakeJira({ site: `https://${ACME}`, failing: { avatar: new JiraRateLimitError("slow", 60_000) } });
+    const beta = fakeJira({ site: `https://${BETA}`, failing: { avatar: new JiraError("GET avatar: fetch failed"), issue: new JiraError("GET issue: fetch failed") } });
+    const { sites, noted } = wire(undefined, { [ACME]: acme, [BETA]: beta });
+    await sites.resolve(ACME).jira.avatar("A1").catch(() => {});
+    expect(sites.statuses()[0]!.problem).toBeNull();
+    expect(sites.resolve(ACME).ready()).toBe(true);
+    await sites.resolve(BETA).jira.issue("B-1").catch(() => {});
+    expect(sites.statuses()[1]!.problem).toMatchObject({ code: "unreachable" });
+    beta.avatar = async () => null;
+    await sites.resolve(BETA).jira.avatar("B1");
+    expect(sites.statuses()[1]!.problem).toMatchObject({ code: "unreachable" });
+    expect(noted.filter(([, what]) => JSON.stringify(what).includes("rate_limited"))).toEqual([]);
+  });
+
   it("asks who it is once per credential", async () => {
     const jira = fakeJira({ site: `https://${ACME}` });
     let asked = 0;

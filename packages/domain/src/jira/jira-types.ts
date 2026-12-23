@@ -12,6 +12,14 @@ export interface JiraComment {
   created: string;
 }
 
+/** One entry of Jira's own history of an issue (`expand=changelog`): who changed which fields, when. */
+export interface JiraChange {
+  at: string;
+  author: string;
+  authorId: string | null;
+  items: Array<{ field: string; from: string | null; to: string | null }>;
+}
+
 /** An issue as the machine reads it; `description` and the comments are markdown. */
 export interface JiraIssue {
   key: string;
@@ -35,6 +43,10 @@ export interface JiraIssue {
   /** Its components' names. */
   components?: string[];
   comments: JiraComment[];
+  /** How many comments Jira says it has (`comment.total`); absent when the adapter did not read it. */
+  commentCount?: number;
+  /** Its history, oldest first, from a read with `expand=changelog`; absent on a search's rows. */
+  changes?: JiraChange[];
 }
 
 /** A field of a transition's screen, of an issue type's create form, or of the site. */

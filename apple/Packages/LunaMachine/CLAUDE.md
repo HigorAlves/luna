@@ -27,6 +27,7 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `MachineClient+Tickets.swift`
 - `MachineClient.swift`
 - `MachineEndpoint.swift`
+- `MachineJiraActivity.swift` — Jira's activity, a row's facts, an issue's history: the wire types
 - `MachineError.swift`
 - `MachinePath.swift`
 - `MachineRefusal.swift`

@@ -3490,6 +3490,27 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "jira.activity"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraActivityItem"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "task.shipped"
                 ]
               },
@@ -9532,6 +9553,112 @@
           "title",
           "url",
           "at"
+        ]
+      },
+      "JiraActivityItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "moved",
+              "move_refused",
+              "reached",
+              "commented",
+              "linked",
+              "unlinked",
+              "imported",
+              "intake_took",
+              "intake_brief",
+              "intake_declined",
+              "intake_held",
+              "intake_compliance",
+              "intake_drafted",
+              "site_failed",
+              "site_back"
+            ]
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "machine",
+              "person",
+              "jira",
+              "intake",
+              "site"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "short": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "warn",
+              "bad"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "site",
+          "key",
+          "taskId",
+          "kind",
+          "by",
+          "text",
+          "short",
+          "strong",
+          "detail",
+          "quote",
+          "tone"
         ]
       },
       "TaskShipped": {
@@ -16989,6 +17116,21 @@
             "items": {
               "$ref": "#/components/schemas/JiraItemAction"
             }
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/JiraRowTicket"
+          },
+          "lastEvent": {
+            "$ref": "#/components/schemas/JiraRowEvent"
+          },
+          "commentCount": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastComment": {
+            "$ref": "#/components/schemas/JiraRowComment"
           }
         },
         "required": [
@@ -17043,6 +17185,202 @@
           "allowed",
           "reason",
           "confirm"
+        ]
+      },
+      "JiraRowTicket": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "setup",
+              "awaiting_setup",
+              "triage",
+              "awaiting_answers",
+              "awaiting_approval",
+              "test_design",
+              "awaiting_test_check",
+              "implementing",
+              "escalated",
+              "paused_rate_limit",
+              "verifying",
+              "e2e",
+              "awaiting_design",
+              "delivering",
+              "ci_watch",
+              "evidence",
+              "awaiting_ship",
+              "shipping",
+              "reviewing_memory",
+              "closed",
+              "archived",
+              "reviewing",
+              "addressing",
+              "pr_watch",
+              "in_session"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "Intake",
+              "Triage",
+              "Plan",
+              "Build",
+              "Verify",
+              "Evidence",
+              "Ship",
+              "Done"
+            ]
+          },
+          "blocked": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "wanted": {
+                "type": "string"
+              },
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "why": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "wanted",
+              "current",
+              "why",
+              "at"
+            ]
+          },
+          "syncedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "stage",
+          "blocked",
+          "syncedAt"
+        ]
+      },
+      "JiraRowEvent": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "moved",
+              "move_refused",
+              "reached",
+              "commented",
+              "linked",
+              "unlinked",
+              "imported",
+              "intake_took",
+              "intake_brief",
+              "intake_declined",
+              "intake_held",
+              "intake_compliance",
+              "intake_drafted",
+              "site_failed",
+              "site_back"
+            ]
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "machine",
+              "person",
+              "jira",
+              "intake",
+              "site"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "warn",
+              "bad"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "by",
+          "text",
+          "strong",
+          "at",
+          "tone"
+        ]
+      },
+      "JiraRowComment": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "excerpt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "authorId",
+          "at",
+          "mine",
+          "excerpt"
         ]
       },
       "JiraSiteRead": {
@@ -17128,6 +17466,18 @@
                 "items": {
                   "$ref": "#/components/schemas/JiraComment"
                 }
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraHistory"
+                }
+              },
+              "activity": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraActivityItem"
+                }
               }
             },
             "required": [
@@ -17170,6 +17520,57 @@
           "authorId",
           "body",
           "created"
+        ]
+      },
+      "JiraHistory": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "author",
+          "authorId",
+          "field",
+          "from",
+          "to",
+          "text",
+          "strong"
         ]
       },
       "JiraCommentPosted": {
@@ -17662,6 +18063,18 @@
               },
               "everySecs": {
                 "type": "number"
+              },
+              "lastPolledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -17707,6 +18120,34 @@
           "comments",
           "fields",
           "branch"
+        ]
+      },
+      "JiraActivityPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JiraActivityItem"
+            }
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seenAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "cursor",
+          "seenAt"
         ]
       },
       "Inbox": {
@@ -48986,6 +49427,161 @@
         }
       }
     },
+    "/jira/sites/{site}/people/{accountId}/avatar": {
+      "get": {
+        "operationId": "getJiraAvatar",
+        "tags": [
+          "Jira"
+        ],
+        "summary": "A Jira person's photo",
+        "description": "The 48 px photo that the site holds, read by the machine: the client never sends a URL. 404 `no_avatar` when the person has none, or the site is inside a rate limit.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "example": "acme.atlassian.net",
+              "description": "The site's address"
+            },
+            "required": true,
+            "description": "The site's address",
+            "name": "site",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9:_-]{1,128}$",
+              "example": "5b10ac8d82e05b22cc7d4ef5"
+            },
+            "required": true,
+            "name": "accountId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The photo (never SVG)",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many runs: the queue is full, a budget is spent, the engine is rate limited, or GitHub is (`github_rate_limited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model gave no valid answer, or GitHub refused (`github_failed`, `github_unauthorized`, in GitHub's words), or Jira did (`jira_failed`, `jira_unauthorized`, `jira_forbidden`, `jira_unreachable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/jira/mapping": {
       "get": {
         "operationId": "listJiraMappings",
@@ -49001,6 +49597,204 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JiraMapping"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jira/activity": {
+      "get": {
+        "operationId": "listJiraActivity",
+        "tags": [
+          "Jira"
+        ],
+        "summary": "What happened to the issues and the sites",
+        "description": "Newest first, in the machine's words. `limit` is 50 and at most 200. `seenAt` is where the person last looked (`POST /jira/seen`).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "required": false,
+            "name": "site",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The activity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraActivityPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jira/seen": {
+      "post": {
+        "operationId": "markJiraSeen",
+        "tags": [
+          "Jira"
+        ],
+        "summary": "The activity was looked at",
+        "description": "Never moves back, and never past now.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The mark moved"
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

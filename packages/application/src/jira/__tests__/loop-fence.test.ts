@@ -282,10 +282,10 @@ describe("JiraSync", () => {
     await reply("machine");
     expect(wrote).toEqual([]);
     await reply("person");
-    expect(wrote).toEqual(["comment a"]);
+    expect(wrote).toEqual(["comment a", "jira.commented"]);
     options.configured = false;
     await reply("person");
-    expect(wrote).toEqual(["comment a"]);
+    expect(wrote).toEqual(["comment a", "jira.commented"]);
   });
 
   it("writes with the client it read with, though the credential changed in between", async () => {

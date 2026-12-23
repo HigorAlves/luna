@@ -2,25 +2,29 @@ import SwiftUI
 import LunaDesign
 import AppKit
 
-/// Jira's list, as the study draws it: the band (the view's name, "7 open ·
-/// 5 on the board · by status"; Filter, Refresh, New issue), then a section
-/// per status category with its chevron and count, Done folded at the
-/// bottom. The registry's keys (`JiraSurface`) walk the rows and act on the pick
-/// (o i t c n R), All sites and each site's own problem. When Jira can't be read it
-/// says why above what was read; with no machine, one "Connect a Harness" card.
+/// Jira's list, as the study draws it: the band (the view's name, a line of
+/// facts, the grouping, the sync pill, Filter, New issue), then the site
+/// notices and the groups with their rows, or What changed's feed. The
+/// registry's keys (`JiraSurface`) walk the rows and act on the pick. With
+/// no machine, one "Connect a Harness" card.
 struct JiraListView: View {
     var onSearch: () -> Void = {}
     var onOpenTicket: (UUID) -> Void = { _ in }
+    /// The window's inspector, shown or hidden from the band's end as on the board.
+    var inspector: Binding<Bool>? = nil
     @Environment(JiraWindow.self) private var window
     @Environment(JiraStore.self) private var jira
     @Environment(BoardStore.self) private var boardStore
     @Environment(IslandState.self) private var island
     @State private var filtering = false
-    @State private var siting = false
+    @State private var syncing = false
     /// The list is short of room (the machine's, with a site beside each issue).
     @State private var narrow = false
     @State private var keys = KeyDesk()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A row the window gave no story for: the study's quiet line.
+    private static let noStory = JiraRowStory(run: nil, runWords: nil, need: nil, line: JiraLine(text: ""), action: nil, changed: false, importing: false)
 
     var body: some View {
         @Bindable var window = window
@@ -32,7 +36,7 @@ struct JiraListView: View {
             KeyFooter(desk: keys)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 600 } action: { narrow = $0 }
-        .surfaceKeys(keys, source(listed, board: board))
+        .surfaceKeys(keys, source(listed, board: board, now: now))
         .onAppear { window.settle(listed.order) }
         .onChange(of: listed.order) { _, order in window.settle(order) }
         .animation(Motion.fade(reduceMotion), value: window.view)
@@ -51,9 +55,14 @@ struct JiraListView: View {
         }
     }
 
+    /// Nothing was read yet, and a read is under way or not answered: the rows are skeletons.
+    private var firstRead: Bool {
+        jira.lastRead == nil && (jira.reading || jira.state == .checking) && window.view != .found
+    }
+
     private func list(_ listed: JiraWindow.Listed, board: Board, now: Date) -> some View {
         VStack(spacing: 0) {
-            band(listed, board: board)
+            band(listed, board: board, now: now)
             HarnessGate(subject: .init(name: "Jira"), isSetUp: jira.hasMachine()) { issues(listed, now: now) }
         }
     }
@@ -63,13 +72,20 @@ struct JiraListView: View {
             if !jira.isSetUp {
                 JiraNotSetUpCard().padding(.horizontal, 14).padding(.top, 14)
                 Spacer(minLength: 0)
+            } else if window.view == .changed {
+                noticeStack(now).padding(.horizontal, 14)
+                feed(listed, now: now)
             } else {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            machineProblems(now)
-                            ForEach(listed.sections) { s in sectionView(s, now: now) }
-                            if listed.sections.isEmpty { empty(listed) }
+                            noticeStack(now)
+                            if firstRead {
+                                skeletons
+                            } else {
+                                ForEach(listed.groups) { g in groupView(g, listed: listed, now: now) }
+                                if listed.groups.isEmpty { empty() }
+                            }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 4)
                     }
@@ -82,101 +98,123 @@ struct JiraListView: View {
         }
     }
 
-    // MARK: The machine's
+    // MARK: Notices
 
-    /// What can't be read: all of Jira, or one site beside the others.
-    @ViewBuilder private func machineProblems(_ now: Date) -> some View {
-        let reads = jira.machineReads
-        let bad = (reads?.sites ?? []).filter { $0.problem != nil }
-        let ago = jira.lastRead.map { JiraWords.readAgo($0, now: now) }
-        if case .failed(let why) = jira.state {
-            JiraMachineOfflineCard(reason: why, readAgo: ago, opensSettings: window.offline == nil && bad.contains(where: \.isRefused)).padding(.top, 10)
-        } else {
+    private func openJiraSettings() { island.openSettings(at: .machineJira) }
+
+    /// One notice per failing site, or one for all of them.
+    @ViewBuilder private func noticeStack(_ now: Date) -> some View {
+        let notices = JiraHealth.notices(jira.machineReads, state: jira.state, gated: window.gated, counts: openCounts(), now: now)
+        if !notices.isEmpty {
             VStack(spacing: 6) {
-                ForEach(bad) { site in
-                    JiraSiteProblemRow(site: site, readAgo: ago, alone: reads?.sites.count == 1)
-                }
+                ForEach(notices) { n in JiraNoticeView(notice: n, onRenew: openJiraSettings) }
             }
-            .padding(.top, bad.isEmpty ? 0 : 10)
+            .padding(.top, 10)
         }
     }
 
-    private func facts(_ listed: JiraWindow.Listed, board: Board) -> JiraSurface.Facts {
+    /// Open issues by site, for the notices, the sync popover and the sites' words.
+    private func openCounts() -> [String: Int] {
+        jira.assigned.filter { JiraInbox.section(of: $0) != .done }
+            .reduce(into: [:]) { if let site = $1.site { $0[site, default: 0] += 1 } }
+    }
+
+    /// What each site's intake matched at the last read.
+    private func matchedCounts() -> [String: Int] {
+        window.intake.reduce(into: [:]) { if let site = $1.site { $0[site, default: 0] += 1 } }
+    }
+
+    // MARK: Keys
+
+    private func facts(_ listed: JiraWindow.Listed, board: Board, now: Date) -> JiraSurface.Facts {
         let pick = window.pick(in: listed)
         let issue = pick.map { window.issue(for: $0) }
+        let unseen = listed.days.contains { $0.entries.contains { JiraFeed.isNew($0, seenAt: window.seenAt, now: now) } }
         return JiraSurface.Facts(hasPick: pick != nil, hasTicket: pick?.ticket != nil, offline: window.offline,
                                  commentOff: issue?.off["comment"], importOff: issue?.off["import"],
                                  newOff: window.projects(board: board).isEmpty ? "no project is set up for Jira" : nil,
-                                 isReading: window.refreshing || jira.reading)
+                                 isReading: window.refreshing || jira.reading,
+                                 inFeed: window.view == .changed, moveOff: issue?.off["transition"], hasUnseen: unseen)
     }
 
-    private func source(_ listed: JiraWindow.Listed, board: Board) -> KeySource {
-        KeySource([.surface(JiraSurface.self, facts: { facts(listed, board: board) }, run: { action, _ in
-            perform(action, listed)
+    private func source(_ listed: JiraWindow.Listed, board: Board, now: Date) -> KeySource {
+        KeySource([.surface(JiraSurface.self, facts: { facts(listed, board: board, now: now) }, run: { action, _ in
+            perform(action, listed, board: board)
         })])
-    }
-
-    /// All sites · acme 7 · home 1: only where two meet.
-    @ViewBuilder private func siteSegment(_ listed: JiraWindow.Listed) -> some View {
-        if let reads = jira.machineReads, reads.mixes {
-            let names = reads.sites.map(\.site)
-            let pick = Binding(get: { window.site ?? "" }, set: { window.site = $0.isEmpty ? nil : $0 })
-            let count = { (site: String) in listed.rows.filter { $0.issue.site == site && JiraLozenge.of($0.issue.statusCategory) != .done }.count }
-            let segments = [ThemedSegment(id: "", label: "All sites")] + names.map { n in
-                let open = count(n)
-                return ThemedSegment(id: n, label: JiraMachineWords.tag(n, among: names) + (open > 0 ? " \(open)" : ""))
-            }
-            // Where the band is short of room, the same choice as a chip.
-            ViewThatFits(in: .horizontal) {
-                ThemedSegments(segments: segments, selection: pick, raised: true).fixedSize()
-                ComposerChip(open: siting, help: "Which site's issues show", action: { siting.toggle() }) {
-                    Text(segments.first { $0.id == pick.wrappedValue }?.label ?? "All sites")
-                }
-                .popover(isPresented: $siting, arrowEdge: .bottom) {
-                    PopoverList(title: "Site", rows: segments.map { PopoverListRow(id: $0.id, title: $0.label, detail: $0.id.isEmpty ? nil : $0.id) }, chosen: pick.wrappedValue, width: 260,
-                                onPick: { pick.wrappedValue = $0; siting = false }) { EmptyView() }
-                }
-            }
-        }
     }
 
     // MARK: Band
 
-    private func band(_ listed: JiraWindow.Listed, board: Board) -> some View {
+    private func band(_ listed: JiraWindow.Listed, board: Board, now: Date) -> some View {
         let projects = window.projects(board: board)
-        let name: String? = if case .project(let key, _) = window.view { projects.first { $0.key == key }?.name } else { nil }
+        let title: String = if case .project(let key, _) = window.view, let p = projects.first(where: { $0.key == key }) {
+            JiraHealth.projectTitle(key: key, boardProject: p.project)
+        } else {
+            JiraInbox.title(window.view, found: window.found?.key)
+        }
+        let state: JiraBandState = window.gated ? .offline : !jira.isSetUp ? .notConnected
+            : firstRead ? .firstRead(sites: jira.machineReads?.sites.count ?? 0) : .live
+        let live = state == .live
         return WindowBand {
             VStack(alignment: .leading, spacing: 1) {
-                Text(JiraInbox.title(window.view, projectName: name, found: window.found?.key)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(jira.isSetUp ? JiraInbox.subtitle(listed.sections) : "Not connected").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(JiraHealth.band(window.view, listed.band, state: state, now: now)).font(.system(size: 11)).foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .layoutPriority(-1)
             Spacer(minLength: 8)
-            siteSegment(listed)
+            if live, listed.offersGrouping { groupingSegments(listed) }
+            if jira.isSetUp { syncPill() }
             ComposerChip(open: filtering, help: "Show one Jira project's issues", chevron: false, action: { filtering.toggle() }) {
                 bandLabel(window.project ?? "Filter", symbol: "line.3.horizontal.decrease")
             }
-            .disabled(!jira.isSetUp)
-            .popover(isPresented: $filtering, arrowEdge: .bottom) {
-                let keys = Self.projectKeys(listed.rows)
-                PopoverList(title: "Jira project", rows: [PopoverListRow(id: "", title: "Every project", detail: "\(listed.rows.count) here")]
-                            + keys.map { k in PopoverListRow(id: k, title: projects.first { $0.key == k }.map { "\(k) · \($0.name)" } ?? k,
-                                                              detail: "\(listed.rows.filter { $0.issue.projectKey == k }.count) here") },
-                            chosen: window.project ?? "", width: 260,
-                            onPick: { id in window.project = id.isEmpty ? nil : id; filtering = false }) { EmptyView() }
-            }
-            ComposerChip(open: window.refreshing, help: "Read Jira again (R)", chevron: false, action: { Task { await window.refresh() } }) {
-                bandLabel(window.refreshing || jira.reading ? "Reading…" : "Refresh", symbol: "arrow.triangle.2.circlepath")
-            }
-            .disabled(window.refreshing || !jira.isSetUp)
+            .disabled(!live)
+            .popover(isPresented: $filtering, arrowEdge: .bottom) { filterList(listed, projects: projects) }
             Button { window.creating = true } label: {
                 Label("New issue", systemImage: "plus").labelStyle(.titleAndIcon)
             }
             .buttonStyle(InspectorButtonStyle(tone: .primary, height: 26))
-            .disabled(!jira.isSetUp || projects.isEmpty || window.offline != nil)
+            .disabled(!live || projects.isEmpty || window.offline != nil)
             .help(window.offline.map(JiraMachineWords.off) ?? (projects.isEmpty ? "Off: set a project up for Jira in Settings → Harness → Projects" : "Make an issue in Jira (n)"))
+        } trailing: {
+            if let inspector { InspectorToggle(isOn: inspector) }
         }
+    }
+
+    private func groupingSegments(_ listed: JiraWindow.Listed) -> some View {
+        let pick = Binding(get: { listed.grouping }, set: { window.setGrouping($0) })
+        return ThemedSegments(segments: JiraGrouping.allCases.map { ThemedSegment(id: $0, label: narrow ? $0.short : $0.label) },
+                              selection: pick, raised: true)
+            .fixedSize()
+    }
+
+    /// The pill counts up: its words are made again every 30 s, as Harness mode's running view does.
+    private func syncPill() -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let reads = jira.machineReads
+            let pill = JiraHealth.pill(reads, gated: window.gated, now: context.date, started: window.readStarted)
+            JiraSyncPill(pill: pill, open: syncing, narrow: narrow, action: { syncing.toggle() })
+                .popover(isPresented: $syncing, arrowEdge: .bottom) {
+                    JiraSyncPopover(
+                        sites: JiraHealth.popover(reads, gated: window.gated, counts: openCounts(), matched: matchedCounts(),
+                                                  now: context.date, started: window.readStarted),
+                        foot: JiraHealth.popoverFoot(reads, gated: window.gated), gated: window.gated,
+                        reading: window.refreshing || jira.reading,
+                        onReadAgain: { Task { await window.refresh() } },
+                        onRenew: { syncing = false; openJiraSettings() },
+                        onTryAgain: { Task { await window.refresh() } })
+                }
+        }
+    }
+
+    private func filterList(_ listed: JiraWindow.Listed, projects: [JiraWindowProject]) -> some View {
+        let rows = [PopoverListRow(id: "", title: "Every project", detail: "\(listed.rows.count) here")]
+            + Self.projectKeys(listed.rows).map { k in
+                PopoverListRow(id: k, title: projects.first { $0.key == k }.map { JiraHealth.projectTitle(key: k, boardProject: $0.project) } ?? k,
+                               detail: "\(listed.rows.filter { $0.issue.projectKey == k }.count) here")
+            }
+        return PopoverList(title: "Jira project", rows: rows, chosen: window.project ?? "", width: 260,
+                           onPick: { id in window.project = id.isEmpty ? nil : id; filtering = false }) { EmptyView() }
     }
 
     /// A chip's words; its glyph alone where the band is short of room.
@@ -189,51 +227,109 @@ struct JiraListView: View {
         Array(Set(rows.map(\.issue.projectKey).filter { !$0.isEmpty })).sorted()
     }
 
-    // MARK: Sections
+    // MARK: Groups
 
-    @ViewBuilder private func sectionView(_ s: JiraSection, now: Date) -> some View {
-        let open = JiraInbox.isOpen(s, toggled: window.toggled)
+    @ViewBuilder private func groupView(_ g: JiraGroup, listed: JiraWindow.Listed, now: Date) -> some View {
+        let open = window.isOpen(g)
+        let ink: Color = switch g.tone {
+        case .plain: GitInk.strong
+        case .warn: InspectorInk.approval
+        case .faint: GitInk.faint
+        }
         Button {
-            withAnimation(Motion.select(reduceMotion)) {
-                if window.toggled.contains(s.kind) { window.toggled.remove(s.kind) } else { window.toggled.insert(s.kind) }
-            }
+            withAnimation(Motion.select(reduceMotion)) { window.toggle(g.kind) }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 11)
-                Text(s.title)
-                Text("\(s.rows.count)").fontWeight(.medium).foregroundStyle(GitInk.faint)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 11)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .animation(Motion.select(reduceMotion), value: open)
+                Text(g.title).foregroundStyle(ink)
+                Text("\(g.rows.count)").fontWeight(.medium).foregroundStyle(GitInk.faint)
+                if let why = g.why { Text(why).font(.system(size: 11.5, weight: .regular)).foregroundStyle(.tertiary).lineLimit(1) }
                 Spacer(minLength: 4)
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(s.folded ? GitInk.faint : GitInk.strong)
+            .foregroundStyle(ink)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 4).padding(.top, 12).padding(.bottom, 6)
         if open {
-            ForEach(s.rows) { r in
+            ForEach(g.rows) { r in
                 JiraIssueRow(row: r, selected: window.selected == r.id, due: JiraInbox.due(r.issue.dueAt, now: now, timeZone: window.timeZone(of: r.issue)),
                              site: window.site == nil ? window.siteTag(of: r.issue) : nil, narrow: narrow, importOff: window.offline ?? r.issue.off["import"],
                              onPick: { window.selected = r.id; keys.refocus() },
                              onImport: { importIssue(r) },
-                             onOpenTicket: onOpenTicket)
+                             onOpenTicket: onOpenTicket,
+                             story: listed.stories[r.id] ?? Self.noStory,
+                             stale: isStale(r, now: now),
+                             onMove: { window.moving = window.issue(for: r) })
                     .id(r.id)
             }
         }
     }
 
-    @ViewBuilder private func empty(_ listed: JiraWindow.Listed) -> some View {
-        let words: String = if jira.lastRead == nil, jira.state != .connected, window.view != .found {
-            "Reading Jira…"
-        } else if !window.query.isEmpty, JiraInbox.key(in: window.query) != nil {
-            "No issue here matches “\(window.query)”. Press return to look it up in Jira."
+    /// Its site fails: the row shows what was read then.
+    private func isStale(_ row: JiraIssueItem, now: Date) -> Bool {
+        guard let site = row.issue.site, let facts = jira.machineReads?.site(site) else { return false }
+        return JiraHealth.failureWords(facts, now: now, calendar: .current) != nil
+    }
+
+    // MARK: The feed
+
+    private func feed(_ listed: JiraWindow.Listed, now: Date) -> some View {
+        @Bindable var window = window
+        return JiraFeedView(days: listed.days, counts: listed.filterCounts, filter: $window.feedFilter, selected: window.selected,
+                            seenAt: window.seenAt, now: now, reading: firstRead, keepsActivity: jira.machineReads?.keepsActivity ?? true,
+                            onPick: { window.selected = $0.id; keys.refocus() },
+                            onMarkSeen: { Task { await window.markSeen() } },
+                            onAction: { entry, action in
+                                window.selected = entry.id
+                                let row = listed.rows.first { $0.id == entry.issueId }
+                                switch action {
+                                case .move: if let row { window.moving = window.issue(for: row) }
+                                case .openTicket: if let id = row?.ticket?.id { onOpenTicket(id) }
+                                case .renew: openJiraSettings()
+                                }
+                            })
+    }
+
+    // MARK: Skeletons and empty words
+
+    /// Six static rows: nothing pulses, so Reduce Motion has nothing to stop.
+    private var skeletons: some View {
+        VStack(spacing: 16) {
+            ForEach(0..<6, id: \.self) { i in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)).frame(width: 16, height: 16)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)).frame(width: 66, height: 10)
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08))
+                            .frame(width: geo.size.width * CGFloat(60 - i * 6) / 100, height: 10)
+                            .frame(maxHeight: .infinity, alignment: .center)
+                    }
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)).frame(width: 44, height: 10)
+                }
+                .frame(height: 16)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 14)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reading Jira")
+    }
+
+    @ViewBuilder private func empty() -> some View {
+        let words: String = if !window.query.isEmpty, JiraInbox.key(in: window.query) != nil {
+            "No issue here matches \u{201C}\(window.query)\u{201D}. Press return to look it up in Jira."
         } else if !window.query.isEmpty {
-            "No issue matches “\(window.query)”."
+            "No issue matches \u{201C}\(window.query)\u{201D}."
         } else {
             switch window.view {
+            case .needs: "Nothing needs you."
+            case .changed: "Nothing changed since you looked."
             case .assigned: "Nothing is assigned to you."
-            case .intake: "Nothing new: every issue the intake matches is on the board."
+            case .intake: "Nothing new: the intakes matched nothing that waits."
             case .linked: "No ticket carries an issue yet."
             case .dueThisWeek: "Nothing is due this week."
             case .project: "No issue from this project here."
@@ -246,7 +342,7 @@ struct JiraListView: View {
 
     // MARK: Keys
 
-    private func perform(_ action: JiraSurface.Action, _ listed: JiraWindow.Listed) {
+    private func perform(_ action: JiraSurface.Action, _ listed: JiraWindow.Listed, board: Board) {
         let pick = window.pick(in: listed)
         switch action {
         case .up: window.selected = GitStore.step(listed.order, from: window.selected, by: -1)
@@ -266,6 +362,11 @@ struct JiraListView: View {
         case .comment:
             guard let pick, jira.isSetUp else { NSSound.beep(); return }
             window.commenting = window.issue(for: pick)
+        case .move:
+            guard let pick else { NSSound.beep(); return }
+            window.moving = window.issue(for: pick)
+        case .markSeen: Task { await window.markSeen() }
+        case .openIssue: window.openPickedEntry(board: board)
         }
     }
 
