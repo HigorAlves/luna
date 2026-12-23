@@ -301,13 +301,22 @@ struct GitPatchLines: View {
                         .padding(.horizontal, 10).frame(minHeight: 19).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.primary.opacity(0.035))
                 } else {
-                    line(row.0, old: row.old, new: row.new)
+                    GitPatchLine(line: row.0, old: row.old, new: row.new, path: path)
                 }
             }
         }
     }
+}
 
-    private func line(_ line: DiffLine, old: Int?, new: Int?) -> some View {
+/// One numbered line of a patch.
+struct GitPatchLine: View {
+    let line: DiffLine
+    let old: Int?
+    let new: Int?
+    /// The file, for the colours of its language.
+    var path: String? = nil
+
+    var body: some View {
         let ink: Color = line.mark == .added ? InspectorInk.added : line.mark == .removed ? InspectorInk.removed : Color.secondary
         return HStack(alignment: .top, spacing: 0) {
             Text(old.map(String.init) ?? "").frame(width: 38, alignment: .trailing).padding(.trailing, 4)
