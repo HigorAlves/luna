@@ -109,6 +109,7 @@ a task, a decision, a refresh) waits 3 min; one that times out is "no answer yet
 - `settings/machine` (Integrations → Machine): the machine-wide form, each changed top-level key sent whole, and the read-only `fixed` list, each "needs a restart".
 - A project's modal sends everything from its one Save, each part on its own rev in this order: the project's fields (name, prefix, colour, `recipeId`: a uuid or null), the settings merge patch, the planner project's `client` (whole, refused locally over 16 KB), and its month budget; a part the machine refuses stops the rest and keeps what was typed.
 - Luna's own board data is stored on the machine where it never reads it: `settings/planner`'s `client`, a planner project's `client`, the `focus_block` and `board_order` entities (`MachineBoardClient`; a machine that lists none leaves this Mac's copy of focus blocks and no manual order). `board_order { projectId: null, column, ids }` is the order of one stage's cards for all projects, one row per stage with a fixed id (`MachineBoardChanges.columnOrders`), PATCHed whole on a drop inside a stage; the machine never reads it.
+- The rituals read `GET /planner/days/{day}` (`BoardDayReader`) while a step shows a day: the focus, the closed tickets, the agent time and cost. The route is optional. A 404 means an older machine, and the steps then work it out on the Mac. A focus entry that Luna posts to `/planner/focus` carries `startedAt`. An older machine takes it without.
 
 ## Rules
 

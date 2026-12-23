@@ -198,6 +198,8 @@ The ticket's `editedBySession` lists the fields that a session wrote. While the 
 | PATCH | `/tasks/{id}/plan-fields` | Edits a ticket's plan fields. `null` clears a field. |
 | POST | `/tasks/{id}/suggestion/accept` | Takes triage's suggested hours and/or labels: `{ estimateMinutes?: bool, labels?: bool }`, `If-Match` required. Writes the chosen values through the plan-fields write as the person and records them in `record.suggestion.accepted`; a repeat changes and logs nothing. 409 `already_set` when a person set that field (never overwritten), `not_suggested`, `suggestion_dismissed`, `stale_seq`; 404 `no_suggestion`; 400 when neither is chosen. Answers the task. |
 | POST | `/tasks/{id}/suggestion/dismiss` | Hides the suggestion: it stays in the record with `dismissedAt`, and a re-triage does not bring it back. Idempotent. 404 `no_suggestion`. Answers the task. |
+| GET | `/planner/days/{day}` | What happened on one planner day, in the planner's time zone: the tickets that closed or were archived, were made, got focus, ran, or rolled in or out of the day. Each ticket has `focusSeconds`, `agentMs`, `agentUsd`, `rolledIn` and `rolledOut`. `totals` sums them. 200 for each valid day, with no tickets when nothing happened; 400 when `day` is not `yyyy-MM-dd`. |
+| GET | `/planner/focus` | The focus log, oldest first. Filters: `taskId`, and `day` or `from` and `to` (inclusive). Do not send `day` with `from` or `to`. A range is 366 days at most. |
 | GET | `/planner/{entity}` | All items of one planner entity. `comment` and `subtask` need `?taskId=`. |
 | POST | `/planner/{entity}` | Makes a planner item. The client can give its `id`. |
 | PATCH | `/planner/{entity}/{id}` | Edits only the fields that the body has. |
@@ -210,6 +212,10 @@ The ticket's `editedBySession` lists the fields that a session wrote. While the 
 | POST | `/tasks/{id}/subtasks` | Adds a subtask. Without `order`, it goes last. |
 | PATCH | `/tasks/{id}/subtasks/{subtaskId}` | Edits a subtask. |
 | DELETE | `/tasks/{id}/subtasks/{subtaskId}` | Removes a subtask. |
+
+A focus entry (`focus`, append only) has `taskId`, `day`, `seconds` and `at`. It can also have `startedAt`, the time when the focus began on the client's clock. Older entries have `startedAt` null.
+
+Rollover writes one row in `planner_rolls` for each ticket that it moves (`fromDay`, `ontoDay`, `at`). The day summary reads these rows.
 
 `focus_block` (`day`, `startMinute`, `minutes`, `taskId`) is Luna's own planning and a project's `client` its own data: the machine stores and streams them and reads neither.
 
