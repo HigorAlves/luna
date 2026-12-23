@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeGitHub } from "@hardness/testing/github";
 import { GitHubError, NoAccountError } from "@application/shared/github.ts";
-import { NoFileInPrError, NoRunError, NoThreadError, PrWrites, RefusedBodyError } from "../pr-writes.ts";
+import { HeadMovedError, NoFileInPrError, NoRunError, NoThreadError, PrWrites, RefusedBodyError } from "../pr-writes.ts";
 import { NoPullError } from "../pulls.ts";
 import { refusedBeforeSending } from "@application/ops/send-once.ts";
 
@@ -113,5 +113,75 @@ describe("PrWrites.patch", () => {
     const github = fakeGitHub({ prFilePatch: async (_s, _n, path) => (path === "a.ts" ? patch : null) });
     expect(await new PrWrites({ github }).patch("o/a", 3, "a.ts")).toEqual(patch);
     await expect(new PrWrites({ github }).patch("o/a", 3, "../etc/passwd")).rejects.toBeInstanceOf(NoFileInPrError);
+  });
+});
+
+const HEAD = "a".repeat(40);
+const line = (over: Partial<Parameters<PrWrites["lineComment"]>[2]> = {}) => ({ commitId: HEAD, path: "a.ts", line: 3, side: "RIGHT" as const, body: "Why?", ...over });
+
+describe("PrWrites.lineComment", () => {
+  const github = (head: string | null = HEAD) => fakeGitHub({ prHeadSha: async () => head, addReviewComment: async () => ({ id: "9", url: "u" }) });
+
+  it("sends the comment at the head and answers its id and address", async () => {
+    const g = github();
+    expect(await new PrWrites({ github: g }).lineComment("o/a", 3, line())).toEqual({ id: "9", url: "u" });
+    expect(g.calls).toContainEqual(["addReviewComment", "o/a", 3, line()]);
+  });
+
+  it("refuses another commit before it sends anything", async () => {
+    const g = github("b".repeat(40));
+    const error = await new PrWrites({ github: g }).lineComment("o/a", 3, line()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HeadMovedError);
+    expect(refusedBeforeSending(error)).toBe(true);
+    expect(g.addReviewComment).not.toHaveBeenCalled();
+  });
+
+  it("refuses a lone /ship, and 404s a PR with no head", async () => {
+    const g = github();
+    await expect(new PrWrites({ github: g }).lineComment("o/a", 3, line({ body: " /ship " }))).rejects.toBeInstanceOf(RefusedBodyError);
+    expect(g.addReviewComment).not.toHaveBeenCalled();
+    await expect(new PrWrites({ github: github(null) }).lineComment("o/a", 3, line())).rejects.toBeInstanceOf(NoPullError);
+  });
+});
+
+describe("PrWrites.unresolve", () => {
+  it("opens a thread of that PR again and polls the inbox", async () => {
+    const github = fakeGitHub({ threadPr: async () => ({ repo: "O/A", number: 3 }), unresolveThread: async () => {} });
+    const polled: string[] = [];
+    await new PrWrites({ github, repoll: async () => void polled.push("poll") }).unresolve("o/a", 3, "T1");
+    expect(github.calls.filter((c) => c[0] !== "threadPr")).toEqual([["unresolveThread", "o/a", "T1"]]);
+    expect(polled).toEqual(["poll"]);
+  });
+
+  it("refuses a thread of another PR", async () => {
+    const github = fakeGitHub({ threadPr: async () => ({ repo: "o/a", number: 4 }), unresolveThread: async () => {} });
+    await expect(new PrWrites({ github }).unresolve("o/a", 3, "T1")).rejects.toBeInstanceOf(NoThreadError);
+    expect(github.unresolveThread).not.toHaveBeenCalled();
+  });
+});
+
+describe("PrWrites.updateBranch", () => {
+  it("sends the expected head and polls the inbox", async () => {
+    const github = fakeGitHub({ updatePrBranch: async () => {} });
+    const polled: string[] = [];
+    await new PrWrites({ github, repoll: async () => void polled.push("poll") }).updateBranch("o/a", 3, HEAD);
+    expect(github.calls).toEqual([["updatePrBranch", "o/a", 3, HEAD]]);
+    expect(polled).toEqual(["poll"]);
+  });
+
+  it("says head_moved for GitHub's 422 about the head", async () => {
+    const github = fakeGitHub({ updatePrBranch: async () => Promise.reject(new GitHubError("expected head sha didn't match current head ref.", 422)) });
+    const polled: string[] = [];
+    const error = await new PrWrites({ github, repoll: async () => void polled.push("poll") }).updateBranch("o/a", 3, HEAD).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HeadMovedError);
+    expect(polled).toEqual([]);
+  });
+
+  it("leaves another refusal as GitHub's", async () => {
+    const other = new GitHubError("merge conflict between base and head", 422);
+    const github = fakeGitHub({ updatePrBranch: async () => Promise.reject(other) });
+    await expect(new PrWrites({ github }).updateBranch("o/a", 3, HEAD)).rejects.toBe(other);
+    const down = new GitHubError("expected head sha: bad gateway", 502);
+    await expect(new PrWrites({ github: fakeGitHub({ updatePrBranch: async () => Promise.reject(down) }) }).updateBranch("o/a", 3, HEAD)).rejects.toBe(down);
   });
 });

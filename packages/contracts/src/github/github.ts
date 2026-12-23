@@ -197,7 +197,7 @@ export interface PrDetail {
   threads: PrThread[];
   reviews: Array<{ author: string | null; state: string; at: string }>;
   files: Array<{ path: string; additions: number; deletions: number; previousPath?: string }>;
-  /** The conversation's comments, oldest first, 100 at most. Absent from an older machine. */
+  /** The conversation's newest 100 comments, oldest first. Absent from an older machine. */
   comments?: PrComment[];
 }
 

@@ -16366,7 +16366,7 @@
             "items": {
               "$ref": "#/components/schemas/PrComment"
             },
-            "description": "The conversation's comments, oldest first, 100 at most; absent from an older machine"
+            "description": "The conversation's newest 100 comments, oldest first; absent from an older machine"
           }
         },
         "required": [

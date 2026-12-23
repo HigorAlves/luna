@@ -44,6 +44,10 @@ describe("PrDesk.detail: one PR read now, for a client's PR tab", () => {
       prThreads: async () => [{ id: "T1", path: "a.ts", line: 3, resolved: false, outdated: false, comments: [{ id: 1, author: "r", body: "why?", at: "2026-11-27T09:00:00Z", association: "MEMBER" }] }],
       prReviews: async () => [{ author: "r", state: "CHANGES_REQUESTED", commitId: "abc", at: "2026-11-27T09:00:00Z", association: "MEMBER" }],
       prFiles: async () => [{ path: "a.ts", additions: 3, deletions: 1 }],
+      listPrComments: async () => [
+        { id: 2, body: "later", url: "u2", author: null, at: "2026-11-27T09:30:00Z" },
+        { id: 1, body: "first", url: "u1", author: "r", at: "2026-11-27T09:10:00Z" },
+      ],
     });
     const desk = new PrDesk({ github, reposDir: "/r" });
     const got = await desk.detail("o/a", 7);
@@ -55,8 +59,29 @@ describe("PrDesk.detail: one PR read now, for a client's PR tab", () => {
       threads: [{ id: "T1", path: "a.ts", line: 3, resolved: false, outdated: false, comments: [{ author: "r", body: "why?", at: "2026-11-27T09:00:00Z" }] }],
       reviews: [{ author: "r", state: "CHANGES_REQUESTED", at: "2026-11-27T09:00:00Z" }],
       files: [{ path: "a.ts", additions: 3, deletions: 1 }],
+      comments: [
+        { id: "1", author: "r", body: "first", at: "2026-11-27T09:10:00Z", url: "u1" },
+        { id: "2", author: null, body: "later", at: "2026-11-27T09:30:00Z", url: "u2" },
+      ],
     });
     expect(github.calls.find((c) => c[0] === "prThreads")).toEqual(["prThreads", "o/a", 7, { includeResolved: true }]);
+  });
+
+  it("answers the conversation's newest 100 comments, oldest first", async () => {
+    const many = Array.from({ length: 130 }, (_, i) => ({ id: i, body: `c${i}`, url: "u", author: "r", at: new Date(Date.UTC(2026, 10, 1, 0, 0, 130 - i)).toISOString() }));
+    const github = fakeGitHub({
+      viewer: async () => ({ login: "me", teams: [] }),
+      prFacts: async () => node(7),
+      prMerged: async () => ({ merged: false, mergedSha: null, state: "open", mergedAt: null }),
+      prThreads: async () => [],
+      prReviews: async () => [],
+      prFiles: async () => [],
+      listPrComments: async () => many,
+    });
+    const got = await new PrDesk({ github, reposDir: "/r" }).detail("o/a", 7);
+    expect(got.comments).toHaveLength(100);
+    expect(got.comments![0]!.id).toBe("99");
+    expect(got.comments!.at(-1)!.id).toBe("0");
   });
 
   it("says merged for a merged PR, and 404s one GitHub no longer shows", async () => {
@@ -67,6 +92,7 @@ describe("PrDesk.detail: one PR read now, for a client's PR tab", () => {
       prThreads: async () => [],
       prReviews: async () => [],
       prFiles: async () => [],
+      listPrComments: async () => [],
     });
     expect((await new PrDesk({ github: merged, reposDir: "/r" }).detail("o/a", 7)).state).toBe("merged");
     const gone = fakeGitHub({ viewer: async () => ({ login: "me", teams: [] }), prFacts: async () => null });
@@ -329,7 +355,7 @@ describe("PrDesk.cloneByName: where a repository is cloned when the client names
 });
 
 describe("PrDesk.detail with several accounts", () => {
-  const hub = (seen: string[]) => fakeGitHub({ viewer: async (target) => (seen.push(target), { login: "me", teams: [] }), prFacts: async () => node(7), prMerged: async () => ({ merged: false, mergedSha: null, state: "open", mergedAt: null }), prThreads: async () => [], prReviews: async () => [], prFiles: async () => [] });
+  const hub = (seen: string[]) => fakeGitHub({ viewer: async (target) => (seen.push(target), { login: "me", teams: [] }), prFacts: async () => node(7), prMerged: async () => ({ merged: false, mergedSha: null, state: "open", mergedAt: null }), prThreads: async () => [], prReviews: async () => [], prFiles: async () => [], listPrComments: async () => [] });
 
   it("reads mine as the repository's account and names it", async () => {
     const seen: string[] = [];

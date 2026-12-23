@@ -264,7 +264,7 @@ const PrDetailSchema = z
     ),
     reviews: z.array(z.object({ author: z.string().nullable(), state: z.string(), at: z.string() })),
     files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number(), previousPath: z.string().optional() })),
-    comments: z.array(PrCommentSchema).optional().openapi({ description: "The conversation's comments, oldest first, 100 at most; absent from an older machine" }),
+    comments: z.array(PrCommentSchema).optional().openapi({ description: "The conversation's newest 100 comments, oldest first; absent from an older machine" }),
   })
   .openapi("PrDetail");
 expectSame<Same<z.infer<typeof PrDetailSchema>, PrDetail>>();
