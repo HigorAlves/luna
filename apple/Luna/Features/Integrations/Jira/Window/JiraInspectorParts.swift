@@ -11,6 +11,11 @@ private func jiraParts(_ text: String, strong: String?) -> Text {
     return Text("\(String(text[..<range.lowerBound]))\(bold)\(String(text[range.upperBound...]))")
 }
 
+/// One line of markdown with its inline marks drawn; the plain words when it can't be read.
+private func jiraInline(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+}
+
 /// The run's dot: 7 pt, in the state's colour. It stands still.
 private struct JiraRunDot: View {
     let run: JiraRun?
@@ -244,7 +249,8 @@ struct JiraActivityList: View {
                     .font(.system(size: 12)).lineSpacing(1.5)
                     .fixedSize(horizontal: false, vertical: true)
                 if let quote = entry.quote {
-                    Text(quote).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    // A comment's quote is markdown: draw its bold and code, never its marks.
+                    Text(jiraInline(quote)).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 9).padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))

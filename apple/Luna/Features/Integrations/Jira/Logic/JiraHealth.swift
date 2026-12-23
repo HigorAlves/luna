@@ -326,7 +326,7 @@ enum JiraHealth {
         case .other, .tokenEnds: strong = "\(site.site) can't be read" + (site.problem.map { ": \(trimmed($0))" } ?? "") + "."
         }
         let issues = count == 1 ? "Its 1 issue shows" : "Its \(count) issues show"
-        let shown = count == 0 ? "Luna sends it nothing." : "\(issues) as read \(at == nil ? "last" : "then"), and Luna sends it nothing."
+        let shown = count == 0 ? "Luna sends it nothing." : "\(issues) as \(at == nil ? "last read" : "read then"), and Luna sends it nothing."
         let again = site.backoffUntil.map { "Luna tries again at \(clock($0, calendar))." } ?? "Luna tries again by itself."
         return JiraNotice(id: site.site, tone: severity(fault), strong: strong, text: "\(shown) \(again)", renew: renews(fault))
     }
