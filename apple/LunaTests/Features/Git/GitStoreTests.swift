@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import Luna
 import LunaCore
+import LunaMachine
 import LunaDesign
 @testable import BuddyEngine
 
@@ -179,5 +180,137 @@ struct GitStoreTests {
         let card = GitStore.ticketCard(for: pr, in: board)
         #expect(card?.id == made.id && card?.title == "PR" && card?.stage == BoardLogic.stage(of: made).name)
         #expect(GitStore.ticketCard(for: T.pr(1), in: board) == nil)
+    }
+
+    // MARK: Groups, the feed and the review
+
+    private func event(_ id: String, _ pull: GitHubPullRequest, hoursAgo: Double, kind: GitEventKind = .pushed) -> GitEvent {
+        GitEvent(id: id, at: T.now.addingTimeInterval(-hoursAgo * 3600), kind: kind, repository: pull.repository, number: pull.number,
+                 title: pull.title, url: nil, actor: "them", mine: false, text: "them did it", short: "did it", strong: nil, detail: nil,
+                 quote: nil, path: nil, line: nil, tone: .plain)
+    }
+
+    private func headed(_ n: Int, head: String) -> GitPull {
+        var pr = T.pr(n)
+        var facts = MachinePullFacts()
+        facts.head = head
+        pr.machine = facts
+        return T.pull(pr)
+    }
+
+    @Test func theGroupsFollowTheViewTheSearchTheFilterAndTheSort() {
+        let state = IslandState.shared
+        let saved = state.githubSnapshot
+        defer { state.githubSnapshot = saved }
+        let git = make()
+        let a = T.pr(1, repo: "o/a", checks: T.red, hoursAgo: 5), b = T.pr(2, repo: "o/b", checks: T.red, hoursAgo: 1)
+        let c = T.pr(3, repo: "o/a", checks: T.running)
+        state.githubSnapshot = snapshot([a, b, c])
+        #expect(git.groups.map(\.kind) == [.ciFailed, .ciRunning])
+        #expect(git.groups.first?.pulls.map(\.id) == GitInbox.oldestFirst(git.pulls.filter { $0.id != c.id }).map(\.id))
+        git.sort = .updated
+        #expect(git.groups.first?.pulls.map(\.id) == [b.id, a.id], "the newest update first")
+        git.query = "#2"
+        #expect(git.groups.flatMap(\.pulls).map(\.id) == [b.id], "the search")
+        git.query = ""
+        git.repository = "o/a"
+        #expect(Set(git.groups.flatMap(\.pulls).map(\.id)) == [a.id, c.id], "the Filter")
+        git.repository = nil
+        git.view = .split(.ciRunning)
+        #expect(git.groups.map(\.kind) == [.ciRunning])
+    }
+
+    @Test func theArrowsWalkTheGroups() {
+        let state = IslandState.shared
+        let saved = state.githubSnapshot
+        defer { state.githubSnapshot = saved }
+        let git = make()
+        let a = T.pr(1, repo: "o/a", checks: T.red, hoursAgo: 5), c = T.pr(3, repo: "o/a", checks: T.running)
+        state.githubSnapshot = snapshot([a, c])
+        #expect(git.order == [a.id], "CI running is folded")
+        git.toggled = [.ciRunning]
+        #expect(git.order == [a.id, c.id], "a folded group opened")
+        #expect(git.needsYou == 1 && git.groupCounts[.ciRunning] == 1)
+    }
+
+    @Test func inWhatChangedTheOrderIsTheEntriesPullRequestsOnceEach() {
+        let a = T.pull(T.pr(1, repo: "o/a")), b = T.pull(T.pr(2, repo: "o/b"))
+        let events = [event("e1", a.pr, hoursAgo: 3), event("e2", b.pr, hoursAgo: 2, kind: .commented),
+                      event("e3", a.pr, hoursAgo: 1), event("e4", T.pr(9, repo: "o/z"), hoursAgo: 0.5)]
+        func made(_ filter: GitFeedFilter) -> GitStore.Listed {
+            GitStore.listed([a, b], view: .changed, query: "", repository: nil, sort: .waiting, toggled: [], filter: filter,
+                            notes: [:], events: events, seenAt: nil, logins: [], now: T.now)
+        }
+        #expect(made(.all).order == [a.id, b.id], "newest first, a once, a pull request the list lacks left out")
+        #expect(made(.all).groups.isEmpty)
+        #expect(made(.comments).order == [b.id])
+        #expect(made(.all).feedCounts[.pushes] == 3)
+    }
+
+    @Test func openReviewPicksTheFirstFileNotViewedAndCloseKeepsThePick() throws {
+        let state = IslandState.shared
+        let saved = state.githubSnapshot
+        defer { state.githubSnapshot = saved }
+        let git = GitStore(files: { _ in ["a.swift", "b.swift", "c.swift"] })
+        let a = T.pr(1, repo: "o/a", checks: T.red)
+        state.githubSnapshot = snapshot([a])
+        git.selected = a.id
+        let pull = try #require(git.pick)
+        git.openReview()
+        #expect(git.review == GitReviewPlace(pull: a.id, path: "a.swift", line: nil))
+        git.toggleViewed("a.swift", of: pull)
+        git.openReview()
+        #expect(git.review?.path == "b.swift")
+        git.openReview(path: "c.swift")
+        #expect(git.review?.path == "c.swift", "the file asked")
+        git.showFile("a.swift")
+        git.setLine(GitLineAnchor(path: "a.swift", line: 4))
+        #expect(git.review?.path == "a.swift" && git.review?.line?.line == 4)
+        git.closeReview()
+        #expect(git.review == nil && git.selected == a.id)
+    }
+
+    @Test func stepPullMovesTheReviewToTheNextPullRequest() throws {
+        let state = IslandState.shared
+        let saved = state.githubSnapshot
+        defer { state.githubSnapshot = saved }
+        let git = GitStore(files: { _ in ["x.swift", "y.swift"] })
+        let a = T.pr(1, repo: "o/a", checks: T.red, hoursAgo: 5), b = T.pr(2, repo: "o/b", checks: T.red, hoursAgo: 1)
+        state.githubSnapshot = snapshot([a, b])
+        let first = try #require(git.order.first)
+        let second = try #require(git.order.last)
+        git.selected = first
+        git.openReview()
+        git.toggleViewed("x.swift", of: try #require(git.pull(second)))
+        git.stepPull(by: 1)
+        #expect(git.selected == second && git.review == GitReviewPlace(pull: second, path: "y.swift", line: nil))
+    }
+
+    @Test func viewedMarksAreKeptPerHead() {
+        let git = make()
+        let one = headed(1, head: "h1"), moved = headed(1, head: "h2")
+        git.toggleViewed("a.swift", of: one)
+        #expect(git.viewed(of: one) == ["a.swift"])
+        #expect(git.viewed(of: moved).isEmpty, "a new head starts with none")
+        git.toggleViewed("a.swift", of: one)
+        #expect(git.viewed(of: one).isEmpty)
+    }
+
+    @Test func theScreenIsTheHarnessPageWithNoMachineOrAnUnusableOne() {
+        #expect(GitStore.gate(hasMachine: false, status: .live, problem: nil))
+        #expect(!GitStore.gate(hasMachine: true, status: .live, problem: nil))
+        #expect(GitStore.gate(hasMachine: true, status: .down("no"), problem: .unreachable("no")))
+    }
+
+    @Test func theHarnessNotesComeFromTheTaskAtItsGateAndAStuckOne() throws {
+        let gated = #"{"id":"t1","title":"R","state":"awaiting_ship","route":"review","waitingOnYou":true,"spentUsd":0.5,"updatedAt":"2026-12-23T10:00:00Z","gate":{"id":"g1","state":"awaiting_ship","requested":{"actions":[{"kind":"pr_review_post","payload":{"event":"REQUEST_CHANGES","body":"b","comments":[{"path":"a.swift","line":3,"body":"x"}]}}]}}}"#
+        let stuck = #"{"id":"t2","title":"F","state":"escalated","route":"ci_fix","updatedAt":"2026-12-23T10:00:00Z","reason":"CI kept failing"}"#
+        let decode = { (json: String) in try JSONDecoder().decode(MachineTask.self, from: Data(json.utf8)) }
+        let at = MachineGitHub.date("2026-12-23T10:00:00Z")
+        let review = GitStore.note(try decode(gated), job: .init(id: "t1", state: "awaiting_ship", action: .review))
+        #expect(review == GitHarnessNote(stage: .reviewReady, verdict: "request changes", comments: 1, spentUsd: 0.5, at: at))
+        let stopped = GitStore.note(try decode(stuck), job: .init(id: "t2", state: "escalated", action: .fixCI))
+        #expect(stopped == GitHarnessNote(stage: .stuck, why: "CI kept failing", at: at))
+        #expect(GitStore.note(try decode(stuck), job: .init(id: "t2", state: "pr_watch", action: .fixCI))?.stage == .stuck)
     }
 }

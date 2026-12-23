@@ -169,7 +169,8 @@ struct GitListView: View {
         HStack(spacing: 8) {
             Button {
                 withAnimation(Motion.select(reduceMotion)) {
-                    if git.toggled.contains(s.split) { git.toggled.remove(s.split) } else { git.toggled.insert(s.split) }
+                    let kind = GitGroupKind(s.split)
+                    if git.toggled.contains(kind) { git.toggled.remove(kind) } else { git.toggled.insert(kind) }
                 }
             } label: {
                 HStack(spacing: 8) {

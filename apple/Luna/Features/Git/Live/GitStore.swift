@@ -14,6 +14,27 @@ struct GitTicketCard: Equatable, Sendable {
     let title: String
 }
 
+/// The inspector's tabs. Kept across picks: the tab stays when another pull request is picked.
+enum GitInspectorTab: String, CaseIterable, Sendable {
+    case activity, threads, files, checks
+
+    var label: String {
+        switch self {
+        case .activity: "Activity"
+        case .threads: "Threads"
+        case .files: "Files"
+        case .checks: "Checks"
+        }
+    }
+}
+
+/// The review page: the pull request, the file shown, the line cursor.
+struct GitReviewPlace: Equatable, Sendable {
+    var pull: String
+    var path: String?
+    var line: GitLineAnchor?
+}
+
 /// Git's state in the window: what the list shows (a view, a search, a
 /// repository) and the pull request picked. The pull requests themselves are
 /// the Luna machine's snapshot (`IslandState.githubSnapshot`), read again on
@@ -30,17 +51,23 @@ final class GitStore {
     @ObservationIgnored private let app: IslandState
     #if APPSTORE
     // The App Store build has no Luna machine.
-    init(app: IslandState = .shared) {
+    init(app: IslandState = .shared, files: (@MainActor (GitPull) -> [String])? = nil) {
         self.app = app
+        self.files = files ?? { _ in [] }
     }
     #else
     @ObservationIgnored private let machine: MachineConnection
 
-    init(app: IslandState = .shared, machine: MachineConnection = .shared) {
+    /// `files` says the paths of a pull request's files, as the detail read them; a test hands in its own.
+    init(app: IslandState = .shared, machine: MachineConnection = .shared, details: @autoclosure @escaping @MainActor () -> GitPullDetails = .shared,
+         files: (@MainActor (GitPull) -> [String])? = nil) {
         self.app = app
         self.machine = machine
+        // Lazy: the details reach GitDesk, and GitDesk reaches this store.
+        self.files = files ?? { details().detail($0)?.files.map(\.path) ?? [] }
     }
     #endif
+    @ObservationIgnored private let files: @MainActor (GitPull) -> [String]
 
     /// The sidebar's pick. A repository picked there that the Filter leaves
     /// out clears the Filter: the newer pick wins, the list is never empty
@@ -48,12 +75,15 @@ final class GitStore {
     var view: GitView = .needsYou {
         didSet {
             guard view != oldValue else { return }
+            if view != .changed { selectedEntry = nil }
             if case .repository(let r) = view, let f = repository, f.caseInsensitiveCompare(r) != .orderedSame { repository = nil }
             listChanged()
         }
     }
     /// The pull request shown in the inspector (`GitHubPullRequest.id`).
     var selected: String?
+    /// The feed entry picked in What changed; `selected` is its pull request.
+    var selectedEntry: String?
     /// What is typed in "Find a pull request".
     var query = "" { didSet { if query != oldValue { listChanged() } } }
     /// The Filter's repository ("owner/name"), or nil for every one. Picked
@@ -65,9 +95,19 @@ final class GitStore {
             listChanged()
         }
     }
-    /// The sections the user opened or folded against their default: a
+    /// The groups the user opened or folded against their default: a
     /// folded one (not waiting on you) opened, an open one folded.
-    var toggled: Set<GitSplit> = [] { didSet { if toggled != oldValue { listChanged() } } }
+    var toggled: Set<GitGroupKind> = [] { didSet { if toggled != oldValue { listChanged() } } }
+    var sort: GitSort = .waiting { didSet { if sort != oldValue { listChanged() } } }
+    var feedFilter: GitFeedFilter = .all { didSet { if feedFilter != oldValue { listChanged() } } }
+    /// Kept across picks (the study): the tab and the scroll stay.
+    var inspectorTab: GitInspectorTab = .activity
+    /// The review page; nil when the list shows.
+    private(set) var review: GitReviewPlace?
+    /// A read the person started (R, Read again): the pill says "Reading GitHub…" only then and before the first read.
+    private(set) var readStarted = false
+    /// The files marked viewed, by pull request at its head. In memory only.
+    private var viewedMarks: [String: Set<String>] = [:]
     /// Pull requests merged or closed from here: gone from the list at once,
     /// whether or not the next poll has caught up.
     private(set) var hidden: Set<String> = [] { didSet { if hidden != oldValue { pullsChanged() } } }
@@ -83,23 +123,36 @@ final class GitStore {
     private struct Derived {
         let all: [GitPull]
         let counts: [GitSplit: Int]
+        let groupCounts: [GitGroupKind: Int]
         let needsYou: Int
         let repositories: [GitRepository]
     }
 
-    private struct Listed {
+    struct Listed {
         let sections: [GitSection]
+        let groups: [GitGroup]
+        /// The rows the arrows walk; in What changed, the filtered entries' pull requests, each once.
         let order: [String]
         let count: Int
+        /// By pull request id.
+        let stories: [String: GitRowStory]
+        /// Filtered.
+        let entries: [GitFeedEntry]
+        let days: [GitFeedDay]
+        let feedCounts: [GitFeedFilter: Int]
+        let unseen: Int
+        /// The newest entry's time, before the filter.
+        let newest: Date?
     }
 
     private var derived: Derived {
         let snapshot = app.githubSnapshot
         _ = hidden
+        touchMachine()
         if let pullsCache { return pullsCache }
         watchSnapshot()
         let all = snapshot.map { GitInbox.pulls($0, updatedSince: app.githubAllSnapshot).filter { !hidden.contains($0.id) } } ?? []
-        let made = Derived(all: all, counts: GitInbox.counts(all), needsYou: GitInbox.needsYouCount(all),
+        let made = Derived(all: all, counts: GitInbox.counts(all), groupCounts: GitGroups.counts(all), needsYou: GitGroups.needsYou(all),
                            repositories: GitInbox.repositories(all))
         pullsCache = made
         return made
@@ -127,15 +180,40 @@ final class GitStore {
         } else {
             all = derived.all
         }
-        _ = view; _ = query; _ = repository; _ = toggled
+        _ = view; _ = query; _ = repository; _ = toggled; _ = sort; _ = feedFilter
         if let listCache { return listCache }
+        let made = Self.listed(all, view: view, query: query, repository: repository, sort: sort, toggled: toggled, filter: feedFilter,
+                               notes: notes(of: all), events: events, seenAt: seenAt, logins: logins, now: Date())
+        listCache = made
+        return made
+    }
+
+    /// Everything the list shows, worked out from plain inputs.
+    nonisolated static func listed(_ all: [GitPull], view: GitView, query: String, repository: String?, sort: GitSort,
+                                   toggled: Set<GitGroupKind>, filter: GitFeedFilter, notes: [String: GitHarnessNote],
+                                   events: [GitEvent], seenAt: Date?, logins: [String], now: Date) -> Listed {
         let sections = Self.sections(all, view: view, query: query, repository: repository)
         let kept = all.filter { p in
             GitInbox.matches(p, query: query) && (repository.map { p.pr.repository.caseInsensitiveCompare($0) == .orderedSame } ?? true)
         }
-        let made = Listed(sections: sections, order: Self.order(sections, toggled: toggled), count: GitInbox.count(kept, in: view))
-        listCache = made
-        return made
+        let groups = GitGroups.groups(all, in: view, query: query, repository: repository, sort: sort)
+        let harness = all.compactMap { p in notes[p.id].flatMap { GitFeed.harnessEntry(p, note: $0) } }
+        let every = GitFeed.entries(events: events, harness: harness)
+        let shown = GitFeed.filtered(every, filter)
+        let facts = GitStoryFacts(now: now, seenAt: seenAt, logins: logins, events: events, harness: notes)
+        let stories = Dictionary(groups.flatMap(\.pulls).map { ($0.id, GitStory.story($0, facts)) }, uniquingKeysWith: { first, _ in first })
+        let order: [String]
+        if view == .changed {
+            // A pull request the list no longer holds cannot be picked.
+            let known = Set(all.map(\.id))
+            var seen = Set<String>()
+            order = shown.map(\.pullID).filter { known.contains($0) && seen.insert($0).inserted }
+        } else {
+            order = GitGroups.order(groups, toggled: toggled)
+        }
+        return Listed(sections: sections, groups: groups, order: order, count: GitInbox.count(kept, in: view), stories: stories,
+                      entries: shown, days: GitFeed.days(shown, seenAt: seenAt, now: now), feedCounts: GitFeed.counts(every),
+                      unseen: GitFeed.unseen(every, seenAt: seenAt, now: now), newest: every.first?.at)
     }
 
     /// Every pull request the last poll read, with what Luna knows on top.
@@ -165,8 +243,92 @@ final class GitStore {
     func pull(_ id: String?) -> GitPull? { shownPulls.first { $0.id == id } ?? derived.all.first { $0.id == id } }
     /// How many sit in each group (the sidebar's counts).
     var counts: [GitSplit: Int] { derived.counts }
+    /// The sidebar's counts by group.
+    var groupCounts: [GitGroupKind: Int] { derived.groupCounts }
     /// The switch's badge.
     var needsYou: Int { derived.needsYou }
+    /// The list as groups, in the study's order.
+    var groups: [GitGroup] { listed.groups }
+    /// By pull request id, for the groups' rows.
+    var stories: [String: GitRowStory] { listed.stories }
+    /// What changed, filtered.
+    var feedEntries: [GitFeedEntry] { listed.entries }
+    var feedDays: [GitFeedDay] { listed.days }
+    var feedCounts: [GitFeedFilter: Int] { listed.feedCounts }
+    var unseen: Int { listed.unseen }
+    /// The Harness's task on each pull request, by pull request id.
+    var harnessNotes: [String: GitHarnessNote] { notes(of: shownPulls) }
+    var seenAt: Date? {
+        #if APPSTORE
+        nil
+        #else
+        machine.github.seenAt
+        #endif
+    }
+    var keepsActivity: Bool {
+        #if APPSTORE
+        false
+        #else
+        machine.github.keepsActivity
+        #endif
+    }
+    var events: [GitEvent] {
+        #if APPSTORE
+        []
+        #else
+        machine.github.events
+        #endif
+    }
+
+    /// Git's screen is the Harness page: no machine, or one that can't be used. The side panel closes then.
+    var gated: Bool {
+        #if APPSTORE
+        true
+        #else
+        Self.gate(hasMachine: Self.hasMachine, status: machine.status, problem: machine.problem)
+        #endif
+    }
+
+    /// What a row's story is worked out from.
+    func storyFacts(now: Date) -> GitStoryFacts {
+        GitStoryFacts(now: now, seenAt: seenAt, logins: logins, events: events, harness: harnessNotes)
+    }
+
+    /// Your logins, the first account's first.
+    private var logins: [String] {
+        #if APPSTORE
+        []
+        #else
+        var out: [String] = []
+        for login in machine.github.readers.compactMap(\.login) + [app.githubSnapshot?.login].compactMap({ $0 })
+        where !out.contains(where: { $0.caseInsensitiveCompare(login) == .orderedSame }) {
+            out.append(login)
+        }
+        return out
+        #endif
+    }
+
+    /// Reads what the caches depend on, so a view that reads the list sees the machine's changes.
+    private func touchMachine() {
+        #if !APPSTORE
+        _ = machine.github.events
+        _ = machine.github.seenAt
+        _ = machine.github.tasks
+        _ = machine.github.readers
+        #endif
+    }
+
+    private func notes(of pulls: [GitPull]) -> [String: GitHarnessNote] {
+        #if APPSTORE
+        [:]
+        #else
+        var out: [String: GitHarnessNote] = [:]
+        for p in pulls {
+            if let job = p.pr.machine?.job, let task = machine.github.tasks[job.id], let note = Self.note(task, job: job) { out[p.id] = note }
+        }
+        return out
+        #endif
+    }
     /// The sidebar's repositories, most pull requests first.
     var repositories: [GitRepository] { derived.repositories }
     /// The list as shown: the view, narrowed by the search and the Filter.
@@ -194,6 +356,7 @@ final class GitStore {
     private func listChanged() {
         listCache = nil
         if let s = selected, !order.contains(s) { selected = order.first }
+        if let r = review, r.pull != selected { review = nil }
     }
 
     /// The snapshot is about to change: the list is worked out again at its
@@ -204,6 +367,7 @@ final class GitStore {
         withObservationTracking {
             _ = app.githubSnapshot
             _ = app.githubAllSnapshot
+            touchMachine()
         } onChange: { [weak self] in
             // IslandState is the main actor's: its changes, and so this, happen there.
             MainActor.assumeIsolated {
@@ -281,12 +445,13 @@ final class GitStore {
     }
 
     /// Whether a section shows its rows: its default, unless the user toggled it.
-    nonisolated static func isOpen(_ s: GitSection, toggled: Set<GitSplit>) -> Bool {
-        s.folded ? toggled.contains(s.split) : !toggled.contains(s.split)
+    nonisolated static func isOpen(_ s: GitSection, toggled: Set<GitGroupKind>) -> Bool {
+        let kind = GitGroupKind(s.split)
+        return s.folded ? toggled.contains(kind) : !toggled.contains(kind)
     }
 
     /// The rows the arrows walk: every open section's, top to bottom.
-    nonisolated static func order(_ sections: [GitSection], toggled: Set<GitSplit>) -> [String] {
+    nonisolated static func order(_ sections: [GitSection], toggled: Set<GitGroupKind>) -> [String] {
         sections.filter { isOpen($0, toggled: toggled) }.flatMap { $0.pulls.map(\.id) }
     }
 
@@ -296,6 +461,38 @@ final class GitStore {
         guard let current, let i = ids.firstIndex(of: current) else { return delta < 0 ? ids.last : ids.first }
         return ids[min(ids.count - 1, max(0, i + delta))]
     }
+
+    #if !APPSTORE
+    /// The Gate rule `HarnessGate` shows the Harness page by: no machine, or a connection that can't be used.
+    static func gate(hasMachine: Bool, status: MachineConnection.Status, problem: HarnessUnavailable.Problem?) -> Bool {
+        guard hasMachine else { return true }
+        let connection: HarnessUnavailable.Connection = switch status {
+        case .off: .off
+        case .connecting: .connecting
+        case .live: .live
+        case .down: .down
+        }
+        return HarnessUnavailable.reason(.init(isSetUp: true, connection: connection, problem: problem)) != nil
+    }
+
+    /// The Harness's task on a pull request, in the words a row and the feed need. Nil when it has nothing to say.
+    nonisolated static func note(_ task: MachineTask, job: MachinePullFacts.Job) -> GitHarnessNote? {
+        let at = MachineGitHub.date(task.updatedAt)
+        if task.state == "awaiting_ship", let draft = task.gate?.review {
+            let verdict: String? = switch draft.event {
+            case .approve: "approve"
+            case .requestChanges: "request changes"
+            case .comment: "comment"
+            case .unknown: nil
+            }
+            return GitHarnessNote(stage: .reviewReady, verdict: verdict, comments: draft.comments.count, spentUsd: task.spentUsd, at: at)
+        }
+        if task.isStuck { return GitHarnessNote(stage: .stuck, why: task.reason, spentUsd: task.spentUsd, at: at) }
+        if job.waits { return GitHarnessNote(stage: .waits, why: task.reason, spentUsd: task.spentUsd, at: at) }
+        if job.isWorking { return GitHarnessNote(stage: .working, spentUsd: task.spentUsd, at: at) }
+        return nil
+    }
+    #endif
 
     /// The board ticket a pull request is: the one whose session or branch the machine says has its link.
     nonisolated static func ticket(for pr: GitHubPullRequest, in board: Board) -> BoardTask? {
@@ -327,7 +524,8 @@ final class GitStore {
         }
         if elsewhere { view = .needsYou }
         // Its section open, whichever way it was.
-        if view == .needsYou && !p.split.needsMe { toggled.insert(p.split) } else { toggled.remove(p.split) }
+        let kind = GitGroups.kind(of: p)
+        if view == .needsYou && !kind.needsMe { toggled.insert(kind) } else { toggled.remove(kind) }
         selected = p.id
         return true
     }
@@ -338,6 +536,68 @@ final class GitStore {
     func gone(_ pull: String) {
         hidden.insert(pull)
         if selected == pull { selected = order.first }
+        if review?.pull == pull { review = nil }
+    }
+
+    // MARK: The review
+
+    /// The files marked viewed, for the pull request at its head; in memory only.
+    func viewed(of pull: GitPull) -> Set<String> { viewedMarks[Self.viewedKey(pull)] ?? [] }
+
+    func toggleViewed(_ path: String, of pull: GitPull) {
+        let key = Self.viewedKey(pull)
+        var marks = viewedMarks[key] ?? []
+        if !marks.insert(path).inserted { marks.remove(path) }
+        viewedMarks[key] = marks
+    }
+
+    /// A new head starts with none viewed.
+    private static func viewedKey(_ pull: GitPull) -> String { "\(pull.id)@\(pull.pr.machine?.head ?? "")" }
+
+    private func firstToReview(_ pull: GitPull) -> String? {
+        let paths = files(pull)
+        let seen = viewed(of: pull)
+        return paths.first { !seen.contains($0) } ?? paths.first
+    }
+
+    /// The pick's review, on the file asked, else its first file not viewed.
+    func openReview(path: String? = nil) {
+        guard let pull = pick else { return }
+        review = GitReviewPlace(pull: pull.id, path: path ?? firstToReview(pull), line: nil)
+    }
+
+    /// From elsewhere: picks the pull request (as `show(url:)` does) and opens its review.
+    func review(_ id: String, path: String?, line: GitLineAnchor? = nil) {
+        guard let p = pull(id) else { return }
+        if !show(url: p.pr.url) { selected = p.id }
+        review = GitReviewPlace(pull: p.id, path: path ?? firstToReview(p), line: line)
+    }
+
+    /// Back to the list, the pick kept.
+    func closeReview() { review = nil }
+
+    func showFile(_ path: String) {
+        guard review != nil else { return }
+        review?.path = path
+        review?.line = nil
+    }
+
+    func setLine(_ anchor: GitLineAnchor?) { review?.line = anchor }
+
+    /// The next pull request of `order`; the review follows it, on its first file not viewed.
+    func stepPull(by delta: Int) {
+        guard review != nil, let next = Self.step(order, from: selected, by: delta), next != selected, let p = pull(next) else { return }
+        selected = next
+        review = GitReviewPlace(pull: next, path: firstToReview(p), line: nil)
+    }
+
+    /// Mark all seen: the newest entry's time goes to the machine. Never in the test host.
+    func markSeen() async {
+        #if !APPSTORE
+        guard !HookServer.isTestHost, let newest = listed.newest else { return }
+        // A mark the machine did not take leaves the entries new, so the person can press it again.
+        _ = await machine.github.markSeen(newest)
+        #endif
     }
 
     // MARK: Reading
@@ -347,12 +607,14 @@ final class GitStore {
         guard !refreshing, !HookServer.isTestHost else { return }
         #if !APPSTORE
         refreshing = true
+        readStarted = true
         let all = view == .allRepos
         Task {
             let came = all ? await machine.github.refreshAll() : await machine.github.refresh()
             // A refusal is said by the offline card, in the machine's words.
             if case .refused(let why) = came { app.githubError = why }
             refreshing = false
+            readStarted = false
         }
         #endif
     }
