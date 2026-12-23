@@ -3,13 +3,10 @@ import LunaDesign
 import AppKit
 import BuddyEngine
 
-/// One card, as the Luna UI Study draws it at 150 pt: priority, the ticket id
-/// and the project's dot, the title, one line about now, chips only when they
-/// say something, the harness's phase as a thin bar. What the ticket asks of you
-/// is the footer band at the card's foot (the card study's Option A): a state icon,
-/// the ask in words and a go-arrow that opens the ticket; a live permission request
-/// is the same band with Allow and Deny. Start is a small play button on the id row.
-/// While its agent works the border is the band. Nothing else on a card moves by itself.
+/// One card, as the Luna UI Study draws it, in three sizes. Each fact is said once: the key row, the title, one
+/// line about what the machine does, the phase as segments, chips for the properties Display switches on. What the
+/// ticket asks of you is the footer band at the foot (`BoardCardState.needs`); a live permission request is the same
+/// band with Allow and Deny. While its agent works the border is the live band. Nothing else on a card moves by itself.
 struct BoardCardView: View {
     @Environment(IslandState.self) private var island
     @Environment(RunController.self) private var runs
@@ -21,6 +18,12 @@ struct BoardCardView: View {
     let runState: RunState?
     let focused: Bool
     var selected = false
+    /// Its ticket is open beside the board.
+    var open = false
+    /// It is being dragged: it stays where it came from, faint and dashed.
+    var ghost = false
+    /// Display's preview: no hover actions and no clicks.
+    var preview = false
     /// The project has a folder on this Mac and this is the direct build.
     var canStart = false
     /// Its stage, said on the card where cards are laid out by day.
@@ -32,6 +35,8 @@ struct BoardCardView: View {
     var onEdit: () -> Void = {}
     let onOpenSession: () -> Void
     let onOpenPullRequest: () -> Void
+    /// ⋯ on hover: the x menu on this ticket.
+    var onActions: () -> Void = {}
 
     /// What a card reads from its board, and nothing more: SwiftUI compares a card's inputs on every update, so a
     /// card that held the board had every ticket compared again for each card on screen.
@@ -44,6 +49,8 @@ struct BoardCardView: View {
         var dueDates = false
         /// The hue of each of the card's labels the board knows, by the label as the card writes it.
         var labelHues: [String: Int] = [:]
+        /// The tickets it waits for, by their ids on the board ("ORB-79"). A ticket that the board does not have is left out.
+        var waitsFor: [String] = []
 
         init(_ task: BoardTask, in board: Board) {
             displayId = board.displayId(of: task)
@@ -51,12 +58,22 @@ struct BoardCardView: View {
             readOnly = board.machine?.readOnly != nil
             dueDates = board.settings.dueDates
             for name in task.labels { labelHues[name] = board.labels.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.hue }
+            // Only a ticket with dependencies searches the board, so most cards cost nothing here.
+            if let deps = task.machine?.dependsOn {
+                waitsFor = deps.compactMap { wire in board.tasks.first { MachineBoardMap.wire($0.id) == wire }.flatMap { board.displayId(of: $0) } }
+            }
+        }
+
+        /// Display's sample card.
+        init(displayId: String?, project: Dot?, labelHues: [String: Int] = [:]) {
+            self.displayId = displayId
+            self.project = project
+            self.labelHues = labelHues
+            dueDates = true
         }
     }
 
     static let corner: CGFloat = 8
-    /// The footer band's height: the one thing a card grows by.
-    static let footerHeight: CGFloat = 28
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -84,10 +101,6 @@ struct BoardCardView: View {
         return out
     }
 
-    /// Whether hovering swaps the card's Start for its action buttons. Not in Intake: there Start is often the top row's
-    /// only item, so hiding it shrank the card under the pointer and the hover flickered.
-    nonisolated static func revealsOnHover(_ stage: BoardStage) -> Bool { stage != .intake }
-
     /// The time chip: "14:00 · 45m" for a timeboxed card, "45m" for an estimate.
     nonisolated static func timeChip(_ task: BoardTask) -> String? {
         let estimate = task.estimateMinutes.map { BoardLogic.duration(minutes: $0) }
@@ -95,8 +108,6 @@ struct BoardCardView: View {
         let clock = String(format: "%02d:%02d", start / 60, start % 60)
         return estimate.map { "\(clock) · \($0)" } ?? clock
     }
-
-    enum Tone: Equatable { case plain, good, warn, bad }
 
     /// The card's one line about now: the run, else what it waits for.
     nonisolated static func nowLine(task: BoardTask, session: AgentSession?, state: RunState?, showsPR: Bool = true) -> String? {
@@ -137,307 +148,208 @@ struct BoardCardView: View {
         return m.isPending ? "Being saved" : nil
     }
 
-    /// What the foot of a card says a ticket needs of you, as the card study's Option A draws it.
-    struct Footer: Equatable {
-        enum Tone: Equatable { case warn, bad, ok, accent }
-        /// Where a click on the band goes: the ticket (its tab by what it asks), the ticket to make again, or the pull request.
-        enum Opens: Equatable { case ticket, edit, pullRequest }
-        let tone: Tone
-        let symbol: String
-        let text: String
-        var sub: String? = nil
-        var opens = Opens.ticket
-    }
-
-    /// The footer a machine's ticket asks for; nil while it runs, is done, or asks nothing here. `over`: the gate has waited past its limit.
-    nonisolated static func footer(_ task: BoardTask, over: Bool = false) -> Footer? {
-        guard let m = task.machine, !task.isDone else { return nil }
-        if m.unmade != nil || !m.conflicts.isEmpty { return Footer(tone: .bad, symbol: "exclamationmark.triangle", text: "Open the ticket", opens: .edit) }
-        // Ready, and only a person merges it: the foot says so, as a plan at its gate does, while the watch keeps watching.
-        if m.running, !m.waitingOnYou, m.shipWait?.ready == true, m.activity == nil { return Footer(tone: .ok, symbol: "arrow.triangle.merge", text: "Ready to merge", opens: .pullRequest) }
-        if m.running, !m.waitingOnYou { return nil }
-        let sub = over ? "Over · waiting on you" : nil
-        if m.isStopped { return Footer(tone: .bad, symbol: "stop.circle", text: "Open the stop", sub: sub) }
-        if m.atPlanGate { return Footer(tone: .warn, symbol: "doc.text", text: "Review plan", sub: sub) }
-        if m.waitingOnYou, let question = m.question, question.hasPrefix("Answer") { return Footer(tone: .warn, symbol: "questionmark.bubble", text: question, sub: sub) }
-        if let pr = task.pullRequest {
-            if pr.checks == .failing || m.failedCheck != nil {
-                return Footer(tone: .bad, symbol: "exclamationmark.triangle", text: pr.failed.map { "Fix the \($0) check\($0 == 1 ? "" : "s")" } ?? "Fix the checks", opens: .pullRequest)
-            }
-            if pr.checks == .passing, ["awaiting_ship", "pr_watch"].contains(m.state) { return Footer(tone: .ok, symbol: "arrow.triangle.merge", text: "Merge on GitHub", opens: .pullRequest) }
-        }
-        guard m.waitingOnYou else { return nil }
-        if let evidence = m.evidence, evidence.count > 0 { return Footer(tone: .accent, symbol: "eye", text: "Look at the evidence", sub: sub) }
-        return Footer(tone: .warn, symbol: "questionmark.circle", text: m.question ?? "Waits on you", sub: sub)
-    }
-
-    private var status: AgentStatus? { session?.status }
-    /// A plan at its gate says so in the footer, so its line stays out.
     private var atPlan: Bool { !task.isDone && task.machine?.atPlanGate == true }
     private var waiting: Bool { !task.isDone && !atPlan && (task.machine?.waitingOnYou ?? BoardLogic.isWaitingOnYou(runState)) }
-    /// The card's clock: the waiting gate, or a stage running long, as the machine counts them.
-    private var clock: BoardClocks.Clock? { BoardClocks.cardClock(task) }
-    /// Past the waiting gate: the footer says it has waited too long on you.
-    private var overGate: Bool { waiting && clock?.kind == .waiting && clock?.tone == .over }
-    private var stage: BoardStage { BoardLogic.stage(of: task) }
 
-    var body: some View {
-        let watching = Self.isWatching(task)
-        let turning = (task.machine.map { $0.running && !task.isDone } ?? BoardLogic.bandTurns(status)) && !waiting && !watching
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                if showsTopRow { topRow }
-                Text(task.title).font(.system(size: 12, weight: .medium))
-                    .strikethrough(task.isDone).foregroundStyle(task.isDone ? .secondary : .primary)
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                let now = view.activity && !atPlan ? Self.nowLine(task: task, session: session, state: runState, showsPR: true) : nil
-                if let line = now {
-                    // The line opens the thread: the reply is one click away.
-                    HStack(spacing: 5) {
-                        if watching { Image(systemName: "eye").font(.system(size: 9.5)).foregroundStyle(.secondary).help("Watching the pull request: nothing runs on it now") }
-                        Text(line).font(.system(size: 10.5)).lineLimit(1)
-                            .foregroundStyle(task.machine?.isStopped == true || task.machine?.hold != nil || task.machine?.unmade != nil ? InspectorInk.removed : waiting ? InspectorInk.waitingLine : Color.secondary)
-                        if session?.unread == true { Circle().fill(SettingsTheme.accent).frame(width: 5, height: 5) }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { if session != nil { onOpenSession() } }
-                    .help(session == nil ? line : "Open the session (O)")
-                }
-                if view.activity, let activity = Self.activityLine(task) {
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.mini)
-                        Text(activity).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                    }
-                    .help(activity)
-                }
-                if turning, let phase = Self.phase(task) {
-                    // The phase the harness or the machine's Build is on; it changes on a report, never animated.
-                    PhaseBar(fraction: Double(phase.n) / Double(phase.of)).help("Phase \(phase.n) of \(phase.of)\(phase.name.map { ": \($0)" } ?? "")")
-                }
-                if let evidence = task.machine?.evidence, evidence.count > 0, !task.isDone { evidenceRow(evidence, thumbs: task.machine?.thumbs ?? []) }
-                chipsRow
-            }
-            .padding(.horizontal, 9).padding(.top, 8).padding(.bottom, hasFooter ? 6 : 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            footerBand
-        }
-        .background(WindowChrome.raised, in: RoundedRectangle(cornerRadius: Self.corner))
-        .clipShape(RoundedRectangle(cornerRadius: Self.corner))
-        .overlay {
-            if turning {
-                LiveBand(corner: Self.corner)
-            } else {
-                RoundedRectangle(cornerRadius: Self.corner).strokeBorder(Color.primary.opacity(0.08))
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if revealing, !Self.actions(task: task, session: session, canStart: canStart).isEmpty {
-                hoverActions.padding(4)
-                    .transition(.opacity.combined(with: .scale(scale: Motion.scale(0.9, reduceMotion), anchor: .topTrailing)))
-            }
-        }
-        .overlay {
-            if focused || selected {
-                RoundedRectangle(cornerRadius: Self.corner).strokeBorder(SettingsTheme.accent, lineWidth: 2).padding(1)
-            }
-        }
-        .onHover { hovering = $0 }
-        .contentShape(RoundedRectangle(cornerRadius: Self.corner))
-        // Transitions answer the user; nothing on a card moves by itself but the band.
-        .animation(Motion.press(reduceMotion), value: revealing)
-        .animation(Motion.press(reduceMotion), value: focused)
-        .animation(Motion.fade(reduceMotion), value: turning)
-    }
-
-    /// The pointer is on the card and its stage swaps Start for the action buttons.
-    private var revealing: Bool { hovering && Self.revealsOnHover(stage) }
-
-    private var showsStart: Bool {
-        task.machine?.action("start")?.allowed == true && !context.readOnly && !revealing
-    }
-
-    /// A personal task with no id, no project and no priority has no top row: only a dash would show.
-    private var showsTopRow: Bool {
-        context.displayId != nil || task.projectId != nil || task.machine?.project != nil || task.effectivePriority != .none || showsStart
-    }
-
-    /// Priority, the ticket's id, the project's dot; Start on the right in Intake.
-    private var topRow: some View {
-        HStack(spacing: 5) {
-            // Priority leads every card (the study's Priority page), whatever Display shows.
-            PriorityGlyph(priority: task.effectivePriority)
-            if view.properties.contains("id"), let id = context.displayId {
-                Text(id).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if view.properties.contains("project"), let p = context.project {
-                Circle().fill(Color(hex: BoardPalette.hex(p.hue))).frame(width: 6, height: 6).help(p.name)
-            }
-            Spacer(minLength: 0)
-            if showsStart {
-                Button(action: onStart) { Image(systemName: "play.fill").font(.system(size: 8.5)).frame(width: 20, height: 20)
-                    .background(SettingsTheme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 6)).foregroundStyle(SettingsTheme.accent) }
-                    .buttonStyle(.plain).help("Start it (a)").accessibilityLabel("Start it")
-            }
-        }
-        .frame(minHeight: 14)
-    }
-
-    /// What the card asks of you, at its foot: Allow or Deny while this Mac's live session of the ticket waits on a tool, else the
-    /// ticket's ask in words with a go-arrow. A card never answers a gate: the band opens what does.
     /// The tool request this Mac's live session of the ticket holds, while the ticket waits on you.
     private var permission: ApprovalInfo? {
         guard waiting, let live = session, case .claudeApproval(let a) = AgentCards.pending(for: live, approval: island.pendingApproval, question: island.pendingQuestion) else { return nil }
         return a
     }
 
-    private var hasFooter: Bool { permission != nil || Self.footer(task, over: overGate) != nil }
+    nonisolated private static func hint(_ words: String, _ key: String?) -> String { key.map { "\(words) (\($0))" } ?? words }
 
-    @ViewBuilder private var footerBand: some View {
-        if let a = permission {
-            band(.warn) {
-                Text("Allow \(a.command.isEmpty ? a.tool : a.command)?").font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.78)
-                Spacer(minLength: 4)
-                decision("checkmark", .ok, "Allow, as the notch would") { runs.decide(.allow, for: a.id) }
-                decision("xmark", .bad, "Deny") { runs.decide(.deny, for: a.id) }
+    var body: some View {
+        let needs = BoardCardState.needs(task)
+        let line = BoardCardState.line(task)
+        let turning = line?.kind == .working && needs == nil && !waiting
+        let shape = RoundedRectangle(cornerRadius: Self.corner)
+        Group {
+            if view.cardSize == .compact { compactBody(needs, line) } else { fullBody(needs, line) }
+        }
+        .background {
+            shape.fill(WindowChrome.raised)
+            if selected { shape.fill(SettingsTheme.accent.opacity(0.09)) }
+        }
+        .clipShape(shape)
+        .overlay { border(needs: needs, turning: turning, shape: shape) }
+        .overlay(alignment: .topLeading) { if selected { selectMark.offset(x: -6, y: -6) } }
+        .overlay {
+            if focused { RoundedRectangle(cornerRadius: Self.corner + 2).strokeBorder(SettingsTheme.accent, lineWidth: 2).padding(-2) }
+        }
+        .opacity(ghost ? 0.35 : task.isDone ? 0.62 : 1)
+        .onHover { if !preview { hovering = $0 } }
+        .contentShape(shape)
+        .allowsHitTesting(!preview)
+        // Transitions answer the user; nothing on a card moves by itself but the band.
+        .animation(Motion.press(reduceMotion), value: hovering)
+        .animation(Motion.press(reduceMotion), value: focused)
+        .animation(Motion.press(reduceMotion), value: selected)
+        .animation(Motion.fade(reduceMotion), value: turning)
+    }
+
+    /// Dragged, picked, open, asking, working, or at rest: the first that holds draws the border.
+    @ViewBuilder private func border(needs: BoardCardState.Needs?, turning: Bool, shape: RoundedRectangle) -> some View {
+        if ghost {
+            shape.strokeBorder(Color.primary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        } else if selected {
+            shape.strokeBorder(SettingsTheme.accent.opacity(0.45))
+        } else if open && !focused {
+            shape.strokeBorder(SettingsTheme.accent, lineWidth: 1)
+        } else if let needs {
+            shape.strokeBorder(needs.tone.base.opacity(needs.tone.ring))
+        } else if turning {
+            LiveBand(corner: Self.corner)
+        } else {
+            shape.strokeBorder(WindowChrome.hairline)
+        }
+    }
+
+    private var selectMark: some View {
+        Circle().fill(SettingsTheme.accent).frame(width: 16, height: 16)
+            .overlay { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
+            .background(Circle().fill(.background).padding(-2))
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Standard and Detailed
+
+    private func fullBody(_ needs: BoardCardState.Needs?, _ line: BoardCardState.Line?) -> some View {
+        let detailed = view.cardSize == .detailed
+        let hasFooter = permission != nil || needs != nil
+        var chips = BoardCardState.chips(task, properties: view.properties, size: view.cardSize, labelHues: context.labelHues,
+                                         waitsFor: context.waitsFor, dueDates: context.dueDates)
+        if let statusColumn { chips.insert(BoardCardState.Chip(property: "stage", text: statusColumn.name), at: 0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                keyRow
+                Text(task.title).font(.system(size: 12.5, weight: .medium))
+                    .strikethrough(task.isDone)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                if let line {
+                    stateLine(line)
+                    if let phase = line.phase { phaseBar(phase) }
+                }
+                if detailed, !task.brief.isEmpty {
+                    Text(task.brief).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                if detailed, view.thumbs, !task.isDone, let evidence = task.machine?.evidence, evidence.count > 0 {
+                    evidenceRow(evidence, thumbs: task.machine?.thumbs ?? [])
+                }
+                if !chips.isEmpty { chipsRow(chips) }
             }
-        } else if let footer = Self.footer(task, over: overGate) {
-            let tone = footer.tone
-            Button(action: { open(footer.opens) }) {
-                band(tone) {
-                    Image(systemName: footer.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tone.ink)
-                    Text(footer.text).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.78)
-                    if let sub = footer.sub { Text("· \(sub)").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .heavy)).foregroundStyle(Color(nsColor: .controlBackgroundColor))
-                        .frame(width: 15, height: 15).background(tone.ink, in: Circle())
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, hasFooter ? 8 : 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            footer(needs)
+        }
+    }
+
+    private var keyRow: some View {
+        HStack(spacing: 6) {
+            PriorityGlyph(priority: task.effectivePriority).opacity(task.priorityFromTriage == nil ? 1 : 0.55)
+            if view.properties.contains("id"), let id = context.displayId { idText(id) }
+            if view.properties.contains("project"), view.rows != .project, let p = context.project {
+                HStack(spacing: 4) {
+                    Circle().fill(Color(hex: BoardPalette.hex(p.hue))).frame(width: 6, height: 6)
+                    Text(p.name).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                 }
             }
-            .buttonStyle(.plain)
-            .help(footer.opens == .pullRequest ? "Open the pull request (P)" : footer.opens == .edit ? "Open the ticket" : "Open the ticket to answer it: \(task.machine?.question ?? task.machine?.reason ?? "it needs you")")
+            Spacer(minLength: 0)
+            if hovering && !preview { hoverActions.transition(.opacity) } else if task.isDone { doneMark }
+        }
+        // Fixed, so the 20 pt hover buttons never grow the card under the pointer.
+        .frame(height: 16)
+    }
+
+    private func idText(_ id: String) -> some View {
+        Text(id).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+
+    @ViewBuilder private var doneMark: some View {
+        if task.machine?.archiveReason == "cancelled" {
+            Text("Cancelled").font(.system(size: 11)).foregroundStyle(.secondary)
+        } else {
+            Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 
-    /// The footer's frame: a fixed band bleeding to the card's edges, softly tinted, a hairline above.
-    private func band<Content: View>(_ tone: Footer.Tone, @ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 5, content: content)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: Self.footerHeight, maxHeight: Self.footerHeight, alignment: .leading)
-            .background(tone.fill)
-            .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1) }
-            .contentShape(Rectangle())
-    }
-
-    private func decision(_ symbol: String, _ tone: Footer.Tone, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(tone.ink)
-                .frame(width: 20, height: 20).background(tone.fill, in: RoundedRectangle(cornerRadius: 6))
+    private func stateLine(_ line: BoardCardState.Line) -> some View {
+        let working = line.kind == .working
+        let words = view.activity ? line.text : line.short
+        return HStack(spacing: 6) {
+            if working {
+                ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+            } else {
+                Image(systemName: Self.symbol(line.kind)).font(.system(size: 11)).frame(width: 12)
+            }
+            Text(words).font(.system(size: 11)).lineLimit(1).truncationMode(.tail)
+            if session?.unread == true { Circle().fill(SettingsTheme.accent).frame(width: 5, height: 5) }
         }
-        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+        .foregroundStyle(working ? InspectorInk.working : Color.secondary)
+        .contentShape(Rectangle())
+        .onTapGesture { if session != nil { onOpenSession() } }
+        .help(session == nil ? words : Self.hint("Open the session", TicketGateKeys.keycap(.run)))
     }
 
-    private func open(_ target: Footer.Opens) {
-        switch target {
-        case .ticket: onApprove()
-        case .edit: onEdit()
-        case .pullRequest: if task.pullRequest != nil { onOpenPullRequest() } else { onApprove() }
+    nonisolated private static func symbol(_ kind: BoardCardState.Line.Kind) -> String {
+        switch kind {
+        case .working: "circle"
+        case .queued: "clock"
+        case .watching: "eye"
+        case .session: "person"
+        case .saving: "arrow.up.circle"
         }
     }
 
-    private var chipsRow: some View {
-        let chips = tagChips
-        return Group {
-            if !chips.isEmpty {
-                WrapLayout(spacing: 4) {
-                    ForEach(chips, id: \.text) { chip in
-                        HStack(spacing: 3) {
-                            if let dot = chip.dot { Circle().fill(dot).frame(width: 5, height: 5) }
-                            if let mark = chip.mark { HarnessMark(engine: mark, size: 8) }
-                            if let symbol = chip.symbol { Image(systemName: symbol).font(.system(size: 8.5, weight: .semibold)) }
-                            Text(chip.text)
-                        }
-                        .font(.system(size: 10)).monospacedDigit().lineLimit(1)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(chip.fill, in: Capsule())
-                        .foregroundStyle(chip.ink)
-                    }
+    /// One segment per step; past twelve the segments would be slivers, so the one bar.
+    @ViewBuilder private func phaseBar(_ phase: BoardCardState.Line.Phase) -> some View {
+        if phase.of > 12 {
+            PhaseBar(fraction: Double(phase.n) / Double(phase.of)).help("Step \(phase.n) of \(phase.of)")
+        } else {
+            HStack(spacing: 2) {
+                ForEach(0..<phase.of, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1.5).fill(i < phase.n ? Color(hex: BotState.working.hex) : Color.primary.opacity(0.08)).frame(height: 3)
                 }
             }
+            .help("Step \(phase.n) of \(phase.of)")
         }
     }
 
-    private struct Chip {
-        let text: String
-        var tone: Tone = .plain
-        var dot: Color? = nil
-        /// Only the clock's chip carries one: the timer.
-        var symbol: String? = nil
-        /// The engine chip's mark: the ticket picked its engine.
-        var mark: HarnessEngine? = nil
-        var fill: Color {
-            switch tone {
-            case .plain: Color.primary.opacity(0.05)
-            case .good: Color(hex: BotState.finished.hex).opacity(0.15)
-            case .warn: Color(hex: BotState.approval.hex).opacity(0.15)
-            case .bad: Color(hex: BotState.error.hex).opacity(0.14)
+    private func chipsRow(_ chips: [BoardCardState.Chip]) -> some View {
+        WrapLayout(spacing: 4) {
+            ForEach(chips) { chip in chipView(chip) }
+        }
+    }
+
+    private func chipView(_ chip: BoardCardState.Chip) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        let ink: Color = switch chip.look {
+        case .late, .failing: InspectorInk.removed
+        default: Color.secondary
+        }
+        return HStack(spacing: 4) {
+            if let hue = chip.hue { Circle().fill(Color(hex: BoardPalette.hex(hue))).frame(width: 6, height: 6) }
+            if let symbol = chip.symbol { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)) }
+            if case .changes(let added, let removed) = chip.look {
+                Text("+\(added)").foregroundStyle(InspectorInk.added)
+                Text("−\(removed)").foregroundStyle(InspectorInk.removed)
+            } else {
+                Text(chip.text).font(.system(size: 10.5, design: chip.look == .mono ? .monospaced : .default))
             }
         }
-        @MainActor var ink: Color {
-            switch tone {
-            case .plain: .secondary
-            case .good: InspectorInk.added
-            case .warn: InspectorInk.approval
-            case .bad: InspectorInk.removed
-            }
-        }
+        .font(.system(size: 10.5)).monospacedDigit().lineLimit(1)
+        .foregroundStyle(ink)
+        .padding(.horizontal, 6).frame(height: 18)
+        .background(Color.primary.opacity(0.04), in: shape)
+        .overlay(shape.strokeBorder(WindowChrome.hairline))
     }
 
-    /// Chips only when they say something: no glyphs, neutral unless they warn.
-    private var tagChips: [Chip] {
-        var out: [Chip] = []
-        if let statusColumn { out.append(Chip(text: statusColumn.name)) }
-        if let m = task.machine, !m.conflicts.isEmpty { out.append(Chip(text: "Not saved", tone: .bad)) }
-        // A draft moved to Done was cancelled: archived, and it stays in Done.
-        if task.isDone, task.machine?.archiveReason == "cancelled" { out.append(Chip(text: "Cancelled")) }
-        // The engine the ticket picked for itself; one it inherits says nothing here.
-        if let engine = task.engine { out.append(Chip(text: engine.name, mark: engine.engine)) }
-        if let clock {
-            let tone: Tone = switch clock.tone { case .plain: .plain; case .warn: .warn; case .over: .bad }
-            out.append(Chip(text: BoardClocks.text(clock, prefix: true), tone: tone, symbol: clock.kind == .waiting ? "timer" : nil))
-        }
-        if let pr = task.pullRequest, !task.isDone {
-            if pr.checks == .failing || task.machine?.failedCheck != nil { out.append(Chip(text: Self.checksChip(failed: pr.failed, first: task.machine?.failedCheck), tone: .bad)) }
-            else if pr.checks == .passing, ["awaiting_ship", "pr_watch"].contains(task.machine?.state) { out.append(Chip(text: "Ready to merge", tone: .good)) }
-        }
-        if let text = task.machine?.suggestion { out.append(Chip(text: text, symbol: "sparkles")) }
-        if let m = task.machine, let text = Self.criteriaChip(m) { out.append(Chip(text: text, tone: m.criteriaDone == m.criteriaTotal ? .good : .plain)) }
-        if view.properties.contains("estimate"), let time = Self.timeChip(task) { out.append(Chip(text: time)) }
-        if context.dueDates, let due = task.dueAt, !task.isDone, let chip = BoardLogic.dueChip(due) {
-            out.append(Chip(text: chip.text, tone: chip.late ? .bad : .plain))
-        }
-        if view.properties.contains("type"), task.kind == .bug { out.append(Chip(text: "bug", tone: .bad)) }
-        if view.properties.contains("labels"), let m = task.machine, !m.labels.isEmpty {
-            out += m.labels.prefix(3).map { Chip(text: $0.name, dot: Color(hex: BoardPalette.hex($0.hue))) }
-        } else if view.properties.contains("labels") {
-            out += task.labels.prefix(3).map { name in Chip(text: name, dot: context.labelHues[name].map { Color(hex: BoardPalette.hex($0)) }) }
-        }
-        if let m = task.machine { if m.subtasks > 0 { out.append(Chip(text: "\(m.subtasksDone)/\(m.subtasks)")) } }
-        else if !task.checklist.isEmpty { out.append(Chip(text: "\(task.checklist.filter(\.done).count)/\(task.checklist.count)")) }
-        if task.rolledCount > 0, !task.isDone {
-            out.append(Chip(text: task.rolledCount == 1 ? "Rolled over" : "Rolled \(task.rolledCount)×", tone: .warn))
-        }
-        if view.properties.contains("branch"), let b = task.branch { out.append(Chip(text: b)) }
-        if view.properties.contains("effort"), let e = task.effort { out.append(Chip(text: e)) }
-        if view.properties.contains("updated") { out.append(Chip(text: BoardLogic.ago(task.updatedAt, now: Date()))) }
-        return out
-    }
-
-    /// The pack's thumbnails, 40 × 26, as many as it holds up to two, then "+n"; the tick says you rated it.
+    /// The pack's thumbnails, as many as it holds up to three; the tick says you rated it.
     private func evidenceRow(_ evidence: BoardMachineFacts.Evidence, thumbs: [BoardMachineFacts.Thumb]) -> some View {
-        HStack(spacing: 3) {
-            ForEach(0..<min(2, evidence.count), id: \.self) { i in
+        HStack(spacing: 4) {
+            ForEach(0..<min(3, evidence.count), id: \.self) { i in
                 CardThumb(thumb: thumbs.indices.contains(i) ? thumbs[i] : nil, ticket: task.machine?.ticketId)
             }
-            if evidence.count > 2 { Text("+\(evidence.count - 2)").font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 1).background(Color.primary.opacity(0.05), in: Capsule()) }
             Spacer(minLength: 0)
             if evidence.seen { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(InspectorInk.added).help("You rated it") }
         }
@@ -445,55 +357,211 @@ struct BoardCardView: View {
         .accessibilityLabel("Evidence: \(evidence.count) item\(evidence.count == 1 ? "" : "s")\(evidence.seen ? ", rated" : "")")
     }
 
-    private var hoverActions: some View {
-        HStack(spacing: 2) {
-            ForEach(Self.actions(task: task, session: session, canStart: canStart), id: \.self) { a in
-                switch a {
-                case "start":   Button { onStart() } label: { Image(systemName: "play.fill") }.help("Start it: the Harness's pipeline (a)")
-                case "session": Button { onOpenSession() } label: { Image(systemName: "bubble.left") }.help("Open the session (O)")
-                default:        Button { onOpenPullRequest() } label: { Image(systemName: "arrow.up.right.square") }.help("Open the pull request (P)")
+    // MARK: The footer
+
+    /// What the card asks of you, at its foot: Allow or Deny while this Mac's live session of the ticket waits on a tool,
+    /// else the ticket's ask in words with its verb. A card never answers a gate: the band opens what does.
+    @ViewBuilder private func footer(_ needs: BoardCardState.Needs?) -> some View {
+        if let a = permission {
+            band(.warn) {
+                HStack(spacing: 6) {
+                    Text("Allow \(a.command.isEmpty ? a.tool : a.command)?").font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.78)
+                        .foregroundStyle(BoardCardState.Needs.Tone.warn.ink)
+                    Spacer(minLength: 4)
+                    decision("checkmark", .good, "Allow, as the notch would") { runs.decide(.allow, for: a.id) }
+                    decision("xmark", .bad, "Deny") { runs.decide(.deny, for: a.id) }
+                }
+            }
+        } else if let needs {
+            Button { go(needs.opens) } label: {
+                band(needs.tone) { needsRow(needs) }
+            }
+            .buttonStyle(.plain)
+            .help(needsHelp(needs))
+        }
+    }
+
+    /// The footer's frame: a band bleeding to the card's edges, in the tone's wash, with a hairline above.
+    private func band<Content: View>(_ tone: BoardCardState.Needs.Tone, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tone.base.opacity(tone.wash))
+            .overlay(alignment: .top) { Rectangle().fill(tone.base.opacity(tone.rule)).frame(height: 1) }
+            .contentShape(Rectangle())
+    }
+
+    /// One line when the words fit on it; else the words over the clock and the verb.
+    private func needsRow(_ needs: BoardCardState.Needs) -> some View {
+        let icon = Image(systemName: needs.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 14)
+        let text = Text(needs.text).font(.system(size: 11, weight: .semibold))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                icon
+                text.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 6)
+                needsTail(needs)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    icon.padding(.top, 1)
+                    text.lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    needsTail(needs)
                 }
             }
         }
-        .buttonStyle(.borderless).controlSize(.mini)
-        .padding(3)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(needs.tone.ink)
     }
-}
 
-extension BoardCardView.Footer.Tone {
-    /// The band's soft wash: the state's own colour, as the chips wear it.
-    @MainActor var fill: Color {
-        switch self {
-        case .warn: Color(hex: BotState.approval.hex).opacity(0.15)
-        case .bad: Color(hex: BotState.error.hex).opacity(0.14)
-        case .ok: Color(hex: BotState.finished.hex).opacity(0.15)
-        case .accent: SettingsTheme.accent.opacity(0.14)
+    private func needsTail(_ needs: BoardCardState.Needs) -> some View {
+        HStack(spacing: 6) {
+            if let clock = needs.clock { Text(clock).font(.system(size: 11, weight: .semibold)).monospacedDigit().opacity(0.85).lineLimit(1) }
+            HStack(spacing: 3) {
+                Text(needs.verb).font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .heavy))
+            }
+            .padding(.leading, 8).padding(.trailing, 7).padding(.vertical, 1)
+            .background(needs.tone.ink.opacity(0.14), in: Capsule())
+        }
+        .fixedSize()
+    }
+
+    private func needsHelp(_ needs: BoardCardState.Needs) -> String {
+        switch needs.opens {
+        case .pullRequest: Self.hint("Open the pull request", TicketGateKeys.keycap(.pull))
+        case .edit: "Open the ticket"
+        case .ticket: "Open the ticket to answer it: \(task.machine?.question ?? task.machine?.reason ?? "it needs you")"
         }
     }
 
-    /// The icon, the go-arrow's disc and the decision glyphs.
+    private func decision(_ symbol: String, _ tone: BoardCardState.Needs.Tone, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(tone.ink)
+                .frame(width: 20, height: 20).background(tone.base.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+
+    private func go(_ target: BoardCardState.Needs.Opens) {
+        switch target {
+        case .ticket: onApprove()
+        case .edit: onEdit()
+        case .pullRequest: if task.pullRequest != nil { onOpenPullRequest() } else { onApprove() }
+        }
+    }
+
+    // MARK: Compact
+
+    private func compactBody(_ needs: BoardCardState.Needs?, _ line: BoardCardState.Line?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                PriorityGlyph(priority: task.effectivePriority).opacity(task.priorityFromTriage == nil ? 1 : 0.55)
+                if view.properties.contains("id"), let id = context.displayId { idText(id) }
+                Spacer(minLength: 0)
+                // Hover swaps the word for the buttons: at 168 pt both do not fit.
+                if hovering && !preview { hoverActions.transition(.opacity) } else { compactMini(needs, line) }
+            }
+            .frame(height: 16)
+            Text(task.title).font(.system(size: 12, weight: .medium)).strikethrough(task.isDone)
+                .lineLimit(1).truncationMode(.tail).help(task.title)
+        }
+        .padding(EdgeInsets(top: 6, leading: 11, bottom: 7, trailing: 9))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            if let needs {
+                UnevenRoundedRectangle(cornerRadii: .init(topLeading: 0, bottomLeading: 0, bottomTrailing: 2, topTrailing: 2))
+                    .fill(needs.tone.base).frame(width: 3).padding(.vertical, 5)
+            }
+        }
+    }
+
+    @ViewBuilder private func compactMini(_ needs: BoardCardState.Needs?, _ line: BoardCardState.Line?) -> some View {
+        if let needs {
+            Text(needs.mini).font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(needs.tone.ink).lineLimit(1)
+        } else if let line {
+            if line.kind == .working {
+                ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+            } else {
+                Image(systemName: Self.symbol(line.kind)).font(.system(size: 11)).foregroundStyle(.tertiary).help(view.activity ? line.text : line.short)
+            }
+        } else if task.isDone {
+            doneMark
+        }
+    }
+
+    // MARK: Hover
+
+    /// Start when it can and nothing runs, the session when one does, the PR when there is one, then ⋯.
+    private var hoverActions: some View {
+        HStack(spacing: 2) {
+            if canStart, !context.readOnly, task.machine?.action("start")?.allowed == true {
+                iconButton("play.fill", size: 8.5, accent: true, help: Self.hint("Start it", TicketGateKeys.keycap(.start)), onStart)
+            }
+            ForEach(Self.actions(task: task, session: session, canStart: false), id: \.self) { a in
+                if a == "session" {
+                    iconButton("bubble.left", size: 10, help: Self.hint("Open the session", TicketGateKeys.keycap(.run)), onOpenSession)
+                } else {
+                    iconButton("arrow.up.right.square", size: 10, help: Self.hint("Open the pull request", TicketGateKeys.keycap(.pull)), onOpenPullRequest)
+                }
+            }
+            iconButton("ellipsis", size: 11, help: Self.hint("Actions", KeyShell.keycap(.menu)), onActions)
+        }
+        // The buttons sit flush with the card's edge, as the study draws them.
+        .padding(.trailing, -4)
+    }
+
+    private func iconButton(_ symbol: String, size: CGFloat, accent: Bool = false, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .semibold))
+                .foregroundStyle(accent ? SettingsTheme.accent : Color.secondary)
+                .frame(width: 20, height: 20)
+                .background(accent ? SettingsTheme.accent.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+}
+
+private extension BoardCardState.Needs.Tone {
+    /// The state's own colour, for washes and borders.
+    var base: Color {
+        switch self {
+        case .warn: Color(hex: BotState.approval.hex)
+        case .bad: Color(hex: BotState.error.hex)
+        case .good: Color(hex: BotState.finished.hex)
+        }
+    }
+
+    /// Text and symbols: dark enough on a light page, light on a dark one.
     @MainActor var ink: Color {
         switch self {
         case .warn: InspectorInk.approval
         case .bad: InspectorInk.removed
-        case .ok: InspectorInk.added
-        case .accent: SettingsTheme.accent
+        case .good: InspectorInk.added
         }
     }
+
+    var wash: Double { self == .bad ? 0.08 : 0.09 }
+    /// The card's border while it asks.
+    var ring: Double { self == .warn ? 0.45 : 0.40 }
+    /// The band's hairline.
+    var rule: Double { self == .warn ? 0.30 : 0.28 }
 }
 
-/// One of the pack's thumbnails, 40 × 26: the machine's image once read, the plain tile until then or without one.
+/// One of the pack's thumbnails, 44 × 28: the machine's image once read, the plain tile until then or without one.
 struct CardThumb: View {
     let thumb: BoardMachineFacts.Thumb?
     let ticket: String?
     @Environment(CardThumbs.self) private var thumbs
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 4).fill(SettingsTheme.accent.opacity(0.14)).frame(width: 40, height: 26)
+        RoundedRectangle(cornerRadius: 4).fill(SettingsTheme.accent.opacity(0.14)).frame(width: 44, height: 28)
             .overlay {
                 if let thumb, let image = thumbs.images[thumb.href] {
-                    Image(nsImage: image).resizable().scaledToFill().frame(width: 40, height: 26).clipShape(RoundedRectangle(cornerRadius: 4))
+                    Image(nsImage: image).resizable().scaledToFill().frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 4))
                 } else {
                     Image(systemName: thumb?.kind == "video" ? "play.fill" : "photo").font(.system(size: 10)).foregroundStyle(SettingsTheme.accent.opacity(0.7))
                 }
