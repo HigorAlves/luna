@@ -34,3 +34,19 @@ describe("the stream's log", () => {
     expect(await rows()).toHaveLength(1);
   });
 });
+
+describe("roll", () => {
+  it("writes one roll log row for each ticket it moves, in the same transaction, and none for one it skips", async () => {
+    const store = new PgPlannerStore(db);
+    const make = async (day: string) => {
+      const [row] = (await db.query("insert into tasks (title, state, retries) values ('t', 'draft', '{}') returning id")) as Array<{ id: string }>;
+      await db.query("update task_plan set day = $2 where task_id = $1", [row!.id, day]);
+      return row!.id;
+    };
+    const moved = await make("2026-12-20");
+    const skipped = await make("2026-12-22");
+    const move = (id: string, from: string) => ({ id, day: "2026-12-23", dayOrder: 1, startMinute: null, rolledCount: 1, lastRoll: { from, onto: "2026-12-23" } }) as const;
+    expect(await store.roll([move(moved, "2026-12-20"), move(skipped, "2026-12-21")])).toEqual([moved]);
+    expect(await db.query("select task_id, from_day, onto_day from planner_rolls where task_id in ($1, $2)", [moved, skipped])).toEqual([{ task_id: moved, from_day: "2026-12-20", onto_day: "2026-12-23" }]);
+  });
+});
