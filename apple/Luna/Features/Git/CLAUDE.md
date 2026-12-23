@@ -31,11 +31,11 @@ Git, the window's third mode: GitInbox rules, checkouts, store, actions and the 
 - `GitListView.swift` — the band (the line, the sort, the pill, Filter, the toggle), the notices, the groups or the feed, the keys; GitNothingCard, GitOfflineCard
 - `GitMachineCard.swift`
 - `GitMode.swift`
-- `GitPullDetailViews.swift` — threads, files, patch, the comment box
+- `GitPullDetailViews.swift` — threads, files, the comment box
 - `GitPullRow.swift` — two lines, the second says why it waits; + GitCheckGlyph, GitAvatar, GitTag, RightClickCatcher
 - `GitReviewDiff.swift` — the review page's diff
 - `GitReviewPage.swift` — the review page in the window
-- `GitSheets.swift` — Merge, Close, No checkout on the Harness
+- `GitSheets.swift` — No checkout on the Harness
 - `GitSidebar.swift` — the search, Needs you and What changed, the groups in one order, the repositories, the accounts
 
 ## Rules

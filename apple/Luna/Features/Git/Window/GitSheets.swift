@@ -1,10 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// The confirmations Git asks before the machine writes, as the study's states draw
-/// them: Merge (what happens to the branch), Close without merging (the branch
-/// stays), and No checkout on the machine (Clone and start). Nothing is sent until the
-/// sheet's own button; a failure stays in the sheet, in GitHub's words.
+/// The confirmation Git asks before the machine writes: No checkout on the machine
+/// (Clone and start). Nothing is sent until the sheet's own button; a failure stays in
+/// the sheet, in GitHub's words.
 struct GitSheetFrame<Body: View>: View {
     let title: String
     @ViewBuilder let content: () -> Body
@@ -38,81 +37,6 @@ struct GitWriterRow: View {
     var body: some View {
         if let login = desk.writer(pull).login {
             HStack { Text("As").foregroundStyle(.secondary); Spacer(); Text(login) }
-        }
-    }
-}
-
-/// "Merge luna-notch #27 into main?": what the machine does, and what happens to the branch.
-struct GitMergeSheet: View {
-    @Environment(GitActions.self) private var actions
-    let pull: GitPull
-    let onDone: () -> Void
-    @State private var working = false
-    @State private var failure: String?
-
-    var body: some View {
-        let policy = GitMergePolicy.machine(fromFork: pull.pr.fromFork)
-        GitSheetFrame(title: "Merge pull request") {
-            Text("Merge \(Text(verbatim: "\(pull.repoName) #\(pull.pr.number)").font(.system(size: 12, design: .monospaced))) into \(Text(pull.pr.base.isEmpty ? "its base" : pull.pr.base).font(.system(size: 12, design: .monospaced)))?")
-                .foregroundStyle(GitInk.strong)
-            HStack { Text("Method").foregroundStyle(.secondary); Spacer(); Text(policy.methodLine) }
-            HStack { Text("Branch").foregroundStyle(.secondary); Spacer(); Text(policy.branchLine) }
-            GitSheetFailure(text: failure)
-            HStack(spacing: 6) {
-                Spacer()
-                Button("Cancel", action: onDone).buttonStyle(InspectorButtonStyle(tone: .grey)).keyboardShortcut(.cancelAction)
-                // The machine's merge is asked by the list's keys (`GitDesk`), where only y answers.
-                Button(working ? "Merging…" : "Merge") { merge() }
-                    .buttonStyle(InspectorButtonStyle(tone: .primary))
-                    .disabled(working)
-            }
-            .padding(.top, 4)
-        }
-    }
-
-    private func merge() {
-        guard !working else { return }
-        working = true; failure = nil
-        Task {
-            do { try await actions.merge(pull); onDone() }
-            catch { failure = error.localizedDescription }
-            working = false
-        }
-    }
-}
-
-/// "Close luna-notch #29 without merging?": the branch stays.
-struct GitCloseSheet: View {
-    @Environment(GitActions.self) private var actions
-    let pull: GitPull
-    let onDone: () -> Void
-    @State private var working = false
-    @State private var failure: String?
-
-    var body: some View {
-        GitSheetFrame(title: "Close without merging") {
-            Text("Close \(Text(verbatim: "\(pull.repoName) #\(pull.pr.number)").font(.system(size: 12, design: .monospaced))) without merging it?")
-                .foregroundStyle(GitInk.strong)
-            HStack { Text("Branch").foregroundStyle(.secondary); Spacer(); Text("Stays") }
-            GitSheetFailure(text: failure)
-            HStack(spacing: 6) {
-                Spacer()
-                Button("Cancel", action: onDone).buttonStyle(InspectorButtonStyle(tone: .grey)).keyboardShortcut(.cancelAction)
-                Button(working ? "Closing…" : "Close") { close() }
-                    .buttonStyle(InspectorButtonStyle(tone: .grey, ink: InspectorInk.removed))
-                    .disabled(working)
-            }
-            .padding(.top, 4)
-        }
-    }
-
-    private func close() {
-        guard !working else { return }
-        working = true; failure = nil
-        Task {
-            do { try await actions.close(pull); onDone() }
-            catch { failure = error.localizedDescription }
-            working = false
         }
     }
 }

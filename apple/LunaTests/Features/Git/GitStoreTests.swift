@@ -14,26 +14,7 @@ import LunaDesign
 struct GitStoreTests {
     private typealias T = GitInboxTests
 
-    private var pulls: [GitPull] {
-        [T.pull(T.pr(1, repo: "o/a", review: .approved, hoursAgo: 2)),
-         T.pull(T.pr(2, repo: "o/b", checks: T.red, hoursAgo: 3)),
-         T.pull(T.pr(3, repo: "o/a", checks: T.running)),
-         T.pull(T.pr(4, repo: "o/a", author: "them"), asked: true)]
-    }
-
-    @Test func theListIsTheViewNarrowedByTheSearchAndTheFilter() {
-        let all = GitStore.sections(pulls, view: .needsYou, query: "", repository: nil)
-        #expect(all.map(\.split) == [.reviewRequested, .ciFailed, .readyToMerge, .ciRunning])
-        #expect(GitStore.sections(pulls, view: .needsYou, query: "", repository: "O/B").flatMap(\.pulls).map(\.pr.number) == [2])
-        #expect(GitStore.sections(pulls, view: .needsYou, query: "#3", repository: nil).map(\.split) == [.ciRunning])
-    }
-
-    @Test func theArrowsWalkTheOpenSectionsTopToBottom() {
-        let sections = GitStore.sections(pulls, view: .needsYou, query: "", repository: nil)
-        let id = { (n: Int) in "o/\(n == 2 ? "b" : "a")#\(n)" }
-        #expect(GitStore.order(sections, toggled: []) == [id(4), id(2), id(1)], "review requested, CI failed, ready; CI running is folded")
-        #expect(GitStore.order(sections, toggled: [.ciRunning]).count == 4, "a folded section opened")
-        #expect(GitStore.order(sections, toggled: [.ciFailed]).count == 2, "an open section folded")
+    @Test func theArrowsStepOverTheRows() {
         #expect(GitStore.step(["a", "b", "c"], from: "b", by: 1) == "c")
         #expect(GitStore.step(["a", "b", "c"], from: "c", by: 1) == "c", "the last row stays")
         #expect(GitStore.step(["a", "b", "c"], from: "a", by: -1) == "a")
@@ -98,7 +79,7 @@ struct GitStoreTests {
         #expect(git.order == [a.id], "the Filter")
         git.repository = nil
         git.toggled = [.ciFailed]
-        #expect(git.order.isEmpty && git.sections.count == 1, "a folded section")
+        #expect(git.order.isEmpty && git.groups.count == 1, "a folded group")
         git.toggled = []
         git.gone(a.id)
         #expect(git.pulls.map(\.pr.number) == [2], "merged here: off the list before the poll catches up")
@@ -122,10 +103,10 @@ struct GitStoreTests {
         // What the view is over (as All repos'), then narrowed to the repository by its sections and count.
         #expect(Set(git.shownPulls.map(\.pr.number)).isSuperset(of: [1, 7]), "the sidebar's repository")
         #expect(git.shownCount == 2)
-        #expect(Set(git.sections.flatMap(\.pulls).map(\.pr.number)) == [1, 7])
+        #expect(Set(git.groups.flatMap(\.pulls).map(\.pr.number)) == [1, 7])
         git.view = .needsYou
         git.repository = "o/discover"
-        #expect(Set(git.sections.flatMap(\.pulls).map(\.pr.number)).isSuperset(of: [1]) && git.pull(theirs.id) != nil, "the Filter's repository")
+        #expect(Set(git.groups.flatMap(\.pulls).map(\.pr.number)).isSuperset(of: [1]) && git.pull(theirs.id) != nil, "the Filter's repository")
         // Not read yet: the inbox's alone, never an empty list.
         state.githubAllSnapshot = nil
         git.repository = nil

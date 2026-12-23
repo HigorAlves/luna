@@ -217,20 +217,16 @@ struct GitSnapshot {
         }
     }
 
-    /// GitParts' confirmations: Merge, Close, No checkout on the machine; and the notch's Up next.
+    /// GitParts' confirmation: No checkout on the machine; and the notch's Up next.
     @Test func renderTheSheetsAndTheNotch() throws {
         seed()
         defer { reset() }
         let pulls = GitStore.shared.pulls
-        let ready = try #require(pulls.first { $0.pr.number == 27 })
-        let answering = try #require(pulls.first { $0.pr.number == 29 })
         let orc = try #require(pulls.first { $0.pr.number == 14 })
         let snapshot = Self.snapshot
         let line = try #require(UpNext.lines(UpNext.Inputs(github: snapshot)).first { $0.kind == .reviews })
         for dark in [false, true] {
             NSAppearance.current = NSAppearance(named: dark ? .darkAqua : .aqua)
-            try write(GitMergeSheet(pull: ready, onDone: {}).background(WindowChrome.raised).background(SettingsTheme.page), "merge", width: 340, height: 150, dark: dark)
-            try write(GitCloseSheet(pull: answering, onDone: {}).background(WindowChrome.raised).background(SettingsTheme.page), "close", width: 340, height: 120, dark: dark)
             try write(GitCloneSheet(pull: orc, action: .review, onCloned: { _ in }, onCancel: {}).background(WindowChrome.raised).background(SettingsTheme.page),
                       "clone", width: 340, height: 150, dark: dark)
         }

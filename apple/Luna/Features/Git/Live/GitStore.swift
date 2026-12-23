@@ -129,7 +129,6 @@ final class GitStore {
     }
 
     struct Listed {
-        let sections: [GitSection]
         let groups: [GitGroup]
         /// The rows the arrows walk; in What changed, the filtered entries' pull requests, each once.
         let order: [String]
@@ -192,7 +191,6 @@ final class GitStore {
     nonisolated static func listed(_ all: [GitPull], view: GitView, query: String, repository: String?, sort: GitSort,
                                    toggled: Set<GitGroupKind>, filter: GitFeedFilter, notes: [String: GitHarnessNote],
                                    events: [GitEvent], seenAt: Date?, logins: [String], now: Date) -> Listed {
-        let sections = Self.sections(all, view: view, query: query, repository: repository)
         let kept = all.filter { p in
             GitInbox.matches(p, query: query) && (repository.map { p.pr.repository.caseInsensitiveCompare($0) == .orderedSame } ?? true)
         }
@@ -211,7 +209,7 @@ final class GitStore {
         } else {
             order = GitGroups.order(groups, toggled: toggled)
         }
-        return Listed(sections: sections, groups: groups, order: order, count: GitInbox.count(kept, in: view), stories: stories,
+        return Listed(groups: groups, order: order, count: GitInbox.count(kept, in: view), stories: stories,
                       entries: shown, days: GitFeed.days(shown, seenAt: seenAt, now: now), feedCounts: GitFeed.counts(every),
                       unseen: GitFeed.unseen(every, seenAt: seenAt, now: now), newest: every.first?.at)
     }
@@ -331,8 +329,6 @@ final class GitStore {
     }
     /// The sidebar's repositories, most pull requests first.
     var repositories: [GitRepository] { derived.repositories }
-    /// The list as shown: the view, narrowed by the search and the Filter.
-    var sections: [GitSection] { listed.sections }
     /// The rows the arrows walk, top to bottom.
     var order: [String] { listed.order }
     /// The band's count for what is shown.
@@ -433,26 +429,6 @@ final class GitStore {
         #else
         true
         #endif
-    }
-
-    /// The list as shown: the view, narrowed by the search and the Filter.
-    nonisolated static func sections(_ pulls: [GitPull], view: GitView, query: String, repository: String?) -> [GitSection] {
-        let kept = pulls.filter { p in
-            GitInbox.matches(p, query: query)
-                && (repository.map { p.pr.repository.caseInsensitiveCompare($0) == .orderedSame } ?? true)
-        }
-        return GitInbox.sections(kept, in: view)
-    }
-
-    /// Whether a section shows its rows: its default, unless the user toggled it.
-    nonisolated static func isOpen(_ s: GitSection, toggled: Set<GitGroupKind>) -> Bool {
-        let kind = GitGroupKind(s.split)
-        return s.folded ? toggled.contains(kind) : !toggled.contains(kind)
-    }
-
-    /// The rows the arrows walk: every open section's, top to bottom.
-    nonisolated static func order(_ sections: [GitSection], toggled: Set<GitGroupKind>) -> [String] {
-        sections.filter { isOpen($0, toggled: toggled) }.flatMap { $0.pulls.map(\.id) }
     }
 
     /// The next row up or down from `current`; the first when none is picked.

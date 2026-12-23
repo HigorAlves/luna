@@ -11,10 +11,8 @@ struct GitPullDetailSection: View {
     @Environment(GitDesk.self) private var desk
     @State private var showSettled = false
     @State private var replying: String?
-    /// The file whose change is open.
-    @State private var opened: OpenFile?
-
-    struct OpenFile: Identifiable { let file: GitPullDetails.File; var id: String { file.path } }
+    @Environment(BoardNavigator.self) private var nav
+    @Environment(GitStore.self) private var git
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -37,7 +35,6 @@ struct GitPullDetailSection: View {
                 .inspectorCard()
         }
         .task(id: "\(pull.id) \(pull.pr.updatedAt.timeIntervalSince1970) \(pull.pr.machine?.head ?? "")") { await details.read(pull) }
-        .sheet(item: $opened) { GitPatchSheet(pull: pull, file: $0.file, onClose: { opened = nil }) }
     }
 
     private func line(_ text: String) -> some View {
@@ -124,7 +121,7 @@ struct GitPullDetailSection: View {
                 Text(GitThreadWords.files(detail.files)).font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             ForEach(detail.files) { f in
-                Button { opened = OpenFile(file: f) } label: {
+                Button { nav.showGit(pick: pull.pr.url); git.review(pull.id, path: f.path) } label: {
                     HStack(spacing: 6) {
                         Text(f.path).font(.system(size: 11.5, design: .monospaced)).lineLimit(1).truncationMode(.head)
                         Spacer(minLength: 6)
@@ -228,61 +225,6 @@ struct GitRerunRow: View {
                 .help(off.map { "Off: " + $0 } ?? "The failed jobs of its workflows, on GitHub; asks first")
             }
             GitSheetFailure(text: desk.failure(slot))
-        }
-    }
-}
-
-/// One file's change, read as it opens.
-struct GitPatchSheet: View {
-    let pull: GitPull
-    let file: GitPullDetails.File
-    let onClose: () -> Void
-    @Environment(GitPullDetails.self) private var details
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(file.path).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.head)
-                    if let was = file.previousPath {
-                        Text("was \(was)").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                    }
-                }
-                Spacer(minLength: 8)
-                GitCounts(additions: file.additions, deletions: file.deletions)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            Rectangle().fill(WindowChrome.hairline).frame(height: 1)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(WindowChrome.hairline).frame(height: 1)
-            HStack(spacing: 8) {
-                Button { NSWorkspace.shared.open(pull.pr.url.appending(path: "files")) } label: { Text("Open on GitHub ↗") }
-                    .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
-                Spacer()
-                Button("Close", action: onClose).buttonStyle(InspectorButtonStyle(tone: .grey)).keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-        }
-        .frame(width: 760, height: 560)
-        .background(SettingsTheme.page)
-        .task(id: file.path) { await details.readPatch(file.path, of: pull) }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch details.patch(file.path, of: pull) {
-        case .reading, nil: Text("Reading…").font(.system(size: 12)).foregroundStyle(.secondary)
-        case .failed(let why):
-            VStack(spacing: 8) {
-                GitSheetFailure(text: why)
-                Button("Read again") { Task { await details.readPatch(file.path, of: pull) } }.buttonStyle(InspectorButtonStyle(tone: .grey))
-            }
-            .padding(20)
-        case .read(let patch):
-            if let why = patch.why {
-                Text(why).font(.system(size: 12)).foregroundStyle(.secondary).padding(20)
-            } else {
-                ScrollView { GitPatchLines(lines: patch.lines, path: file.path) }
-            }
         }
     }
 }
