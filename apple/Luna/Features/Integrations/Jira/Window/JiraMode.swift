@@ -17,14 +17,19 @@ extension AgentsView {
     @ViewBuilder var jiraInspector: some View {
         // Jira's inspector is the study's 400 pt, beside the list while an issue is picked and the band's toggle is on.
         if jira.isSetUp, inspector, let pick = jiraPick {
-            JiraInspector(row: pick, now: Date(), onOpenTicket: { nav.show(task: $0) })
-                .id(pick.id)
-                .frame(width: JiraInspector.width)
-                .frame(maxHeight: .infinity)
-                .background(SettingsTheme.page)
-                .overlay(alignment: .leading) { Rectangle().fill(WindowChrome.hairline).frame(width: 1) }
-                .ignoresSafeArea(edges: .top)
-                .transition(.move(edge: .trailing))
+            // The column stays while the pick changes; only what is in it is new, at once. With the id on the column, the
+            // old inspector and the new one slid side by side, and the column was twice as wide for a moment.
+            ZStack(alignment: .topLeading) {
+                JiraInspector(row: pick, now: Date(), onOpenTicket: { nav.show(task: $0) })
+                    .id(pick.id)
+                    .transition(.identity)
+            }
+            .frame(width: JiraInspector.width)
+            .frame(maxHeight: .infinity)
+            .background(SettingsTheme.page)
+            .overlay(alignment: .leading) { Rectangle().fill(WindowChrome.hairline).frame(width: 1) }
+            .ignoresSafeArea(edges: .top)
+            .transition(.move(edge: .trailing))
         }
     }
 
