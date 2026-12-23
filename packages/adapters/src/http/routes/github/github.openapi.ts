@@ -8,7 +8,7 @@ import { TaskSchema } from "../../openapi/task.schema.ts";
 import { errorResponses, expectSame, jsonBody, jsonContent, type Same } from "../../openapi/schemas.ts";
 
 import { IdempotencyKeyHeader } from "../../idempotency.ts";
-import { HostQuery } from "./github-area.openapi.ts";
+import { HostQuery } from "./host-query.openapi.ts";
 
 const TAGS = ["GitHub"];
 

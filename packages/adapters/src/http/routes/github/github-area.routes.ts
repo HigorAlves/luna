@@ -3,14 +3,15 @@
 import type { ApiError, PrSnapshot } from "@hardness/contracts";
 import type { Context } from "hono";
 
-import type { GitHubAccountStore, GitHubPicks } from "@hardness/application/github";
+import type { GitHubAccountStore, GitHubActivity, GitHubPicks, PrReads } from "@hardness/application/github";
+import { BadActivityCursorError, HeadMovedError } from "@hardness/application/github";
 import { GitHubError, NoAccountError, RepositoryMovedError } from "@hardness/application/shared";
 import { NoBranchError, UnsupportedHostError } from "@hardness/application/github";
 import { NoFileInPrError, NoRunError, NoThreadError, type PrWrites, RefusedBodyError } from "@hardness/application/github";
 import { PendingKeyError, ReusedKeyError, type SendOnce } from "@hardness/application/ops";
 import { GITHUB_HOST, parseRepo } from "@hardness/domain/github";
 import { createOpenApiRouter } from "../../openapi/router.ts";
-import { accountsRoute, commentRoute, patchRoute, pickOwnerRoute, pickRepoRoute, replyRoute, rerunRoute, resolveRoute } from "./github-area.openapi.ts";
+import { accountsRoute, commentRoute, lineCommentRoute, listGitHubActivityRoute, markGitHubSeenRoute, patchRoute, pickOwnerRoute, pickRepoRoute, prChecksRoute, prTimelineRoute, replyRoute, rerunRoute, resolveRoute, updateBranchRoute } from "./github-area.openapi.ts";
 import { BadRequest, IDEMPOTENCY_KEY_MAX, prParams } from "../kit.ts";
 
 /** What the area needs of the PR lists. */
@@ -29,6 +30,10 @@ export interface GitHubAreaRoutesDeps {
   pulls: PullsAccounts;
   writes: PrWrites;
   once: SendOnce;
+  /** Absent: the story and the checks of a PR are not mounted. */
+  reads?: PrReads;
+  /** Absent: the feed and the seen mark are not mounted. */
+  activity?: GitHubActivity;
 }
 
 /** 404 for a pick of an account that is not there. */
@@ -51,6 +56,8 @@ export function githubErrors(error: Error, c: Context): Response | null {
   if (error instanceof RepositoryMovedError) return answer(409, "repository_moved");
   if (error instanceof UnsupportedHostError) return answer(400, "unsupported_host");
   if (error instanceof RefusedBodyError) return answer(400, "invalid_request");
+  if (error instanceof HeadMovedError) return answer(409, "head_moved");
+  if (error instanceof BadActivityCursorError) return answer(400, "invalid_request");
   if (error instanceof NoBranchError) return answer(409, "no_branch");
   if (error instanceof NoThreadError) return answer(404, "no_thread");
   if (error instanceof NoRunError) return answer(404, "no_run");
@@ -68,7 +75,7 @@ function names(host: string, owner: string, name = "x"): void {
   if (!parseRepo(`${GITHUB_HOST}/${owner}/${name}`)) throw new BadRequest("not a GitHub owner or repository name");
 }
 
-export function githubAreaRoutes({ store, picks, pulls, writes, once }: GitHubAreaRoutesDeps) {
+export function githubAreaRoutes({ store, picks, pulls, writes, once, reads, activity }: GitHubAreaRoutesDeps) {
   const app = createOpenApiRouter();
 
   const accounts = async () => {
@@ -143,8 +150,10 @@ export function githubAreaRoutes({ store, picks, pulls, writes, once }: GitHubAr
   });
   app.openapi(resolveRoute, async (c) => {
     const { repo, number } = pr(c);
-    await writes.resolve(repo, number, c.req.valid("param").threadId);
-    return c.json({ resolved: true as const }, 200);
+    const { resolved } = c.req.valid("json");
+    const { threadId } = c.req.valid("param");
+    await (resolved ? writes.resolve(repo, number, threadId) : writes.unresolve(repo, number, threadId));
+    return c.json({ resolved }, 200);
   });
   app.openapi(rerunRoute, async (c) => {
     const { repo, number } = pr(c);
@@ -155,5 +164,32 @@ export function githubAreaRoutes({ store, picks, pulls, writes, once }: GitHubAr
     const { repo, number } = pr(c);
     return c.json(await writes.patch(repo, number, c.req.valid("query").path), 200);
   });
+  app.openapi(lineCommentRoute, async (c) => {
+    const { repo, number } = pr(c);
+    const input = c.req.valid("json");
+    return c.json(await keyed(c, lineCommentRoute, { repo, number, ...input }, () => writes.lineComment(repo, number, input)), 201);
+  });
+  app.openapi(updateBranchRoute, async (c) => {
+    const { repo, number } = pr(c);
+    await writes.updateBranch(repo, number, c.req.valid("json").expectedHead);
+    return c.json({ updated: true as const }, 202);
+  });
+  if (reads) {
+    app.openapi(prTimelineRoute, async (c) => {
+      const { repo, number } = pr(c);
+      return c.json(await reads.timeline(repo, number), 200);
+    });
+    app.openapi(prChecksRoute, async (c) => {
+      const { repo, number } = pr(c);
+      return c.json(await reads.checks(repo, number), 200);
+    });
+  }
+  if (activity) {
+    app.openapi(listGitHubActivityRoute, async (c) => c.json(await activity.page(c.req.valid("query")), 200));
+    app.openapi(markGitHubSeenRoute, async (c) => {
+      await activity.seen(new Date(c.req.valid("json").at));
+      return c.body(null, 204);
+    });
+  }
   return app;
 }

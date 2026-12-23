@@ -31,7 +31,7 @@ import type { PolicyStore } from "@hardness/application/projects";
 import type { StageRunner } from "@hardness/application/shared";
 import type { PrDesk } from "@hardness/application/github";
 import type { PrWatch } from "@hardness/application/github";
-import type { GitHubPulls } from "@hardness/application/github";
+import type { GitHubActivity, GitHubPulls } from "@hardness/application/github";
 import type { Questionnaires } from "@hardness/application/compliance";
 import type { RepoRefs } from "@hardness/application/projects";
 import type { RepoMap } from "@hardness/application/projects";
@@ -162,6 +162,7 @@ export interface Machine {
 
   // pulls.ts
   pulls: GitHubPulls;
+  githubActivity: GitHubActivity | null;
   prDesk: PrDesk;
   prWatch: PrWatch;
   prTasks: NonNullable<AppDeps["prTasks"]>;
