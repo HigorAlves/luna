@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@hardness/contracts": "workspace:*",
-    "hono": "^4.13.13",
+    "hono": "^4.13.26",
     "pg": "^8.23.1",
     "typeorm": "^1.1.2",
     "zod": "^4.6.7"
