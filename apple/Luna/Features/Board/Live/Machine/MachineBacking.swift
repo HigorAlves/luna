@@ -490,24 +490,57 @@ final class MachineBacking {
     /// Asks what a move asks first, then sends it.
     private func ask(_ drop: TicketDrop, _ id: UUID, _ stage: BoardStage) {
         let wire = MachineBoardMap.wire(id)
-        func send(_ drop: TicketDrop) {
-            Task { [weak self] in
-                guard let self else { return }
-                do { try await source.act { try await $0.move(wire, drop) } } catch {
-                    if let error = error as? MachineError, let more = drop.asks(after: error) { question(more, drop) }
-                    else if !(error is CancellationError) { host?.refuse(Self.words(error)) }
-                }
-                refresh()
-            }
+        func go(_ drop: TicketDrop) {
+            Task { [weak self] in await self?.send(drop, wire: wire, asked: { question($0, $1) }) }
         }
         func question(_ ask: TicketDrop.Ask, _ drop: TicketDrop) {
             let title = "Move \(name(id)) to \(MachineBoardMap.column(stage).rawValue)?"
             switch ask {
             case .confirm(let sentence):
-                host?.ask(BoardAsk(title: title, message: sentence, verb: "Move", destructive: true) { _ in send(drop.confirmed()) })
+                host?.ask(BoardAsk(title: title, message: sentence, verb: "Move", destructive: true) { _ in go(drop.confirmed()) })
             }
         }
-        if let first = drop.asks { question(first, drop) } else { send(drop) }
+        if let first = drop.asks { question(first, drop) } else { go(drop) }
+    }
+
+    /// One move, sent. `asked` hears a refusal that an answer would carry; with none, it is said like any other.
+    private func send(_ drop: TicketDrop, wire: String, asked: ((TicketDrop.Ask, TicketDrop) -> Void)? = nil) async {
+        do { try await source.act { try await $0.move(wire, drop) } } catch {
+            if let error = error as? MachineError, let more = drop.asks(after: error), let asked { asked(more, drop) }
+            else if !(error is CancellationError) { host?.refuse(Self.words(error)) }
+        }
+        refresh()
+    }
+
+    /// A drop of several cards on one stage. All or none: a refusal for any card is said and nothing is sent.
+    /// One question for the batch, not one each: the confirmations would overwrite each other.
+    @discardableResult
+    func placeAll(_ ids: [UUID], _ stage: BoardStage) -> Bool {
+        if let why = readOnly { return refused(why) }
+        var moves: [(wire: String, drop: TicketDrop)] = []
+        for id in ids {
+            let wire = MachineBoardMap.wire(id)
+            guard let ticket = source.tickets[wire] else {
+                return refused(held.tasks[id] != nil ? "The Harness is still making this ticket." : "The Harness doesn't have this ticket.")
+            }
+            if MachineBoardMap.stage(ticket.column) == stage { continue }
+            switch TicketDrop.of(ticket, on: MachineBoardMap.column(stage)) {
+            case .failure(let why): return refused("\(name(id)): \(why.reason)")
+            case .success(let drop): moves.append((wire, drop))
+            }
+        }
+        guard !moves.isEmpty else { return true }
+        func go(_ moves: [(wire: String, drop: TicketDrop)]) {
+            Task { [weak self] in for move in moves { await self?.send(move.drop, wire: move.wire) } }
+        }
+        guard let sentence = moves.lazy.compactMap({ $0.drop.confirm }).first else { go(moves); return true }
+        let ending = stage == .done
+        let tickets = moves.count == 1 ? "1 ticket" : "\(moves.count) tickets"
+        let title = ending ? "Cancel \(tickets)?" : "Move \(tickets) to \(MachineBoardMap.column(stage).rawValue)?"
+        host?.ask(BoardAsk(title: title, message: sentence, verb: ending ? "Cancel them" : "Move", destructive: true) { _ in
+            go(moves.map { ($0.wire, $0.drop.confirmed()) })
+        })
+        return true
     }
 
     func delete(_ ids: [UUID]) -> Bool {
