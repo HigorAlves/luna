@@ -427,16 +427,38 @@ describe("a person's photo", () => {
     expect(fakes[ACME]!.avatarAsks.filter((id) => id === "A1")).toHaveLength(2);
   });
 
-  it("asks nothing of a site inside a rate limit, and does not remember a failure", async () => {
-    const { issues, fakes, later } = withPhoto();
+  it("does not remember a failure, and a photo's rate limit holds no site", async () => {
+    const { issues, fakes } = withPhoto();
     const avatar = fakes[ACME]!.avatar;
     fakes[ACME]!.avatar = () => Promise.reject(new JiraRateLimitError("slow", 60_000));
     await expect(issues.avatar(ACME, "A1")).rejects.toBeInstanceOf(JiraRateLimitError);
     fakes[ACME]!.avatar = avatar;
-    expect(await issues.avatar(ACME, "A1")).toBeNull();
-    expect(fakes[ACME]!.avatarAsks).toEqual([]);
-    later(61_000);
     expect(await issues.avatar(ACME, "A1")).toEqual(photo);
+    expect(fakes[ACME]!.avatarAsks).toEqual(["A1"]);
+  });
+
+  it("fetches a person once for asks at the same time, and four people at most at once", async () => {
+    const { issues, fakes } = withPhoto();
+    const opened: string[] = [];
+    const gates = new Map<string, () => void>();
+    let running = 0;
+    let most = 0;
+    fakes[ACME]!.avatar = (id: string) => {
+      opened.push(id);
+      running++;
+      most = Math.max(most, running);
+      return new Promise((resolve) => gates.set(id, () => { running--; resolve(id === "A1" ? photo : null); }));
+    };
+    const asks = [issues.avatar(ACME, "A1"), issues.avatar(ACME, "A1"), ...["P1", "P2", "P3", "P4", "P5"].map((id) => issues.avatar(ACME, id))];
+    await vi.waitFor(() => expect(opened).toHaveLength(4));
+    expect(opened).toEqual(["A1", "P1", "P2", "P3"]);
+    for (const id of ["A1", "P1", "P2", "P3"]) gates.get(id)!();
+    await vi.waitFor(() => expect(opened).toHaveLength(6));
+    for (const id of ["P4", "P5"]) gates.get(id)!();
+    const got = await Promise.all(asks);
+    expect(got[0]).toEqual(photo);
+    expect(got[1]).toEqual(photo);
+    expect(most).toBe(4);
   });
 
   it("refuses a site that is not configured", async () => {

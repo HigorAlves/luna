@@ -156,6 +156,8 @@ const KEPT_LISTS = 100;
 const PHOTOS_KEPT = 300;
 const PHOTO_TTL_MS = 6 * 3_600_000;
 const NO_PHOTO_TTL_MS = 30 * 60_000;
+/** How many photos are fetched at once: a list of people asks for all of them together, and Jira limits the rate of calls. */
+const PHOTOS_AT_ONCE = 4;
 export type JiraPhoto = { bytes: Uint8Array; contentType: string };
 
 type Open = Map<string, TaskRow>;
@@ -171,6 +173,10 @@ export class JiraIssues {
   private readonly kept = new Map<string, Read>();
   /** Photos by `site/accountId`, oldest first; a null is a person with no photo. */
   private readonly photos = new Map<string, { photo: JiraPhoto | null; until: number }>();
+  /** A fetch under way, by `site/accountId`: a second ask waits for it. */
+  private readonly photoAsks = new Map<string, Promise<JiraPhoto | null>>();
+  private photosRunning = 0;
+  private readonly photosWaiting: Array<() => void> = [];
 
   constructor(private readonly options: JiraIssuesOptions) {
     this.now = options.now ?? (() => new Date());
@@ -207,11 +213,30 @@ export class JiraIssues {
     const hit = this.photos.get(id);
     if (hit && hit.until > now) return hit.photo;
     if (!on.ready()) return null;
-    const photo = await on.jira.avatar(accountId);
-    this.photos.delete(id);
-    this.photos.set(id, { photo, until: now + (photo ? PHOTO_TTL_MS : NO_PHOTO_TTL_MS) });
-    if (this.photos.size > PHOTOS_KEPT) this.photos.delete(this.photos.keys().next().value!);
-    return photo;
+    const asked = this.photoAsks.get(id);
+    if (asked) return asked;
+    const ask = this.fetchPhoto(on.jira, accountId)
+      .then((photo) => {
+        this.photos.delete(id);
+        this.photos.set(id, { photo, until: this.now().getTime() + (photo ? PHOTO_TTL_MS : NO_PHOTO_TTL_MS) });
+        if (this.photos.size > PHOTOS_KEPT) this.photos.delete(this.photos.keys().next().value!);
+        return photo;
+      })
+      .finally(() => this.photoAsks.delete(id));
+    this.photoAsks.set(id, ask);
+    return ask;
+  }
+
+  /** One photo, `PHOTOS_AT_ONCE` at most at a time; the others wait their turn. */
+  private async fetchPhoto(jira: { avatar(accountId: string): Promise<JiraPhoto | null> }, accountId: string): Promise<JiraPhoto | null> {
+    if (this.photosRunning >= PHOTOS_AT_ONCE) await new Promise<void>((go) => this.photosWaiting.push(go));
+    this.photosRunning++;
+    try {
+      return await jira.avatar(accountId);
+    } finally {
+      this.photosRunning--;
+      this.photosWaiting.shift()?.();
+    }
   }
 
   async comment(site: string, key: string, body: string): Promise<{ id: string | null; url: string }> {
