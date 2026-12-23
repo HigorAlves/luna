@@ -277,6 +277,10 @@ A call uses the account of its repository. If no account is right, the answer is
 | GET | `/jira/sites/{site}/fields` | All fields of a site. |
 | GET | `/jira/count` | The approximate number of issues that a JQL finds. |
 | GET | `/jira/mapping` | The Jira settings of each repository, as its project settings say them. |
+| GET | `/jira/activity` | What happened to the issues and the sites, newest first, in the machine's words. `since`, `site`, `limit` (50, at most 200), `cursor`. Carries `seenAt`. |
+| POST | `/jira/seen` | Where the person last looked. Never moves back, never past now. |
+
+A row carries `ticket`, `lastEvent`, `commentCount` and `lastComment`. One issue's read carries `history` and `activity`. The mapping's `intake` carries `lastPolledAt` and `error`. The stream sends `jira.activity`.
 
 ### Inbox, digest and notices
 
