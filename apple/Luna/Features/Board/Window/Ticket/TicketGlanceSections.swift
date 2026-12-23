@@ -103,7 +103,7 @@ struct TicketStageStrip: View {
     /// The line under the strip, the current stage in bold.
     static func said(_ line: String, now stage: String?) -> Text {
         guard let stage, line.hasPrefix(stage) else { return Text(line) }
-        return Text(stage).fontWeight(.semibold).foregroundColor(.primary) + Text(line.dropFirst(stage.count))
+        return Text("\(Text(stage).fontWeight(.semibold).foregroundStyle(.primary))\(Text(line.dropFirst(stage.count)))")
     }
 }
 

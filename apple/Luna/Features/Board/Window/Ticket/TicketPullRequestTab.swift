@@ -336,7 +336,7 @@ struct TicketPullRequestTab: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(media.prefix(3)) { a in
                                 TicketEvidenceThumb(key: "\(workspace.id)/\(a.id)", label: a.label.isEmpty ? a.name ?? a.kind : a.label, type: TicketEvidenceTab.type(a), video: a.kind == "video",
-                                                    read: a.kind == "video" ? nil : { await TicketEvidenceTab.read(a, of: workspace) }, onOpen: { onThumb(a) })
+                                                    read: { await TicketEvidenceTab.read(a, of: workspace) }, onOpen: { onThumb(a) })
                             }
                         }
                         .padding(.top, 2)

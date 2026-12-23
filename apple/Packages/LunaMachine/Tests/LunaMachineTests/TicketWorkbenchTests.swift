@@ -187,6 +187,17 @@ struct TicketWorkbenchTests {
         #expect(Bench(ticket("implementing"), nil).overview.gantt.isEmpty)
     }
 
+    /// One row a stage in the journey's order: its passes summed, waiting on you summed, now if a pass runs, over if a pass went past
+    /// its limit; a stage that took no time and isn't running is left out.
+    @Test func theTimeGoesStageByStageInTheJourneysOrder() throws {
+        let line = try timeline([("Build", 120_000, 0, false), ("Plan", 60_000, 5000, false), ("Verify", 700_000, 1000, false), ("Evidence", 0, 0, false), ("Build", 30_000, 2000, true)])
+        let stages = Bench(ticket("implementing"), nil, timeline: line).overview.byStage
+        #expect(stages.map(\.stage) == ["Plan", "Build", "Verify"])
+        #expect(stages.map(\.passes) == [1, 2, 1] && stages.map(\.totalMs) == [60_000, 150_000, 700_000] && stages.map(\.onYouMs) == [5000, 2000, 1000])
+        #expect(stages.map(\.current) == [false, true, false] && stages.map(\.over) == [false, false, true], "Verify's limit is 10 minutes")
+        #expect(Bench(ticket("implementing"), nil).overview.byStage.isEmpty)
+    }
+
     @Test func aTabAndASectionPointAtEachOther() {
         for tab in [Bench.Tab.overview, .plan, .changes, .tests, .evidence, .pr, .runs] {
             #expect(Bench.tab(for: tab.section(atPlanGate: false)) == tab)

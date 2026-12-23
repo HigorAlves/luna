@@ -100,7 +100,7 @@ struct TicketUnmade: View {
                     Text(why).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Button("Let go…") { desk.ask(Self.prompt(task, store: store, then: onBack)) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24, ink: InspectorInk.removed))
+                Button("Let go…") { desk.ask(Self.prompt(task, store: store, then: { onBack() })) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24, ink: InspectorInk.removed))
                 Button("Try again") { store.tryAgain(task.id) }.buttonStyle(InspectorButtonStyle(tone: .primary, height: 24)).disabled(offline != nil)
                     .help(offline ?? "The same request: it is made once")
             }

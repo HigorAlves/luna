@@ -112,6 +112,63 @@ struct TaskSnapshot {
         try await write("bench-sheet-1200-LED-1", width: 1200, height: 900) { try await page("LED-1", .review, sheetOpen: true) }
     }
 
+    /// Overview: Time and Spend, then the small row (tests, risk, the change, what matters now, the evidence), and the stages on one
+    /// line, each in its colour. ATL-3 gets an invented change so its Changes tile shows.
+    @Test func renderTheOverview() async throws {
+        let diff = try JSONDecoder().decode(TicketDiff.self, from: Data("""
+        {"base":"main","head":"luna/atl-3","files":[{"path":"Sources/Retry.swift","status":"modified","added":312,"removed":64},
+         {"path":"Sources/Store.swift","status":"modified","added":88,"removed":24},{"path":"Tests/RetryTests.swift","status":"added","added":120,"removed":0}]}
+        """.utf8))
+        for key in ["LED-1", "ATL-3", "LED-3", "ATL-5", "REL-3"] {
+            let pull = key == "LED-3" ? try review(at: try timeline(key).stages.last?.start ?? "2026-12-01T10:00:00Z") : nil
+            try await write("bench-overview-\(key)", width: 1440, height: 1000) { try await page(key, .detail, diff: key == "ATL-3" ? diff : nil, prDetail: pull) }
+        }
+    }
+
+    /// An evidence file in its sheet, read through the machine as the page reads it: a report in Markdown, a JSON file laid out, and a
+    /// kind the sheet can't show.
+    @Test func renderTheEvidenceSheet() async throws {
+        let rig = MachineBoardRig(tickets: [TicketJSON.wire()])
+        try await rig.live()
+        let store = rig.store
+        let workspace = TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }))
+        let report = """
+        # Evidence report
+
+        Ran on the demo data for **LUNA-45**, not on production.
+
+        ## What was checked
+
+        - [x] The row comes back after a restart
+        - [x] A retry stops after three tries
+        - [ ] The offline line says when it last read
+
+        > [!NOTE]
+        > The third scenario needs the machine down, so it was checked by hand.
+
+        ## Results
+
+        | Scenario | Result | Time |
+        |---|---|---|
+        | Row is there | pass | 1.2 s |
+        | Retry cap | pass | 0.4 s |
+
+        ```swift
+        let tries = 3
+        ```
+        """
+        let files: [(String, String, String)] = [("report.md", "Run report", report),
+                                                 ("cases.json", "Cases", #"{"cases":[{"id":"S1","title":"Row is there","result":"pass"},{"id":"S2","title":"Retry cap","result":"pass"}],"ok":true}"#),
+                                                 ("recording.webm", "Recording", "webm")]
+        for (i, (name, label, body)) in files.enumerated() {
+            rig.machine.answer("GET \(rig.path)/artifacts/a\(i)", 200, body)
+            let artifact: TicketArtifact = try (["id": .string("a\(i)"), "kind": name.hasSuffix(".webm") ? "video" : "report", "label": .string(label), "name": .string(name)] as WireValue).decoded()
+            let shot = (name as NSString).pathExtension
+            try await write("evidence-sheet-\(shot)", width: 960, height: 680) { TicketEvidencePreview(artifact: artifact, workspace: workspace) {} }
+        }
+        workspace.close()
+    }
+
     /// The story page, in the states of the demo data: a plan gate, working, stopped, shipping with a review, done, and a session.
     @Test func renderTheStoryPage() async throws {
         for (key, lane) in [("LED-1", "plan"), ("ATL-3", "build"), ("REL-3", "stopped"), ("LED-3", "ship"), ("ATL-5", "done"), ("REL-2", "session")] {

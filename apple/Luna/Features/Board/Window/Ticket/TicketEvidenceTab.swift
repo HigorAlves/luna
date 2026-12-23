@@ -81,7 +81,7 @@ struct TicketEvidenceTab: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                 ForEach(shown) { a in
                     TicketEvidenceThumb(key: "\(workspace.id)/\(a.id)", label: a.label.isEmpty ? a.name ?? a.kind : a.label, type: Self.type(a), video: a.kind == "video",
-                                        read: a.kind == "video" ? nil : { await Self.read(a, of: workspace) }, onOpen: { onOpen(a) })
+                                        read: { await Self.read(a, of: workspace) }, onOpen: { onOpen(a) })
                 }
             }
             .padding(.bottom, 22)
@@ -89,7 +89,7 @@ struct TicketEvidenceTab: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                 ForEach(Array(media.enumerated()), id: \.offset) { _, m in
                     TicketEvidenceThumb(key: m.url, label: m.label, type: m.kind, video: m.kind == "video",
-                                        read: m.kind == "video" ? nil : { await Self.read(m, of: workspace) }, onOpen: nil)
+                                        read: { await Self.read(m, of: workspace) }, onOpen: nil)
                 }
             }
             .padding(.bottom, 22)
@@ -162,7 +162,8 @@ struct TicketEvidenceThumb: View {
     let label: String
     let type: String
     let video: Bool
-    let read: (@MainActor () async -> NSImage?)?
+    /// Never asked for a video: its tile keeps the play mark.
+    let read: @MainActor () async -> NSImage?
     let onOpen: (() -> Void)?
     @State private var image: NSImage?
 
@@ -191,7 +192,7 @@ struct TicketEvidenceThumb: View {
             }
         }
         .task(id: key) {
-            guard image == nil, let read else { return }
+            guard image == nil, !video else { return }
             if let kept = TicketEvidenceImages.images[key] { image = kept; return }
             if let read = await read() { TicketEvidenceImages.keep(read, for: key); image = read }
         }

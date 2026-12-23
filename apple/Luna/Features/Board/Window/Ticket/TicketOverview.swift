@@ -25,7 +25,7 @@ struct TicketOverview: View {
             let changes = diff.flatMap { $0.files.isEmpty ? nil : $0 }
             let evidence = ticket.card.evidence.flatMap { $0.scenarios.isEmpty ? nil : $0 }
             let big = Self.tiles(overview)
-            let small = Self.small(overview, risk: risk != nil, changes: changes != nil, pr: pr != nil, evidence: evidence != nil)
+            let small = Self.small(quality: overview.quality != nil, state: overview.state != nil, risk: risk != nil, changes: changes != nil, pr: pr != nil, evidence: evidence != nil)
             if !big.isEmpty {
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
                     GridRow {
@@ -58,9 +58,9 @@ struct TicketOverview: View {
 
     /// The small row, at most four: the tests, the risk, the change, then what matters now (the stage's own tile, else the pull
     /// request), then the evidence when a place is left.
-    nonisolated static func small(_ o: TicketWorkbench.Overview, risk: Bool, changes: Bool, pr: Bool, evidence: Bool) -> [Small] {
-        let now: Small? = o.state != nil ? .now : pr ? .pr : nil
-        return Array([o.quality != nil ? .tests : nil, risk ? .risk : nil, changes ? .changes : nil, now, evidence ? .evidence : nil].compactMap { $0 }.prefix(4))
+    nonisolated static func small(quality: Bool, state: Bool, risk: Bool, changes: Bool, pr: Bool, evidence: Bool) -> [Small] {
+        let now: Small? = state ? .now : pr ? .pr : nil
+        return Array([quality ? .tests : nil, risk ? .risk : nil, changes ? .changes : nil, now, evidence ? .evidence : nil].compactMap { $0 }.prefix(4))
     }
 
     @ViewBuilder private func tileView(_ tile: Tile) -> some View {
@@ -507,9 +507,15 @@ struct TicketStageTimes: View {
         .accessibilityLabel(Self.help(stage))
     }
 
-    /// A colour a stage keeps on the line: categorical, never amber (waiting on you) or red (over a limit), light and dark.
+    /// A colour a stage keeps on the line, light and dark.
     static func color(_ stage: String) -> Color {
-        let (light, dark): (String, String) = switch stage {
+        let (light, dark) = hexes(stage)
+        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(Color(hex: dark)) : NSColor(Color(hex: light)) })
+    }
+
+    /// Categorical, one for each stage, never amber (waiting on you) or red (over a limit).
+    nonisolated static func hexes(_ stage: String) -> (light: String, dark: String) {
+        switch stage {
         case "Intake": ("#8f8b84", "#7a7770")
         case "Triage": ("#7b66c9", "#8f7ad8")
         case "Plan": ("#3f74d9", "#5b8def")
@@ -520,7 +526,6 @@ struct TicketStageTimes: View {
         case "Done": ("#a8a59e", "#5c5a55")
         default: ("#b4b2ab", "#5c5a55")
         }
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(Color(hex: dark)) : NSColor(Color(hex: light)) })
     }
 
     /// Each stage's width on one line of `room` points: by its time, but never under `least`, so a short stage still shows.
