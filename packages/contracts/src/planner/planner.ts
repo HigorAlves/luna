@@ -134,7 +134,11 @@ export const PLANNER_FIELDS = {
     ids: z.array(z.uuid()).max(2000).refine((ids) => new Set(ids).size === ids.length, "names a card twice"),
   }),
   /** A focus block of a ticket. Append only. */
-  focus: z.strictObject({ taskId: z.uuid().nullable().default(null), day: Day, seconds: z.number().int().min(1).max(86_400), at: z.iso.datetime({ offset: true }) }),
+  focus: z.strictObject({
+    taskId: z.uuid().nullable().default(null), day: Day, seconds: z.number().int().min(1).max(86_400), at: z.iso.datetime({ offset: true }),
+    /** When the focus began, on the client's clock. Entries from before it have none. */
+    startedAt: z.iso.datetime({ offset: true }).nullable().default(null),
+  }),
   /** `luna-harness.json`'s fields. A pipeline run reads `start`, `phases` and `doneWhen` as text, and `model` as an engine where a pack allows it. */
   recipe: z.strictObject({
     name,

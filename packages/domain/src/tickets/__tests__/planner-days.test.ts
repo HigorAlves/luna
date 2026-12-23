@@ -1,7 +1,7 @@
 import { NO_PLAN, PlannerSettings } from "@hardness/contracts";
 import { describe, expect, it } from "vitest";
 
-import { addDays, daysBetween, dueOccurrences, fallsOn, monthStartIn, msToNextDay, occurrenceId, rollover, todayIn, weekdayOf } from "../planner-days.ts";
+import { addDays, dayWindow, daysBetween, dueOccurrences, fallsOn, monthStartIn, msToNextDay, occurrenceId, rollover, summarizeDay, todayIn, weekdayOf, type DayFacts } from "../planner-days.ts";
 
 const settings = (over: Partial<PlannerSettings> = {}): PlannerSettings => ({ ...PlannerSettings.parse({}), ...over });
 const rec = (rule: Parameters<typeof fallsOn>[0]["rule"], over: object = {}) => ({ id: "11111111-1111-4111-8111-111111111111", rule, startDay: "2026-01-01", atMinute: null, stoppedAfter: null, ...over });
@@ -102,5 +102,91 @@ describe("rollover", () => {
     expect(rollover(board, "2026-03-09", settings()).map((m) => [m.id, m.dayOrder])).toEqual([["x", 6], ["y", 7]]);
     expect(rollover(board, "2026-03-09", settings({ rollToTop: true })).map((m) => [m.id, m.dayOrder])).toEqual([["x", 4], ["y", 3]]);
     expect(rollover(board, "2026-03-09", settings({ rollLimitDays: 1 })).map((m) => m.id)).toEqual(["y"]);
+  });
+});
+
+describe("a day's window", () => {
+  const hours = (zone: string, day: string) => {
+    const { from, to } = dayWindow(zone, day);
+    return (to.getTime() - from.getTime()) / 3_600_000;
+  };
+  it("is 23 hours on the day the clocks spring forward, and 24 in UTC", () => {
+    expect(hours("Europe/Lisbon", "2026-03-29")).toBe(23);
+    expect(hours("UTC", "2026-03-29")).toBe(24);
+  });
+  it("begins at the zone's midnight", () => {
+    expect(dayWindow("America/Sao_Paulo", "2026-12-01").from.toISOString()).toBe("2026-12-01T03:00:00.000Z");
+  });
+});
+
+describe("summarizing a day", () => {
+  const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const c = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const day = "2026-12-01";
+  const facts = (over: Partial<DayFacts> = {}): DayFacts => ({
+    day, timeZone: "UTC", window: dayWindow("UTC", day), now: new Date("2026-12-05T00:00:00Z"), stamps: null,
+    ended: [], created: [], runs: [], focus: [], rolls: [],
+    titles: new Map([[a, "Alpha"], [b, "Beta"], [c, "Gamma"]]),
+    ...over,
+  });
+  const ticket = (summary: ReturnType<typeof summarizeDay>, id: string) => summary.tickets.find((t) => t.taskId === id);
+
+  it("is empty when nothing happened", () => {
+    const s = summarizeDay(facts());
+    expect(s.tickets).toEqual([]);
+    expect(s.totals).toEqual({ closed: 0, archived: 0, focusSeconds: 0, agentMs: 0, agentUsd: 0 });
+    expect(s).toMatchObject({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z", plannedAt: null, shutDownAt: null });
+  });
+  it("carries the day's stamps", () => {
+    expect(summarizeDay(facts({ stamps: { plannedAt: "2026-12-01T08:00:00.000Z", shutDownAt: null } })).plannedAt).toBe("2026-12-01T08:00:00.000Z");
+  });
+  it("splits a run across midnight, and counts its cost on the day it started", () => {
+    const run = { taskId: a, startedAt: new Date("2026-11-30T23:00:00Z"), endedAt: new Date("2026-12-01T01:00:00Z"), costUsd: 2 };
+    const first = summarizeDay(facts({ day: "2026-11-30", window: dayWindow("UTC", "2026-11-30"), runs: [run] }));
+    const second = summarizeDay(facts({ runs: [run] }));
+    expect(ticket(first, a)).toMatchObject({ agentMs: 3_600_000, agentUsd: 2 });
+    expect(ticket(second, a)).toMatchObject({ agentMs: 3_600_000, agentUsd: 0 });
+    expect(second.tickets).toHaveLength(1);
+  });
+  it("counts a run with no end up to now, and up to the day's end on an earlier day", () => {
+    const run = { taskId: a, startedAt: new Date("2026-12-05T10:00:00Z"), endedAt: null, costUsd: null };
+    const now = new Date("2026-12-05T10:30:00Z");
+    const today = summarizeDay(facts({ day: "2026-12-05", window: dayWindow("UTC", "2026-12-05"), now, runs: [run] }));
+    expect(ticket(today, a)?.agentMs).toBe(1_800_000);
+    const earlier = summarizeDay(facts({ runs: [{ ...run, startedAt: new Date("2026-12-01T23:00:00Z") }], now }));
+    expect(ticket(earlier, a)?.agentMs).toBe(3_600_000);
+  });
+  it("leaves out focus with no ticket, and a ticket with no title", () => {
+    const s = summarizeDay(facts({ focus: [{ taskId: null, seconds: 600 }, { taskId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", seconds: 600 }, { taskId: a, seconds: 300 }, { taskId: a, seconds: 200 }] }));
+    expect(s.tickets.map((t) => t.taskId)).toEqual([a]);
+    expect(s.tickets[0]?.focusSeconds).toBe(500);
+    expect(s.totals.focusSeconds).toBe(500);
+  });
+  it("takes the latest roll in and the latest roll out", () => {
+    const s = summarizeDay(facts({
+      rolls: [
+        { taskId: a, from: "2026-11-29", onto: day, at: new Date("2026-12-01T00:00:01Z") },
+        { taskId: a, from: "2026-11-30", onto: day, at: new Date("2026-12-01T05:00:00Z") },
+        { taskId: a, from: day, onto: "2026-12-02", at: new Date("2026-12-02T00:00:01Z") },
+        { taskId: a, from: day, onto: "2026-12-03", at: new Date("2026-12-03T00:00:01Z") },
+      ],
+    }));
+    expect(ticket(s, a)).toMatchObject({ rolledIn: { from: "2026-11-30", at: "2026-12-01T05:00:00.000Z" }, rolledOut: { onto: "2026-12-03", at: "2026-12-03T00:00:01.000Z" } });
+  });
+  it("lists the ended first by time, then the rest by title, and sums the totals", () => {
+    const s = summarizeDay(facts({
+      ended: [
+        { id: c, state: "archived", archiveReason: "duplicate", at: new Date("2026-12-01T09:00:00Z") },
+        { id: b, state: "closed", archiveReason: null, at: new Date("2026-12-01T08:00:00Z") },
+      ],
+      created: [{ id: a, at: new Date("2026-12-01T07:00:00Z") }],
+      focus: [{ taskId: a, seconds: 60 }, { taskId: b, seconds: 40 }],
+      runs: [{ taskId: b, startedAt: new Date("2026-12-01T06:00:00Z"), endedAt: new Date("2026-12-01T06:01:00Z"), costUsd: 1.5 }],
+    }));
+    expect(s.tickets.map((t) => t.taskId)).toEqual([b, c, a]);
+    expect(ticket(s, c)?.ended).toEqual({ state: "archived", at: "2026-12-01T09:00:00.000Z", archiveReason: "duplicate" });
+    expect(ticket(s, a)?.created).toBe(true);
+    expect(s.totals).toEqual({ closed: 1, archived: 1, focusSeconds: 100, agentMs: 60_000, agentUsd: 1.5 });
   });
 });
