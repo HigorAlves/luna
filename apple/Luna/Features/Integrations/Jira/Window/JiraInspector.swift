@@ -53,7 +53,11 @@ struct JiraInspector: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: row.id) {
+            // One inspector takes each pick in place, as the board's does: what was open for the last one closes.
             tab = .activity
+            linking = false
+            linkQuery = ""
+            more = false
             await window.loadDetail(row.id)
         }
         .alert("Jira", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
