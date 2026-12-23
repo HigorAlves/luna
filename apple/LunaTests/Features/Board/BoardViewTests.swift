@@ -77,9 +77,6 @@ struct BoardViewTests {
         #expect(BoardView.groups(board: b, filter: .init(), waiting: [], running: []).last?.tasks.count == 2)
         b.view.groupBy = .priority
         #expect(BoardView.groups(board: b, filter: .init(), waiting: [], running: []).first?.name == "Urgent")
-        b.view.groupBy = .label
-        let byLabel = BoardView.groups(board: b, filter: .init(), waiting: [], running: [])
-        #expect(byLabel.map(\.name) == ["ui", "No label"] && byLabel[0].tasks.map(\.number) == [4])
         let p = BoardProject(name: "luna-notch")
         b.projects = [p]
         b.tasks[0].projectId = p.id
@@ -159,7 +156,6 @@ struct BoardViewTests {
         var manual = task(3); manual.priority = .high; manual.machine = triaged.machine
         #expect(triaged.effectivePriority == .urgent && manual.effectivePriority == .high)
         #expect(BoardLogic.sorted([low, manual, triaged], by: .priorityFirst).map(\.number) == [1, 3, 2])
-        #expect(BoardLogic.sorted([low, manual, triaged], by: .priority).map(\.number) == [1, 3, 2])
     }
 
     @Test func priorityLeadsAsTheStudyOrdersIt() {

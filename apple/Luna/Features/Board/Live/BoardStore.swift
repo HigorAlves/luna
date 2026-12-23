@@ -234,7 +234,9 @@ final class BoardStore {
 
     /// Folds a stage to a rail, or opens it.
     func setCollapsed(_ stage: BoardStage, _ on: Bool) {
-        update { if on { $0.collapsed.insert(stage) } else { $0.collapsed.remove(stage) } }
+        update {
+            if on { $0.collapsed.insert(stage); $0.opened.remove(stage) } else { $0.collapsed.remove(stage); $0.opened.insert(stage) }
+        }
     }
 
     func setView(_ view: BoardViewOptions) { update { $0.view = view } }

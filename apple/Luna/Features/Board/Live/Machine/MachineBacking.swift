@@ -164,7 +164,10 @@ final class MachineBacking {
             // Nothing read yet: what was last read, if anything was.
             var board = cached ?? Board()
             board.machine = BoardMachineState(setUp: source.isSetUp, readOnly: source.refusal, readAt: cached?.machine?.readAt, failure: source.failure)
-            if cached == nil { board.collapsed = Set(local.collapsed.compactMap(BoardStage.init(rawValue:))) }
+            if cached == nil {
+                board.collapsed = Set(local.collapsed.compactMap(BoardStage.init(rawValue:)))
+                board.opened = Set(local.opened.compactMap(BoardStage.init(rawValue:)))
+            }
             if board != host.board { host.adopt(board) }
             return
         }

@@ -24,8 +24,7 @@ struct BoardDisplayMenu: View {
             row("Done shown", value: view.doneWindow.label, rows: BoardViewOptions.DoneWindow.allCases.map { PopoverListRow(id: $0.rawValue, title: $0.label) },
                 chosen: view.doneWindow.rawValue) { view.doneWindow = BoardViewOptions.DoneWindow(rawValue: $0) ?? view.doneWindow }
             rule
-            Toggle("Runs on cards", isOn: $view.showRuns).toggleStyle(AccentSwitchStyle()).padding(.horizontal, 14).padding(.vertical, 7)
-            Toggle("Cost", isOn: $view.showCost).toggleStyle(AccentSwitchStyle()).padding(.horizontal, 14).padding(.vertical, 7)
+            Toggle("Activity", isOn: $view.activity).toggleStyle(AccentSwitchStyle()).padding(.horizontal, 14).padding(.vertical, 7)
             rule
             Text("On cards").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)

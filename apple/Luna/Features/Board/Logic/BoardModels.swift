@@ -595,19 +595,14 @@ struct BoardSettings: Codable, Equatable, Sendable {
 
 struct BoardViewOptions: Codable, Equatable, Sendable {
     enum Layout: String, Codable, CaseIterable, Sendable { case board, list }
+    /// List only. On the board, the lanes are `rows`. Type, agent and label are gone: they read this Mac's data.
     enum GroupBy: String, Codable, CaseIterable, Sendable {
-        case status, project, kind, agent, priority, label
-        var label: String {
-            switch self {
-            case .status: "Stage"
-            case .kind:   "Type"
-            default:      rawValue.capitalized
-            }
-        }
+        case status, project, priority
+        var label: String { self == .status ? "Stage" : rawValue.capitalized }
     }
     enum Order: String, Codable, CaseIterable, Sendable {
         /// Priority first, then your order inside a level: the study's default.
-        case priorityFirst, manual, updated, priority, created
+        case priorityFirst, manual, updated, created
         var label: String { self == .priorityFirst ? "Priority, then yours" : rawValue.capitalized }
         /// A drag can place a card: your order is kept (inside its level when priority leads).
         var takesDrops: Bool { self == .manual || self == .priorityFirst }
@@ -622,32 +617,93 @@ struct BoardViewOptions: Codable, Equatable, Sendable {
             }
         }
     }
+    /// The board only: lanes under the same eight stages.
+    enum Rows: String, Codable, CaseIterable, Sendable {
+        case none, project, priority, engine
+        var label: String { self == .none ? "None" : rawValue.capitalized }
+    }
+    enum CardSize: String, Codable, CaseIterable, Sendable {
+        case compact, standard, detailed
+        var label: String { rawValue.capitalized }
+    }
+    enum EmptyStages: String, Codable, CaseIterable, Sendable {
+        case fold, show
+        var label: String { rawValue.capitalized }
+    }
+
     var layout: Layout = .board
     var groupBy: GroupBy = .status
+    var rows: Rows = .none
     var order: Order = .priorityFirst
     var doneWindow: DoneWindow = .week
-    /// Which card properties show: id, type, priority, pr, labels, branch, updated, effort, estimate, project.
-    var properties: Set<String> = ["id", "type", "priority", "pr", "labels", "estimate", "project"]
-    var showRuns = true
-    var showCost = true
+    var cardSize: CardSize = .standard
+    var emptyStages: EmptyStages = .fold
+    var properties: Set<String> = BoardViewOptions.defaultProperties
+    /// The agent's words in the state line. Off: the stage's word ("Building"). It never hides a state. This was `showRuns`.
+    var activity = true
+    /// Evidence pictures on Detailed cards.
+    var thumbs = true
 
-    /// Display's "On cards", in the study's order; cost is its own switch.
-    /// Priority is not one: it always leads a card.
-    static let allProperties = ["id", "project", "labels", "estimate", "pr", "type", "branch", "effort", "updated"]
+    enum CodingKeys: String, CodingKey {
+        case layout, groupBy, rows, order, doneWindow, properties, activity, thumbs
+        case cardSize = "size", emptyStages = "empty"
+    }
+
+    /// Keys of a blob from before the study's Display: read, never written.
+    private enum Legacy: String, CodingKey { case showRuns, showCost }
+
+    static let defaultProperties: Set<String> = ["id", "project", "labels", "estimate", "due", "criteria", "comments", "spend", "changes"]
+    /// Display's "On cards", by group, in the study's order. Priority leads every card: it has no switch.
+    static let propertyGroups: [(name: String, keys: [String])] = [
+        ("Identity", ["id", "project", "jira", "source"]),
+        ("Plan", ["labels", "estimate", "due", "day", "size"]),
+        ("Progress", ["criteria", "subtasks", "comments", "parts", "waits"]),
+        ("Machine", ["spend", "worked", "changes", "tests", "engine", "retries"]),
+    ]
+    static let allProperties: [String] = propertyGroups.flatMap { $0.keys }
+    /// Shown dashed and off in Display: the machine does not send them yet.
+    static let needsAPI: [(key: String, title: String)] = [("instage", "Time in stage"), ("prnum", "PR number")]
+
+    /// "ID", "Project", "Jira", "Source", "Labels", "Estimate", "Due", "Planned day", "Size", "Criteria", "Subtasks",
+    /// "Comments", "Parts", "Waits for", "Spend", "Time worked", "Changes", "Tests", "Engine", "Retries".
+    static func title(_ key: String) -> String {
+        switch key {
+        case "id": "ID"
+        case "day": "Planned day"
+        case "waits": "Waits for"
+        case "worked": "Time worked"
+        case "instage": "Time in stage"
+        case "prnum": "PR number"
+        default: key.capitalized
+        }
+    }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let old = try decoder.container(keyedBy: Legacy.self)
         let d = BoardViewOptions()
-        // A layout, grouping, order or window a newer Luna added takes the default.
+        // A value a newer Luna added, or one this build removed, takes the default.
         layout = c.lenient(Layout.self, forKey: .layout) ?? d.layout
         groupBy = c.lenient(GroupBy.self, forKey: .groupBy) ?? d.groupBy
+        rows = c.lenient(Rows.self, forKey: .rows) ?? d.rows
         order = c.lenient(Order.self, forKey: .order) ?? d.order
         doneWindow = c.lenient(DoneWindow.self, forKey: .doneWindow) ?? d.doneWindow
-        properties = try c.decodeIfPresent(Set<String>.self, forKey: .properties) ?? d.properties
-        showRuns = try c.decodeIfPresent(Bool.self, forKey: .showRuns) ?? d.showRuns
-        showCost = try c.decodeIfPresent(Bool.self, forKey: .showCost) ?? d.showCost
+        cardSize = c.lenient(CardSize.self, forKey: .cardSize) ?? d.cardSize
+        emptyStages = c.lenient(EmptyStages.self, forKey: .emptyStages) ?? d.emptyStages
+        activity = try c.decodeIfPresent(Bool.self, forKey: .activity) ?? old.decodeIfPresent(Bool.self, forKey: .showRuns) ?? d.activity
+        thumbs = try c.decodeIfPresent(Bool.self, forKey: .thumbs) ?? d.thumbs
+        if let saved = try c.decodeIfPresent(Set<String>.self, forKey: .properties) {
+            if c.contains(.cardSize) {
+                properties = saved
+            } else {
+                // Due and criteria always showed before, with no switch; Cost was its own switch.
+                var carried = saved.intersection(["id", "project", "labels", "estimate"]).union(["due", "criteria", "comments", "spend", "changes"])
+                if try old.decodeIfPresent(Bool.self, forKey: .showCost) == false { carried.remove("spend") }
+                properties = carried
+            }
+        }
     }
 }
 
@@ -685,6 +741,8 @@ struct Board: Codable, Equatable, Sendable {
     var focusBlocks: [BoardFocusBlock] = []
     /// The stages folded to a rail (Done, by default).
     var collapsed: Set<BoardStage> = [.done]
+    /// The stages you opened yourself: they stay open, even when empty (`BoardColumns.folded`).
+    var opened: Set<BoardStage> = []
     /// Each stage's cards in the order you put them (`board_order` on the machine), by the stage's raw value.
     var columnOrder: [String: [UUID]] = [:]
     /// Whether it can be reached, and when it was read; nil before the machine said.
@@ -707,6 +765,7 @@ struct Board: Codable, Equatable, Sendable {
         focusBlocks = ((try? c.decodeIfPresent([Lossy<BoardFocusBlock>].self, forKey: .focusBlocks)) ?? []).compactMap(\.value)
         columnOrder = (try? c.decodeIfPresent([String: [UUID]].self, forKey: .columnOrder)) ?? [:]
         collapsed = Set(((try? c.decodeIfPresent([String].self, forKey: .collapsed)) ?? [BoardStage.done.rawValue]).compactMap(BoardStage.init(rawValue:)))
+        opened = Set(((try? c.decodeIfPresent([String].self, forKey: .opened)) ?? []).compactMap(BoardStage.init(rawValue:)))
         machine = (try? c.decodeIfPresent(BoardMachineState.self, forKey: .machine)) ?? nil
     }
 
@@ -732,6 +791,8 @@ struct BoardSavedView: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var name: String
     var filter: BoardLogic.Filter
+    /// Display's options, saved with the view (`view.options` on the machine). Nil: the board's own (`Board.view`).
+    var options: BoardViewOptions? = nil
 
     /// The sidebar's own views' names, and the old "Waiting on you" (the
     /// Inbox now, which a filter naming it opens): a saved view never takes one.
@@ -740,6 +801,27 @@ struct BoardSavedView: Identifiable, Codable, Equatable, Sendable {
     nonisolated static func isReserved(_ name: String) -> Bool {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return reserved.contains { $0.caseInsensitiveCompare(n) == .orderedSame }
+    }
+}
+
+/// Display's changes that are not saved to the view yet. The board shows them; Reset drops them; Save to view keeps them.
+struct BoardViewDraft: Equatable, Sendable {
+    /// The view's name (`Filter.view`). Nil: the board's own views (Everything, a picked project).
+    var view: String?
+    var options: BoardViewOptions
+}
+
+extension Board {
+    /// The options saved for a view: a saved view's own, else the board's (`view`).
+    func savedOptions(for view: String?) -> BoardViewOptions {
+        savedViews.first { $0.name == view }?.options ?? self.view
+    }
+
+    /// What the board shows for a view: the draft, when it is for that view; else what is saved.
+    func shownOptions(for view: String?, draft: BoardViewDraft?) -> BoardViewOptions {
+        // A nil draft must not match a nil view.
+        if let draft, draft.view == view { return draft.options }
+        return savedOptions(for: view)
     }
 }
 

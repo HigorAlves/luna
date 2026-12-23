@@ -214,7 +214,7 @@ struct BoardCardView: View {
                 Text(task.title).font(.system(size: 12, weight: .medium))
                     .strikethrough(task.isDone).foregroundStyle(task.isDone ? .secondary : .primary)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                let now = view.showRuns && !atPlan ? Self.nowLine(task: task, session: session, state: runState, showsPR: view.properties.contains("pr")) : nil
+                let now = view.activity && !atPlan ? Self.nowLine(task: task, session: session, state: runState, showsPR: true) : nil
                 if let line = now {
                     // The line opens the thread: the reply is one click away.
                     HStack(spacing: 5) {
@@ -227,7 +227,7 @@ struct BoardCardView: View {
                     .onTapGesture { if session != nil { onOpenSession() } }
                     .help(session == nil ? line : "Open the session (O)")
                 }
-                if view.showRuns, let activity = Self.activityLine(task) {
+                if view.activity, let activity = Self.activityLine(task) {
                     HStack(spacing: 5) {
                         ProgressView().controlSize(.mini)
                         Text(activity).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
@@ -452,7 +452,6 @@ struct BoardCardView: View {
         if view.properties.contains("branch"), let b = task.branch { out.append(Chip(text: b)) }
         if view.properties.contains("effort"), let e = task.effort { out.append(Chip(text: e)) }
         if view.properties.contains("updated") { out.append(Chip(text: BoardLogic.ago(task.updatedAt, now: Date()))) }
-        if view.showCost, let cost = session?.costUSD { out.append(Chip(text: String(format: "$%.2f", cost))) }
         return out
     }
 

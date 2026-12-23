@@ -85,24 +85,10 @@ struct BoardView: View {
             return board.projects.filter { p in !p.archived && open.contains { $0.projectId == p.id } }.map { p in
                 Group(id: "project-\(p.id)", stage: nil, name: p.name, symbol: "folder", tasks: BoardLogic.sorted(open.filter { $0.projectId == p.id }, by: order))
             } + [Group(id: "project-none", stage: nil, name: "No project", symbol: "tray", tasks: BoardLogic.sorted(open.filter { board.project($0.projectId) == nil }, by: order))]
-        case .kind:
-            // Only the kinds in use, in the enum's order: an empty "Research" group says nothing.
-            return BoardTaskKind.allCases.filter { k in shown.contains { $0.kind == k } }.map { k in
-                Group(id: "kind-\(k.rawValue)", stage: nil, name: k.label, symbol: k.symbol, tasks: BoardLogic.sorted(shown.filter { $0.kind == k }, by: order))
-            }
-        case .agent:
-            return AgentKind.allCases.map { k in
-                Group(id: k.rawValue, stage: nil, name: k.displayName, symbol: k == .claudeCode ? "sparkle" : k == .apple ? "apple.intelligence" : "cpu",
-                      tasks: BoardLogic.sorted(shown.filter { $0.agent == k && !$0.runs.isEmpty }, by: order))
-            }
         case .priority:
             return BoardPriority.allCases.reversed().map { p in
                 Group(id: p.rawValue, stage: nil, name: p.label, symbol: "cellularbars", tasks: BoardLogic.sorted(shown.filter { $0.effectivePriority == p }, by: order))
             }
-        case .label:
-            let labels = Array(Set(shown.flatMap(\.labels))).sorted()
-            return labels.map { l in Group(id: "label-\(l)", stage: nil, name: l, symbol: "tag", tasks: BoardLogic.sorted(shown.filter { $0.labels.contains(l) }, by: order)) }
-                + [Group(id: "label-none", stage: nil, name: "No label", symbol: "tag.slash", tasks: BoardLogic.sorted(shown.filter { $0.labels.isEmpty }, by: order))]
         }
     }
 

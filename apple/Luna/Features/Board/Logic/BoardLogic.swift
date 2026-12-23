@@ -432,7 +432,6 @@ enum BoardLogic {
         case .priorityFirst: tasks.sorted { ($1.effectivePriority.bars, $0.order, $0.number) < ($0.effectivePriority.bars, $1.order, $1.number) }
         case .manual:   tasks.sorted { ($0.order, $0.number) < ($1.order, $1.number) }
         case .updated:  tasks.sorted { $0.updatedAt > $1.updatedAt }
-        case .priority: tasks.sorted { ($1.effectivePriority.bars, $0.number) < ($0.effectivePriority.bars, $1.number) }
         case .created:  tasks.sorted { $0.createdAt > $1.createdAt }
         }
     }

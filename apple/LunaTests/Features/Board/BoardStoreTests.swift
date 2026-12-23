@@ -32,6 +32,7 @@ struct BoardStoreTests {
         store.setCollapsed(.verify, true)
         store.setCollapsed(.done, false)
         #expect(store.board.collapsed == [.verify])
+        #expect(store.board.opened == [.done])
     }
 
     @Test func newCardsLandInIntakeAndTheDayTurns() {
