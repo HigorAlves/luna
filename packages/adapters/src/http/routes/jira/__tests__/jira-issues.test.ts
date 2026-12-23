@@ -3,7 +3,7 @@ import { JiraSettings, type JiraLink, type TaskState } from "@hardness/contracts
 import { describe, expect, it, vi } from "vitest";
 
 import { JiraAuthError, JiraError, JiraFieldsError, JiraForbiddenError, JiraRateLimitError } from "@hardness/application/jira";
-import { JiraIssues } from "@hardness/application/jira";
+import { JiraActivity, JiraIssues } from "@hardness/application/jira";
 import { JiraMapping } from "@hardness/application/jira";
 import { memorySends } from "@hardness/application/jira";
 import { JiraTasks } from "@hardness/application/jira";
@@ -11,6 +11,7 @@ import { KeyedLock } from "@hardness/application/jira";
 import type { NewTask } from "@hardness/application/pipeline";
 import { DEFAULT_POLICY } from "@hardness/domain/projects";
 import type { TaskRow } from "@hardness/domain/tasks";
+import { memoryJiraActivityStore } from "@hardness/testing/memory-jira-activity-store";
 import { ACME, BETA, type FakeJiraOptions, WORKFLOW, siteSet } from "@hardness/testing/jira";
 import { responseConformance, violations } from "../../../openapi/conformance.ts";
 import { createOpenApiRouter } from "../../../openapi/router.ts";
@@ -21,7 +22,7 @@ import { ZodError } from "zod";
 
 const two = (): Record<string, FakeJiraOptions> => ({ [ACME]: { issues: [{ key: "PLAT-1" }], transitions: WORKFLOW }, [BETA]: { issues: [{ key: "PLAT-1" }], transitions: WORKFLOW } });
 
-function wire(options = two()) {
+function wire(options = two(), withActivity = false) {
   const set = siteSet(options);
   const policies = { for: async () => ({ ...DEFAULT_POLICY, jira: null }) };
   const mapping = new JiraMapping({ sites: set.sites, settings: () => JiraSettings.parse({}), repoOf: async () => null, policies });
@@ -42,6 +43,8 @@ function wire(options = two()) {
     record: async () => {},
   };
   const locks = new KeyedLock();
+  const store = memoryJiraActivityStore();
+  const activity = withActivity ? new JiraActivity({ store, now: () => new Date("2026-12-01T12:00:00Z") }) : undefined;
   const issues = new JiraIssues({ sites: set.sites, mapping, pipeline, start: async () => ({ state: "triage" }), resolveRepo: async () => null, checkouts: async () => [], repoOf: async () => null, locks });
   const app = createOpenApiRouter();
   // The tickets here are fakes of a few fields: what a task route answers on a real one is held in jira.test.ts.
@@ -51,14 +54,14 @@ function wire(options = two()) {
     return fail(c, 500, "internal", error.message);
   });
   app.route("/", jiraRoutes({ pipeline, jira: new JiraTasks({ sites: set.sites, pipeline, mapping, locks }), bus: { publish: () => {} }, serialize: async (row: TaskRow) => row } as never));
-  app.route("/", jiraIssuesRoutes({ issues, sends: memorySends() }));
+  app.route("/", jiraIssuesRoutes({ issues, sends: memorySends(), ...(activity ? { activity } : {}) }));
   const json = async (response: Response | Promise<Response>) => {
     const r = await response;
     return { status: r.status, body: (await r.json()) as Record<string, unknown> };
   };
   const get = (path: string) => json(app.request(path));
   const post = (path: string, body: unknown, key: string | null = "k1") => json(app.request(path, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body) }));
-  return { ...set, app, get, post, rows };
+  return { ...set, app, get, post, rows, store };
 }
 
 describe("reading Jira over HTTP", () => {
@@ -185,5 +188,42 @@ describe("writing to Jira over HTTP", () => {
     expect(await many.post(`/tasks/${id}/jira/create`, { project: "PLAT" }, null)).toMatchObject({ status: 409, body: { error: "site_required" } });
     expect(await many.post(`/tasks/${id}/jira`, { key: "PLAT-1", site: "gone.atlassian.net" }, null)).toMatchObject({ status: 404, body: { error: "unknown_site" } });
     expect(await many.post(`/tasks/${id}/jira`, { key: "PLAT-1", site: BETA }, null)).toMatchObject({ body: { jira: { site: BETA } } });
+  });
+});
+
+describe("Jira's activity over HTTP", () => {
+  it("answers the feed as a page that fits the contract", async () => {
+    const { get, store } = wire(two(), true);
+    await store.addOutcome({ site: ACME, key: null, kind: "site.back", payload: {} }, new Date("2026-12-01T10:00:00Z"));
+    const page = await get("/jira/activity");
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ cursor: null, seenAt: null });
+    expect(page.body.items).toHaveLength(1);
+    expect(violations).toEqual([]);
+  });
+
+  it("refuses a limit of 0 and a cursor this machine did not write", async () => {
+    const { get } = wire(two(), true);
+    expect((await get("/jira/activity?limit=0")).status).toBe(400);
+    expect((await get("/jira/activity?cursor=nonsense")).status).toBe(400);
+  });
+
+  it("moves the seen mark with POST /jira/seen, and the next read says it", async () => {
+    const { get, app } = wire(two(), true);
+    const seen = await app.request("/jira/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: "2026-12-01T09:00:00Z" }) });
+    expect(seen.status).toBe(204);
+    expect((await get("/jira/activity")).body.seenAt).toBe("2026-12-01T09:00:00.000Z");
+  });
+
+  it("refuses a seen body with another key", async () => {
+    const { post } = wire(two(), true);
+    expect((await post("/jira/seen", { at: "2026-12-01T09:00:00Z", extra: 1 }, null)).status).toBe(400);
+    expect((await post("/jira/seen", {}, null)).status).toBe(400);
+  });
+
+  it("has neither route without the activity", async () => {
+    const { app } = wire();
+    expect((await app.request("/jira/activity")).status).toBe(404);
+    expect((await app.request("/jira/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: "2026-12-01T09:00:00Z" }) })).status).toBe(404);
   });
 });

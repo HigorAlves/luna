@@ -4,6 +4,7 @@ import {
   COLUMNS,
   JIRA_TEXT_MAX,
   JiraActivityBy,
+  JiraActivityQuery,
   type JiraActivityItem,
   JiraActivityKind,
   type JiraActivityPage,
@@ -19,6 +20,7 @@ import {
   JiraIssueView,
   JiraNewIssueInput,
   JiraProblemCode,
+  JiraSeenInput,
   type JiraRepoView,
   type JiraRowComment,
   type JiraRowEvent,
@@ -327,4 +329,26 @@ export const listMappingsRoute = createRoute({
   summary: "Each repository's Jira as it is in force",
   description: "Its project settings' `jira` block, as in force. It is changed with `PATCH /projects/{id}/settings`.",
   responses: { 200: jsonContent(z.object({ repos: z.array(RepoViewSchema) }).openapi("JiraMapping"), "The repositories the machine knows"), ...errorResponses() },
+});
+
+export const listActivityRoute = createRoute({
+  operationId: "listJiraActivity",
+  method: "get",
+  path: "/jira/activity",
+  tags: TAGS,
+  summary: "What happened to the issues and the sites",
+  description: "Newest first, in the machine's words. `limit` is 50 and at most 200. `seenAt` is where the person last looked (`POST /jira/seen`).",
+  request: { query: JiraActivityQuery },
+  responses: { 200: jsonContent(JiraActivityPageSchema, "The activity"), ...errorResponses(400) },
+});
+
+export const markJiraSeenRoute = createRoute({
+  operationId: "markJiraSeen",
+  method: "post",
+  path: "/jira/seen",
+  tags: TAGS,
+  summary: "The activity was looked at",
+  description: "Never moves back, and never past now.",
+  request: jsonBody(JiraSeenInput),
+  responses: { 204: { description: "The mark moved" }, ...errorResponses(400) },
 });

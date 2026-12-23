@@ -2,6 +2,7 @@
 import { readdir } from "node:fs/promises";
 
 import { toTask } from "@hardness/adapters/http";
+import { PgJiraActivityStore } from "@hardness/adapters/persistence";
 import { answerKeep } from "@hardness/adapters/fs";
 import { createJira } from "@hardness/adapters/jira";
 import { intakeCheckouts } from "@hardness/application/jira";
@@ -48,7 +49,8 @@ export function buildJira(m: Machine): JiraArea {
         return typeof row?.repo === "string" ? row.repo : null;
       },
     },
-    publish: { task: publish, changed: (site) => bus.publish({ type: "jira.changed", site }) },
+    publish: { task: publish, changed: (site) => bus.publish({ type: "jira.changed", site }), activity: (items) => bus.publish({ type: "jira.activity", items }) },
+    activity: new PgJiraActivityStore(m.db),
     intake: {
       triager: agentDeps ? createJiraTriager({ ...agentDeps, git: Container.get(GIT) }) : null,
       classifier: keptClassifier({ classify: async (issue, options) => (m.classifier ? m.classifier.classify(issue, options) : null) }, answerKeep(config.stateDir, "triage_signals")),

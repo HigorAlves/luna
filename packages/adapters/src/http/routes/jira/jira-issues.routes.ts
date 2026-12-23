@@ -1,7 +1,7 @@
 // Jira's own issues over HTTP. A route that creates or sends needs an `Idempotency-Key`; what it answered once it answers again.
 import type { Context } from "hono";
 
-import type { JiraIssues } from "@hardness/application/jira";
+import type { JiraActivity, JiraIssues } from "@hardness/application/jira";
 import type { Sends } from "@hardness/application/jira";
 import { createOpenApiRouter } from "../../openapi/router.ts";
 import { jiraRefused, onJiraError } from "./jira.errors.ts";
@@ -10,6 +10,7 @@ import {
   countIssuesRoute,
   createIssueRoute,
   importIssuesRoute,
+  listActivityRoute,
   listCreateFieldsRoute,
   listFieldsRoute,
   listIssueTypesRoute,
@@ -18,6 +19,7 @@ import {
   listProjectsRoute,
   listStatusesRoute,
   listTransitionsRoute,
+  markJiraSeenRoute,
   readIssueRoute,
   transitionIssueRoute,
 } from "./jira-issues.openapi.ts";
@@ -27,6 +29,8 @@ export interface JiraIssuesRouteDeps {
   issues: JiraIssues;
   /** The idempotency table. */
   sends: Sends;
+  /** Absent: the activity routes are not mounted. */
+  activity?: JiraActivity;
 }
 
 /** The request's key; null when there is none (428). */
@@ -38,7 +42,7 @@ function sendKey(c: Context): string | null {
 }
 const keyRequired = (c: Context) => fail(c, 428, "precondition_required", "this request needs an Idempotency-Key");
 
-export function jiraIssuesRoutes({ issues, sends }: JiraIssuesRouteDeps) {
+export function jiraIssuesRoutes({ issues, sends, activity }: JiraIssuesRouteDeps) {
   const app = createOpenApiRouter();
   app.onError(onJiraError);
 
@@ -104,5 +108,12 @@ export function jiraIssuesRoutes({ issues, sends }: JiraIssuesRouteDeps) {
     return c.json({ count: await issues.count(jql, site) }, 200);
   });
   app.openapi(listMappingsRoute, async (c) => c.json({ repos: await issues.mappings() }, 200));
+  if (activity) {
+    app.openapi(listActivityRoute, async (c) => c.json(await activity.page(c.req.valid("query")), 200));
+    app.openapi(markJiraSeenRoute, async (c) => {
+      await activity.seen(new Date(c.req.valid("json").at));
+      return c.body(null, 204);
+    });
+  }
   return app;
 }
