@@ -174,8 +174,8 @@ struct TimeboxRail: View {
         let d = span
         let allDay = d.allDay
         VStack(alignment: .leading, spacing: 0) {
-            // On Today the tray above says the all-day events, and the blocks say what they are: no second row, no legend.
-            if !fills {
+            // On Today the tray above says the all-day events. The blocks say what they are, so no rail has a legend.
+            if !fills, !allDay.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if !allDay.isEmpty {
                     HStack(spacing: 6) {
@@ -190,7 +190,6 @@ struct TimeboxRail: View {
                         }
                     }
                 }
-                legend
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
             }
@@ -206,32 +205,6 @@ struct TimeboxRail: View {
         }
         .frame(minWidth: fills ? nil : Self.width, maxWidth: fills ? .infinity : Self.width)
         .background(WindowChrome.raised.opacity(0.5))
-    }
-
-    /// Calendar event, Task, Suggested: what each look means.
-    private var legend: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 2).fill(Color(hex: "#3B82F6").opacity(0.16)).frame(width: 14, height: 10)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color(hex: "#3B82F6")).frame(width: 2) }
-                    .clipShape(.rect(cornerRadius: 2))
-                Text("Calendar event")
-            }
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3).fill(WindowChrome.raised).frame(width: 14, height: 10)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(SettingsTheme.accent.opacity(0.55), lineWidth: 1.5))
-                Text("Task")
-            }
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(SettingsTheme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 14, height: 10)
-                Text("Suggested")
-            }
-            HStack(spacing: 5) {
-                FocusHatch(corner: 3).frame(width: 14, height: 10)
-                Text("Focus")
-            }
-        }
-        .font(.system(size: 10.5)).foregroundStyle(.secondary)
     }
 
     /// A calendar's text on its wash: darker on a light page, lighter on a dark one.

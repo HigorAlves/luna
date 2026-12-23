@@ -674,10 +674,14 @@ struct BoardView: View {
     private func ritualView(_ r: BoardNavigator.Ritual, _ b: Board, today: String, running: Set<UUID>) -> some View {
         let line: (BoardTask) -> String? = { t in BoardCardView.nowLine(task: t, session: runs.liveSession(for: t), state: runs.state(of: t)) }
         let today = nav.day(of: r, today: today)
-        return RitualView(ritual: r, board: b, today: today, events: { events(for: $0, today: today) }, running: running, selected: selectedTask,
-                          proposal: proposal, onPlanDay: b.settings.aiSuggestions ? { suggestTimes(today: today) } : nil,
-                          onKeep: keepAll, onDiscard: { proposal = nil; estimates = [] },
-                          onSelect: { id in focused = id; selectedTask = id }, line: line) { d in
+        return RitualView(ritual: r, board: b, today: today, events: { events(for: $0, today: today) },
+                          calendarOn: island.calendarAccess == .authorized, running: running, selected: selectedTask,
+                          proposal: proposal, suggesting: suggesting,
+                          onSuggest: b.settings.aiSuggestions ? { suggestTimes(today: today) } : nil,
+                          onKeepAll: keepAll, onDiscardAll: { proposal = nil; estimates = [] },
+                          onKeepOne: keepOne, onDiscardOne: discardOne,
+                          onSelect: { id in focused = id; selectedTask = id },
+                          card: { t, look in AnyView(card(t, b, look: look)) }) { d in
             rail(b, day: d, today: today, running: running, line: line)
         }
         // Another ritual is another view: its step's cards are worked out as it shows.
