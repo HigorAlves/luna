@@ -185,6 +185,8 @@ export interface CodeScanningAlert {
 export interface GitHub {
   /** Who the account of `target` (an `owner/name`, or an owner alone) is, and the slugs of their teams (empty when the token cannot read them). */
   viewer(target: string): Promise<{ login: string; teams: string[] }>;
+  /** A person's profile photo (64 px; png, jpeg, gif or webp, never SVG), or null when GitHub has none or no such user. A photo that could not be read throws: it is not "no photo". */
+  avatar(login: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
   /** The login of every account the machine writes as: what one of them wrote is the machine's own. Rejects when any of them cannot be read, so a caller never takes a part of the set for all of it. */
   selfLogins(): Promise<string[]>;
   /** Every open PR you authored or were asked to review, deduped. */
@@ -320,6 +322,7 @@ export function refusingGitHub(error: GitHubError): GitHub {
   const refuse = () => Promise.reject(error);
   return {
     viewer: refuse,
+    avatar: refuse,
     selfLogins: refuse,
     searchMyPrs: refuse,
     listOpenPrs: refuse,

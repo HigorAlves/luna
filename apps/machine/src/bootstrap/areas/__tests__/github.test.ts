@@ -269,3 +269,41 @@ describe("a PR's story, its checks and the new writes", () => {
     expect(clients.a!.unresolveThread).toHaveBeenCalledWith("o/a", "T1");
   });
 });
+
+describe("GET /github/people/{login}/avatar", () => {
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  const photos = () => setup({ a: fakeGitHub({ avatar: async (login) => (login === "octocat" || login === "dependabot[bot]" ? { bytes, contentType: "image/png" } : null) }) });
+
+  it("sends the bytes as an image that the browser never sniffs, kept an hour", async () => {
+    const { send } = photos();
+    for (const login of ["octocat", "dependabot%5Bbot%5D"]) {
+      const response = await send("GET", `/github/people/${login}/avatar`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("answers 404 no_avatar for a person with no photo", async () => {
+    expect(await json(await photos().send("GET", "/github/people/nobody/avatar"))).toMatchObject({ status: 404, body: { error: "no_avatar" } });
+    expect(violations).toEqual([]);
+  });
+
+  it("answers 400 for a bad login and for another host", async () => {
+    const { send, clients } = photos();
+    expect((await send("GET", "/github/people/-bad/avatar")).status).toBe(400);
+    expect((await send("GET", `/github/people/${"a".repeat(40)}/avatar`)).status).toBe(400);
+    expect(await json(await send("GET", "/github/people/octocat/avatar?host=ghe.example.com"))).toMatchObject({ status: 400, body: { error: "unsupported_host" } });
+    expect(clients.a!.avatar).not.toHaveBeenCalled();
+  });
+
+  it("answers 429 and 502 as the other GitHub routes do", async () => {
+    const { send } = setup({ a: fakeGitHub({ avatar: async () => Promise.reject(new GitHubError("busy", 429)) }) });
+    expect((await send("GET", "/github/people/octocat/avatar")).status).toBe(429);
+    const down = setup({ a: fakeGitHub({ avatar: async () => Promise.reject(new GitHubError("down", 503)) }) });
+    expect((await down.send("GET", "/github/people/octocat/avatar")).status).toBe(502);
+  });
+});

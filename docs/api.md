@@ -252,6 +252,7 @@ A call uses the account of its repository. If no account is right, the answer is
 | PUT | `/github/accounts/repos/{host}/{owner}/{name}` | Sets a repository's account. |
 | GET | `/github/activity` | What happened on the PRs, newest first, in the machine's words. It takes `since`, `limit` (50, at most 200) and `cursor`. The answer has `seenAt`. |
 | POST | `/github/seen` | Where the person last looked. It never moves back and never goes past now. 204. |
+| GET | `/github/people/{login}/avatar` | A person's 64 px photo as `image/png`, `image/jpeg`, `image/gif` or `image/webp`; the machine reads it, the client sends no URL. `host` is github.com or left out. 404 `no_avatar` when there is none. Kept 1 hour. |
 | GET | `/github/prs/lookup` | The open PR of a branch. |
 | GET | `/github/prs/{owner}/{name}/{number}/activity` | One PR's story: GitHub's comments and reviews and what the machine recorded, newest first, 100 at most. The machine reads it from GitHub on each call. |
 | GET | `/github/prs/{owner}/{name}/{number}/checks` | The checks on the head, failed first, with the failing lines of each failed run. The machine reads each run once. |

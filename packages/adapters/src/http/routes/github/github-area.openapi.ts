@@ -2,6 +2,7 @@
 import { GitHubActivityQuery, GitHubSeenInput, PrLineCommentInput, PrResolveInput, PrUpdateBranchInput, type PrFilePatch } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
+import { CONTENT_TYPES } from "../ops/file-response.ts";
 import { errorResponses, expectSame, jsonBody, jsonContent, type Same } from "../../openapi/schemas.ts";
 import { GitHubActivityPageSchema, PrChecksViewSchema, PrTimelineSchema } from "./github.openapi.ts";
 import { HostQuery } from "./host-query.openapi.ts";
@@ -149,6 +150,26 @@ export const listGitHubActivityRoute = createRoute({
   description: "Newest first, in the machine's words. `limit` is 50 and at most 200. `seenAt` is where the person last looked (`POST /github/seen`). 400 `invalid_request` for a cursor this machine did not write.",
   request: { query: GitHubActivityQuery },
   responses: { 200: jsonContent(GitHubActivityPageSchema, "The activity"), ...errorResponses(400) },
+});
+
+const PHOTO_TYPES = CONTENT_TYPES.filter((type) => /^image\/(png|jpeg|gif|webp)$/.test(type));
+const AvatarParams = z.object({ login: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/, "a GitHub login").openapi({ param: { name: "login", in: "path" }, example: "octocat" }) });
+
+export const getGitHubAvatarRoute = createRoute({
+  operationId: "getGitHubAvatar",
+  method: "get",
+  path: "/github/people/{login}/avatar",
+  tags: TAGS,
+  summary: "A GitHub person's photo",
+  description: "The 64 px photo that GitHub holds, read by the machine: the client never sends a URL. 404 `no_avatar` when the person has none, or GitHub knows no such user.",
+  request: { params: AvatarParams, query: HostQuery },
+  responses: {
+    200: {
+      description: "The photo (never SVG)",
+      content: Object.fromEntries(PHOTO_TYPES.map((type) => [type, { schema: z.string().openapi({ format: "binary" }) }])),
+    },
+    ...errorResponses(400, 404, 429, 502),
+  },
 });
 
 export const markGitHubSeenRoute = createRoute({

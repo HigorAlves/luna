@@ -309,11 +309,85 @@ async function everyThread<T>(first: ThreadPage<T>, next: (after: string) => Pro
   return nodes;
 }
 
+/** The most a photo may weigh, the types it may have (never SVG: it can carry script), how long its fetch may take, and how many redirects it follows. */
+const PHOTO_MAX_BYTES = 256 * 1024;
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const PHOTO_TIMEOUT_MS = 10_000;
+const PHOTO_HOPS = 3;
+const PHOTO_SIZE = "64";
+/** GitHub serves every avatar from this host alone, so a link to any other is not one. */
+const PHOTO_HOST = "avatars.githubusercontent.com";
+
+/** The photo's bytes, or null when they pass the limit. The read stops at the limit, so a huge body is never held. */
+async function boundedBody(response: Response): Promise<Uint8Array | null> {
+  if (Number(response.headers.get("content-length") ?? 0) > PHOTO_MAX_BYTES) return null;
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    size += part.value.byteLength;
+    if (size > PHOTO_MAX_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(part.value);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
 export class OctokitGitHub implements GitHub {
   constructor(
     private readonly octokit: OctokitLike,
     private readonly now: () => Date = () => new Date(),
+    /** Fetches a photo from its host: it carries no token. */
+    private readonly plain: typeof fetch = fetch,
   ) {}
+
+  async avatar(login: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+    const user = await call(`reading the user ${login}`, () => this.octokit.request("GET /users/{username}", { username: login })).then(
+      (r) => r.data as { avatar_url?: unknown },
+      (error: unknown) => {
+        if ((error as { status?: number })?.status === 404) return null;
+        throw error;
+      },
+    );
+    let url: URL;
+    try {
+      url = new URL(typeof user?.avatar_url === "string" ? user.avatar_url : "");
+    } catch {
+      return null;
+    }
+    url.searchParams.set("s", PHOTO_SIZE);
+    const signal = AbortSignal.timeout(PHOTO_TIMEOUT_MS);
+    for (let hop = 0; ; hop++) {
+      if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hostname !== PHOTO_HOST) return null;
+      let response: Response;
+      try {
+        response = await this.plain(url.toString(), { method: "GET", headers: { Accept: "image/*" }, redirect: "manual", signal });
+      } catch (error) {
+        // A read that failed is not "no photo": it throws, so it is not kept as one.
+        throw new GitHubError(`GET avatar: ${error instanceof Error ? error.message : String(error)}`, 502);
+      }
+      if (response.status >= 300 && response.status < 400 && response.status !== 304) {
+        const location = response.headers.get("location");
+        if (!location || hop === PHOTO_HOPS) return null;
+        try {
+          url = new URL(location, url);
+        } catch {
+          return null;
+        }
+        continue;
+      }
+      // A busy or broken host is a failed read, asked again later; any other refusal means there is no photo to show.
+      if (response.status === 429 || response.status >= 500) throw new GitHubError(`GET avatar: ${url.host} answered ${response.status}`, response.status);
+      if (!response.ok) return null;
+      const contentType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!PHOTO_TYPES.has(contentType)) return null;
+      const bytes = await boundedBody(response);
+      return bytes ? { bytes, contentType } : null;
+    }
+  }
 
   async viewer(_target?: string): Promise<{ login: string; teams: string[] }> {
     const { data } = await call("reading the token's user", () => this.octokit.rest.users.getAuthenticated());
@@ -1314,5 +1388,5 @@ export function createGitHub(token: string, doFetch?: typeof fetch, elsewhere?: 
       onSecondaryRateLimit: () => false,
     },
   });
-  return new OctokitGitHub(octokit as unknown as OctokitLike);
+  return new OctokitGitHub(octokit as unknown as OctokitLike, undefined, elsewhere ?? doFetch);
 }

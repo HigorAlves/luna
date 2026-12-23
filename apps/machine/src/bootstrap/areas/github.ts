@@ -6,7 +6,7 @@ import { githubRefusal } from "@hardness/adapters/http";
 import type { GitHubAccountStore, GitHubActivity, GitHubPicks } from "@hardness/application/github";
 import { type GitHub, GitHubError } from "@hardness/application/shared";
 import { NoPullError } from "@hardness/application/github";
-import { PrReads, PrWrites } from "@hardness/application/github";
+import { GitHubAvatars, PrReads, PrWrites } from "@hardness/application/github";
 import type { SendOnce } from "@hardness/application/ops";
 import { GITHUB_HOST } from "@hardness/domain/github";
 
@@ -31,7 +31,7 @@ export function githubArea({ store, picks, github, pulls, once, activity, enable
   const reads = new PrReads({ github, pull: listed, ...(activity ? { facts: (repo, number) => activity.forPr(repo, number), you: () => activity.yours() } : {}) });
   return {
     id: "github",
-    routes: githubAreaRoutes({ store, picks, pulls, once, reads, ...(activity ? { activity } : {}), writes: new PrWrites({ github, repoll: () => pulls.pollOnce() }) }),
+    routes: githubAreaRoutes({ store, picks, pulls, once, reads, avatars: new GitHubAvatars({ github }), ...(activity ? { activity } : {}), writes: new PrWrites({ github, repoll: () => pulls.pollOnce() }) }),
     loops,
     capabilities: async () => ({ id: "github", enabled: await enabled(), accounts: (await store.list()).filter((a) => a.host === GITHUB_HOST).map((a) => a.id) }),
     onError: (error: Error, c: Context): Response | null => {

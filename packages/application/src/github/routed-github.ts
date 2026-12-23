@@ -24,9 +24,10 @@ export interface RoutedGitHubOptions {
 /** How long GitHub's answer for who a token is stands: a login renamed on GitHub is learned within it. */
 const LOGIN_MS = 60 * 60_000;
 
-/** The methods whose first argument says which repository or organisation they are about: all but the ones over every account. */
-type Routed = Exclude<keyof GitHub, "selfLogins" | "searchMyPrs" | "listOpenPrs" | "threadResolved">;
-const ROUTED = Object.keys(noTokenGitHub()).filter((m): m is Routed => !["selfLogins", "searchMyPrs", "listOpenPrs", "threadResolved"].includes(m));
+/** The methods whose first argument says which repository or organisation they are about: all but the ones over every account, and a person's photo (no repository). */
+const UNROUTED = ["selfLogins", "searchMyPrs", "listOpenPrs", "threadResolved", "avatar"];
+type Routed = Exclude<keyof GitHub, "selfLogins" | "searchMyPrs" | "listOpenPrs" | "threadResolved" | "avatar">;
+const ROUTED = Object.keys(noTokenGitHub()).filter((m): m is Routed => !UNROUTED.includes(m));
 
 interface Client {
   token: string;
@@ -69,6 +70,7 @@ export class RoutedGitHub {
     this.github = {
       ...routed,
       selfLogins: () => this.selfLogins(),
+      avatar: (login) => this.avatar(login),
       searchMyPrs: () => this.searchMyPrs(),
       listOpenPrs: () => this.listOpenPrs(),
       // With no account to ask as, GitHub cannot say; the write that follows is what is refused.
@@ -180,6 +182,13 @@ export class RoutedGitHub {
         },
       ]),
     ) as unknown as GitHub;
+  }
+
+  /** A photo belongs to no repository, and GitHub shows it to every account alike: the first account that is not suspended asks. */
+  private async avatar(login: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+    const accounts = await this.listed();
+    const account = accounts.find((a) => !a.suspended) ?? accounts[0];
+    return account ? (await this.connected(account)).github.avatar(login) : noTokenGitHub().avatar(login);
   }
 
   private async selfLogins(): Promise<string[]> {

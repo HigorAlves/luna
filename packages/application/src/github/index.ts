@@ -12,3 +12,4 @@ export * from "./task-pr.ts";
 export * from "./thread-replies.ts";
 export * from "./github-activity.ts";
 export * from "./pr-reads.ts";
+export * from "./github-avatars.ts";

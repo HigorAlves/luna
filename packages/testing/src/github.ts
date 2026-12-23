@@ -16,6 +16,7 @@ export type FakeGitHub = { [K in keyof GitHub]: ReturnType<typeof vi.fn<Methods[
 
 const METHODS: Array<keyof GitHub> = [
   "viewer",
+  "avatar",
   "selfLogins",
   "searchMyPrs",
   "listOpenPrs",

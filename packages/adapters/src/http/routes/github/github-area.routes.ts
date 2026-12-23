@@ -3,7 +3,7 @@
 import type { ApiError, PrSnapshot } from "@hardness/contracts";
 import type { Context } from "hono";
 
-import type { GitHubAccountStore, GitHubActivity, GitHubPicks, PrReads } from "@hardness/application/github";
+import type { GitHubAccountStore, GitHubActivity, GitHubAvatars, GitHubPicks, PrReads } from "@hardness/application/github";
 import { BadActivityCursorError, HeadMovedError } from "@hardness/application/github";
 import { GitHubError, NoAccountError, RepositoryMovedError } from "@hardness/application/shared";
 import { NoBranchError, UnsupportedHostError } from "@hardness/application/github";
@@ -11,8 +11,8 @@ import { NoFileInPrError, NoRunError, NoThreadError, type PrWrites, RefusedBodyE
 import { PendingKeyError, ReusedKeyError, type SendOnce } from "@hardness/application/ops";
 import { GITHUB_HOST, parseRepo } from "@hardness/domain/github";
 import { createOpenApiRouter } from "../../openapi/router.ts";
-import { accountsRoute, commentRoute, lineCommentRoute, listGitHubActivityRoute, markGitHubSeenRoute, patchRoute, pickOwnerRoute, pickRepoRoute, prChecksRoute, prTimelineRoute, replyRoute, rerunRoute, resolveRoute, updateBranchRoute } from "./github-area.openapi.ts";
-import { BadRequest, IDEMPOTENCY_KEY_MAX, prParams } from "../kit.ts";
+import { accountsRoute, commentRoute, getGitHubAvatarRoute, lineCommentRoute, listGitHubActivityRoute, markGitHubSeenRoute, patchRoute, pickOwnerRoute, pickRepoRoute, prChecksRoute, prTimelineRoute, replyRoute, rerunRoute, resolveRoute, updateBranchRoute } from "./github-area.openapi.ts";
+import { BadRequest, IDEMPOTENCY_KEY_MAX, fail, prParams } from "../kit.ts";
 
 /** What the area needs of the PR lists. */
 export interface PullsAccounts {
@@ -34,6 +34,8 @@ export interface GitHubAreaRoutesDeps {
   reads?: PrReads;
   /** Absent: the feed and the seen mark are not mounted. */
   activity?: GitHubActivity;
+  /** Absent: a person's photo is not mounted. */
+  avatars?: GitHubAvatars;
 }
 
 /** 404 for a pick of an account that is not there. */
@@ -75,7 +77,7 @@ function names(host: string, owner: string, name = "x"): void {
   if (!parseRepo(`${GITHUB_HOST}/${owner}/${name}`)) throw new BadRequest("not a GitHub owner or repository name");
 }
 
-export function githubAreaRoutes({ store, picks, pulls, writes, once, reads, activity }: GitHubAreaRoutesDeps) {
+export function githubAreaRoutes({ store, picks, pulls, writes, once, reads, activity, avatars }: GitHubAreaRoutesDeps) {
   const app = createOpenApiRouter();
 
   const accounts = async () => {
@@ -189,6 +191,16 @@ export function githubAreaRoutes({ store, picks, pulls, writes, once, reads, act
     app.openapi(markGitHubSeenRoute, async (c) => {
       await activity.seen(new Date(c.req.valid("json").at));
       return c.body(null, 204);
+    });
+  }
+  if (avatars) {
+    app.openapi(getGitHubAvatarRoute, async (c) => {
+      const host = c.req.valid("query").host;
+      if (host !== undefined && host.toLowerCase() !== GITHUB_HOST) throw new UnsupportedHostError(host);
+      const photo = await avatars.avatar(c.req.valid("param").login);
+      if (!photo) return fail(c, 404, "no_avatar", "the person has no photo here");
+      // `private`: the photo is behind the machine's token. `nosniff`: the bytes are shown only as the image type they were checked to be.
+      return new Response(photo.bytes as BodyInit, { status: 200, headers: { "content-type": photo.contentType, "content-length": String(photo.bytes.byteLength), "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" } });
     });
   }
   return app;
