@@ -320,7 +320,7 @@ final class GitStore {
         if repository.map({ p.pr.repository.caseInsensitiveCompare($0) != .orderedSame }) ?? false { repository = nil }
         let elsewhere: Bool = switch view {
         case .needsYou: false
-        case .allRepos: true
+        case .allRepos, .harness, .changed: true
         case .split(let s): s != p.split
         case .repository(let r): p.pr.repository.caseInsensitiveCompare(r) != .orderedSame
         case .account(let id): p.pr.machine?.account != .id(id)

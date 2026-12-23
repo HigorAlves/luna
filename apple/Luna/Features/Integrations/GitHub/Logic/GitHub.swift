@@ -1,5 +1,46 @@
 import Foundation
 
+/// A label of a pull request. `hex` has no "#": "D9558B".
+struct GitHubLabel: Equatable, Sendable {
+    let name: String
+    let hex: String
+}
+
+/// Someone asked to review: a person by login, or a team.
+struct GitReviewer: Equatable, Sendable {
+    let login: String?
+    /// "luna/board".
+    let team: String?
+    /// "mkato", "@luna/board".
+    var name: String { login ?? team.map { "@" + $0 } ?? "someone" }
+}
+
+/// A person's latest review that approved or asked for changes.
+struct GitLatestReview: Equatable, Sendable {
+    enum Verdict: Equatable, Sendable { case approved, changesRequested }
+    let author: String
+    let verdict: Verdict
+    let at: Date?
+}
+
+struct GitLastComment: Equatable, Sendable {
+    let author: String
+    let at: Date
+    let excerpt: String
+}
+
+/// The machine's word for the first thing that stands in the way of a merge.
+struct GitBlocker: Equatable, Sendable {
+    enum Kind: String, Sendable {
+        case draft, reviewAsked, checkFailed, changesRequested, threadsOpen, conflicts, behind, checksRunning, reviewMissing, blocked, unknown
+    }
+    let kind: Kind
+    /// Lower case: "lint failed".
+    let reason: String
+    let checks: [String]
+    let who: [String]
+}
+
 /// One open pull request, as the notch shows it.
 struct GitHubPullRequest: Identifiable, Equatable, Sendable {
     enum Checks: Equatable, Sendable {
@@ -129,8 +170,8 @@ struct GitHubPullRequest: Identifiable, Equatable, Sendable {
     var fromFork: Bool = false
     /// The checks on the head commit the poll read, in GitHub's order.
     var checkList: [GitHubCheck] = []
-    /// How many checks the head commit has (GitHub's `totalCount`); nil when
-    /// not read. More than `checkList` holds when the list was cut short.
+    /// How many checks the poll read (at most 100, 50 in the all-list), not GitHub's own count;
+    /// nil when not read. So `checksComplete` holds whenever the list was read.
     var checkTotal: Int? = nil
     /// Review threads nobody has resolved yet, of those read.
     var unresolvedThreads: Int = 0
@@ -142,6 +183,21 @@ struct GitHubPullRequest: Identifiable, Equatable, Sendable {
     var reviewRequestedAt: Date? = nil
     /// What the Luna machine decided about it: its group, why each action is off, its checkout and its task.
     var machine: MachinePullFacts? = nil
+    /// The new facts are set only when the machine sends them, so an older machine's row keeps its shape.
+    var headCommittedAt: Date? = nil
+    var additions: Int? = nil
+    var deletions: Int? = nil
+    var changedFiles: Int? = nil
+    var commentCount: Int? = nil
+    var commitCount: Int? = nil
+    var headAuthor: String? = nil
+    var labels: [GitHubLabel] = []
+    var requested: [GitReviewer] = []
+    var requestedTeam: String? = nil
+    /// Who asked for your review.
+    var askedBy: String? = nil
+    var reviews: [GitLatestReview] = []
+    var lastComment: GitLastComment? = nil
 
     var id: String { "\(repository)#\(number)" }
     /// "luna#10": the repository without its owner, for tight rows.
@@ -225,6 +281,8 @@ struct MachinePullFacts: Equatable, Sendable {
     var myReview: MyReviewFacts?
     /// New commits landed after that review.
     var updatedSinceMyReview = false
+    /// The machine's word for what stands in the way of a merge; nil from an older machine.
+    var blocker: GitBlocker? = nil
 
     /// The machine's account by its id; none chosen, where several see it; or a machine that doesn't say.
     enum Account: Equatable, Sendable { case unsaid, notChosen, id(String) }
@@ -276,6 +334,8 @@ struct GitHubCheck: Identifiable, Equatable, Sendable {
     let state: String
     let verdict: Verdict
     let url: URL?
+    /// A rule asks for it; nil when the machine did not ask, and a red one with no word is taken as required.
+    var required: Bool? = nil
     var id: String { name }
 
     /// Passed without running: skipped or neutral.

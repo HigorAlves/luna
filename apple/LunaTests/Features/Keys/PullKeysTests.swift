@@ -58,7 +58,7 @@ struct PullKeysTests {
     }
 
     @Test func theSplitsAreTheSidebarsSevenAndWalkRound() {
-        #expect(PullKeys.views == [.split(.reviewRequested), .split(.updatedSinceReview), .split(.readyToMerge), .split(.ciFailed), .split(.ciRunning), .split(.changesRequested), .split(.mine), .allRepos])
+        #expect(PullKeys.views == [.split(.reviewRequested), .split(.updatedSinceReview), .split(.ciFailed), .split(.changesRequested), .split(.readyToMerge), .split(.ciRunning), .split(.mine), .allRepos])
         // The digits count the rows as they are drawn.
         #expect(GitSplit.allCases.map(GitView.split) + [.allRepos] == PullKeys.views)
         #expect(PullKeys.step(from: .needsYou, by: 1, hasAll: true) == .split(.reviewRequested))

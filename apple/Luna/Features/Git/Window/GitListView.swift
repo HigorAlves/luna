@@ -119,7 +119,7 @@ struct GitListView: View {
         if view == .allRepos { return (nil, nil) }
         if case .account = view { return (nil, nil) }
         let mineShown: Bool = switch view {
-        case .needsYou, .repository, .allRepos, .account: true
+        case .needsYou, .harness, .changed, .repository, .allRepos, .account: true
         case .split(let s): s != .reviewRequested
         }
         let reviewsShown: Bool = if case .split(let s) = view { s == .reviewRequested } else { true }
