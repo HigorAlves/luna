@@ -108,8 +108,10 @@ struct GitHarnessChips: View {
 
     var body: some View {
         if !actions.isEmpty {
-            HStack(spacing: 6) {
+            // Wraps as the study's chips do: in a 380 pt panel, three chips beside the label cut every title.
+            WrapLayout(spacing: 6) {
                 Text("HAND TO THE HARNESS").font(.system(size: 10, weight: .bold)).tracking(0.7).foregroundStyle(.tertiary)
+                    .frame(height: 22)
                 ForEach(actions, id: \.self) { action in
                     Button { onRun(action) } label: {
                         HStack(spacing: 5) {
@@ -119,8 +121,8 @@ struct GitHarnessChips: View {
                         }
                     }
                     .buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11))
+                    .fixedSize()
                 }
-                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
