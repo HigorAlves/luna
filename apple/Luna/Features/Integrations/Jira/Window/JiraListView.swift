@@ -268,6 +268,9 @@ struct JiraListView: View {
         case .comment:
             guard let pick, jira.isSetUp else { NSSound.beep(); return }
             window.commenting = window.issue(for: pick)
+        case .move, .markSeen, .openIssue:
+            // Their views come with slice 20.
+            NSSound.beep()
         }
     }
 

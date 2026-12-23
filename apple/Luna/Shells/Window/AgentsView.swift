@@ -154,12 +154,15 @@ struct AgentsView: View {
     }
 
     /// The mode switch: Board · Inbox · Sessions · Git · Jira · Machine as glyphs, the Inbox
-    /// with the count of what needs you and Git with the count of pull requests that need you.
+    /// with the count of what needs you, Git with the count of pull requests that need you and Jira with its Needs you.
     /// With no machine set up, the Board, Inbox, Git, Jira and Machine say "Connect a Harness".
-    nonisolated static func modes(gitBadge: Int, inboxBadge: Int = 0) -> [WindowModeItem] {
+    nonisolated static func modes(gitBadge: Int, inboxBadge: Int = 0, jiraBadge: Int = 0) -> [WindowModeItem] {
         Mode.ordered.map { mode in
             if mode == .git, gitBadge > 0 {
                 return WindowModeItem(mode: mode, badge: gitBadge, said: gitBadge == 1 ? "1 pull request needs you" : "\(gitBadge) pull requests need you")
+            }
+            if mode == .jira, jiraBadge > 0 {
+                return WindowModeItem(mode: mode, badge: jiraBadge, said: jiraBadge == 1 ? "1 Jira issue needs you" : "\(jiraBadge) Jira issues need you")
             }
             if mode == .inbox, inboxBadge > 0 { return WindowModeItem(mode: mode, badge: inboxBadge, said: "\(inboxBadge) need you") }
             return WindowModeItem(mode: mode)
@@ -210,7 +213,8 @@ struct AgentsView: View {
         NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
                 // Under the traffic lights, which sit at the top of the sidebar.
-                WindowModeSwitch(modes: Self.modes(gitBadge: git.needsYou, inboxBadge: needs.snapshot.count), selection: $mode)
+                WindowModeSwitch(modes: Self.modes(gitBadge: git.needsYou, inboxBadge: needs.snapshot.count,
+                                                  jiraBadge: jiraWindow.needsYou(board: boardStore.board, now: Date())), selection: $mode)
                     .padding(.horizontal, 10).padding(.top, WindowModeSwitch.top(lights: lights)).padding(.bottom, 8)
                 if mode == .machine {
                     MachineSidebar()

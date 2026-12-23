@@ -30,6 +30,11 @@ final class JiraWindow {
     var query = ""
     /// The sections the user opened or folded against their default.
     var toggled: Set<JiraSectionKind> = []
+    /// Each view's grouping, Luna's work unless the person picked Jira status there. In memory only.
+    private(set) var groupings: [JiraView: JiraGrouping] = [:]
+    /// The groups the person opened or folded against their default.
+    var groupToggled: Set<JiraGroupKind> = []
+    var feedFilter: JiraFeedFilter = .all
     /// The Filter's Jira project key, or nil for every one.
     var project: String?
     /// The machine's site shown, or nil for all of them.
@@ -55,6 +60,8 @@ final class JiraWindow {
     var lookFailure: String?
     /// Refresh is reading.
     private(set) var refreshing = false
+    /// The person asked for the read under way (R, Refresh, Read again): the pill shows it. The Harness's own reads stay quiet.
+    private(set) var readStarted = false
     /// The issue the Comment in Jira sheet is open on, from the inspector's button or c.
     var commenting: JiraIssue?
     /// The issue the Move sheet is open on (the machine's Jira only).
@@ -64,6 +71,9 @@ final class JiraWindow {
     /// The issue the Import sheet is open on, from the inspector's
     /// button, the row's Import or i.
     var importing: JiraIssue?
+    /// The issue Import reads now, and the last read that failed: said on its row and in the inspector, never under the search.
+    private(set) var importReading: String?
+    private(set) var importFailure: JiraFailure?
 
     @ObservationIgnored private let jira: JiraStore
     @ObservationIgnored private let live: Bool
@@ -109,24 +119,143 @@ final class JiraWindow {
 
     /// The list as shown and the rows the arrows walk.
     struct Listed {
+        /// Jira's status categories.
         let sections: [JiraSection]
+        /// The groups' open rows; in What changed, the filtered entries' ids.
         let order: [String]
         let rows: [JiraIssueItem]
+        var groups: [JiraGroup] = []
+        /// By row id.
+        var stories: [String: JiraRowStory] = [:]
+        var grouping: JiraGrouping = .luna
+        var offersGrouping = false
+        /// Filtered.
+        var entries: [JiraFeedEntry] = []
+        var days: [JiraFeedDay] = []
+        var filterCounts: [JiraFeedFilter: Int] = [:]
+        var band = JiraBandFacts()
     }
 
     func listed(board: Board? = nil, now: Date = Date()) -> Listed {
-        let rows = JiraInbox.rows(view, inputs(board: board), now: now, timeZone: timeZone)
+        let board = board ?? self.board()
+        let inputs = inputs(board: board)
+        let rows = JiraInbox.rows(view, inputs, now: now, timeZone: timeZone)
         // What was searched for on the machine is what is shown.
         let narrows = view == .found ? "" : query
         let sections = JiraInbox.sections(rows, view: view, query: narrows, project: project, site: site)
-        return Listed(sections: sections, order: JiraInbox.order(sections, toggled: toggled), rows: rows)
+        let facts = storyFacts(board: board, now: now)
+        let by = grouping(of: view)
+        let groups = JiraGroups.groups(view, rows: rows, grouping: by, facts: facts, query: narrows, project: project, site: site)
+        let all = feed(inputs, now: now)
+        let entries = JiraFeed.filtered(all, feedFilter)
+        let order = view == .changed ? entries.map(\.id) : JiraGroups.order(groups, toggled: groupToggled)
+        return Listed(sections: sections, order: order, rows: rows, groups: groups,
+                      stories: Dictionary(rows.map { ($0.id, JiraStory.story($0, facts)) }, uniquingKeysWith: { first, _ in first }),
+                      grouping: by, offersGrouping: JiraGroups.offersGrouping(view),
+                      entries: view == .changed ? entries : [],
+                      days: view == .changed ? JiraFeed.days(entries, seenAt: seenAt, now: now) : [],
+                      filterCounts: view == .changed ? JiraFeed.counts(all) : [:],
+                      band: bandFacts(view, rows: rows, facts: facts, feed: all))
     }
 
     /// The row picked, while it is shown: one the search, the Filter or a
-    /// folded section hides is no pick, so no key acts on it.
+    /// folded group hides is no pick, so no key acts on it. In What changed
+    /// the pick is an entry: its issue is the row the window knows, else one made from the entry.
     func pick(in listed: Listed) -> JiraIssueItem? {
         guard let selected, listed.order.contains(selected) else { return nil }
-        return listed.sections.lazy.flatMap(\.rows).first { $0.id == selected }
+        if view == .changed {
+            guard let entry = listed.entries.first(where: { $0.id == selected }), let id = entry.issueId, let key = entry.key else { return nil }
+            if let row = listed.rows.first(where: { $0.id == id }) { return row }
+            let site = id.dropLast(key.count + 1)
+            return JiraIssueItem(issue: JiraIssue(key: key, url: "", summary: entry.text, description: "", site: site.isEmpty ? nil : String(site), isWhole: false), ticket: nil)
+        }
+        return listed.groups.lazy.flatMap(\.rows).first { $0.id == selected }
+    }
+
+    // MARK: Groups, the feed and the seen mark
+
+    func grouping(of view: JiraView) -> JiraGrouping { groupings[view] ?? .luna }
+
+    /// The current view's grouping.
+    func setGrouping(_ grouping: JiraGrouping) { groupings[view] = grouping }
+
+    func isOpen(_ group: JiraGroup) -> Bool { JiraGroups.isOpen(group, toggled: groupToggled) }
+
+    func toggle(_ kind: JiraGroupKind) {
+        if !groupToggled.insert(kind).inserted { groupToggled.remove(kind) }
+    }
+
+    /// Jira's screen is the Harness page: no machine, or its connection is down. The inspector closes then.
+    var gated: Bool { !jira.hasMachine() || jira.machine?.gated == true }
+
+    /// Where the person last looked, as the machine keeps it.
+    var seenAt: Date? { jira.machineReads?.seenAt }
+
+    /// What a row's story is worked out from.
+    func storyFacts(board: Board, now: Date) -> JiraStoryFacts {
+        let reads = jira.machineReads
+        return JiraStoryFacts(board: board, projects: reads?.projects ?? [:], sites: reads?.sites ?? [], seenAt: seenAt, now: now,
+                              zones: (reads?.sites ?? []).reduce(into: [:]) { if let zone = $1.zone { $0[$1.site] = zone } },
+                              timeZone: timeZone, importing: importReading, importFailure: importFailure)
+    }
+
+    /// The sidebar's six counts: the groups' counts, and What changed's unseen entries. Zero when gated or not set up.
+    func counts(board: Board, now: Date) -> [JiraView: Int] {
+        guard !gated, jira.isSetUp else { return Dictionary(uniqueKeysWithValues: JiraView.shown.map { ($0, 0) }) }
+        let inputs = inputs(board: board)
+        var counts = JiraGroups.counts(inputs, facts: storyFacts(board: board, now: now))
+        counts[.changed] = JiraFeed.unseen(feed(inputs, now: now), seenAt: seenAt, now: now)
+        return counts
+    }
+
+    /// The Needs you count, for the mode switch's badge.
+    func needsYou(board: Board, now: Date) -> Int { counts(board: board, now: now)[.needs] ?? 0 }
+
+    /// Mark all seen: the newest entry's time goes to the machine. Never in the test host.
+    func markSeen() async {
+        guard live, let machine = jira.machine, let newest = feed(inputs(), now: Date()).first?.at else { return }
+        // A mark the machine did not take leaves the entries new, so the person can press it again.
+        try? await machine.markSeen(newest)
+    }
+
+    /// The picked feed entry's issue, in a list that holds it (↩ in What changed).
+    func openPickedEntry(board: Board) {
+        guard view == .changed, let id = listed(board: board).entries.first(where: { $0.id == selected })?.issueId else { return }
+        // What changed holds every row, so show(key:) would stay here: leave first.
+        view = .assigned
+        show(key: id)
+    }
+
+    private func feed(_ inputs: JiraInputs, now: Date) -> [JiraFeedEntry] {
+        JiraFeed.entries(activity: jira.machineReads?.activity ?? [], rows: JiraInbox.rows(.changed, inputs, now: now, timeZone: timeZone))
+    }
+
+    private func bandFacts(_ view: JiraView, rows: [JiraIssueItem], facts: JiraStoryFacts, feed: [JiraFeedEntry]) -> JiraBandFacts {
+        let open = rows.filter { JiraInbox.section(of: $0.issue) != .done }
+        let needs = open.map { JiraStory.need($0, ticket: facts.ticket(of: $0)) }
+        let due = JiraGroups.groups(.dueThisWeek, rows: rows, grouping: .luna, facts: facts)
+        func count(_ kind: JiraGroupKind) -> Int { due.first { $0.kind == kind }?.rows.count ?? 0 }
+        let noTicket = open.filter { $0.ticket == nil && facts.ticket(of: $0) == nil }
+        var band = JiraBandFacts()
+        band.open = open.count
+        band.sites = jira.machineReads?.sites.count ?? 0
+        band.onBoard = open.count - noTicket.count
+        band.refused = needs.filter { $0 == .refused }.count
+        band.waiting = needs.filter { $0 == .waiting }.count
+        band.triage = needs.filter { $0 == .triage }.count
+        band.needs = needs.compactMap { $0 }.count
+        band.matched = rows.count
+        band.inIntake = open.filter { $0.ticket?.stage == .intake }.count
+        band.brief = noTicket.filter { $0.issue.lastEvent?.kind == .intakeBrief }.count
+        band.tickets = rows.count
+        band.running = open.filter { JiraStory.run(of: facts.ticket(of: $0)) == .work }.count
+        band.overdue = count(.overdue)
+        band.dueToday = count(.today)
+        band.due = band.overdue + band.dueToday + count(.week)
+        band.changed = JiraFeed.unseen(feed, seenAt: seenAt, now: facts.now)
+        band.seenAt = seenAt
+        band.keepsActivity = jira.machineReads?.keepsActivity ?? true
+        return band
     }
 
     /// The pick moved to the first row when what it was is no longer shown.
@@ -141,7 +270,7 @@ final class JiraWindow {
         (board ?? self.board()).projects.filter { !$0.archived }.compactMap { p in
             let s = jira.settings(for: p.id)
             guard s.isLinked else { return nil }
-            return JiraWindowProject(key: s.projectKey, name: s.projectKey, project: p.name, site: s.site)
+            return JiraWindowProject(key: s.projectKey, name: s.projectKey, project: p.name, site: s.site, hue: p.hue)
         }
     }
 
@@ -169,7 +298,11 @@ final class JiraWindow {
     func refresh() async {
         guard live, !refreshing else { return }
         refreshing = true
-        defer { refreshing = false }
+        readStarted = true
+        defer {
+            refreshing = false
+            readStarted = false
+        }
         await jira.pollNow()
     }
 
@@ -209,12 +342,16 @@ final class JiraWindow {
     func startImport(_ issue: JiraIssue) async {
         if issue.isWhole { importing = issue; return }
         if let detail, detail.id == issue.id { importing = detail; return }
-        guard let ref = issue.ref else { return }
-        await ask { self.importing = try await $0.issue(ref) }
+        guard live, let ref = issue.ref, let machine = jira.machine else { return }
+        importReading = issue.id
+        importFailure = nil
+        defer { if importReading == issue.id { importReading = nil } }
+        do { importing = try await machine.issue(ref) } catch { importFailure = JiraFailure(id: issue.id, words: JiraMachineWords.words(error)) }
     }
 
     /// The issue as a write of the user's left it.
     func took(_ issue: JiraIssue) {
+        jira.took(issue)
         if selected == issue.id { detail = issue }
     }
 
@@ -244,6 +381,11 @@ final class JiraWindow {
             view = v
             let kind = JiraInbox.section(of: row.issue)
             if kind == .done { toggled.insert(.done) } else { toggled.remove(kind) }
+            let facts = storyFacts(board: board, now: Date())
+            let groups = JiraGroups.groups(v, rows: rows, grouping: grouping(of: v), facts: facts)
+            if let group = groups.first(where: { $0.rows.contains { $0.id == row.id } }) {
+                if group.folded { groupToggled.insert(group.kind) } else { groupToggled.remove(group.kind) }
+            }
             selected = row.id
             return
         }
@@ -325,5 +467,7 @@ struct JiraWindowProject: Equatable, Identifiable {
     var project: String
     /// The site it is on.
     var site: String?
+    /// The board project's hue.
+    var hue: Int? = nil
     var id: String { (site.map { $0 + "/" } ?? "") + key + "/" + project }
 }

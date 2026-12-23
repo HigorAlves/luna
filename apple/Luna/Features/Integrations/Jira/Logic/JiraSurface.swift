@@ -1,9 +1,9 @@
 import Foundation
 
-/// Jira's keys on the registry: o c n t R and ↩, the walk and / as everywhere.
+/// Jira's keys on the registry: o c m n t e R and ↩, the walk and / as everywhere.
 /// Esc is the window's.
 enum JiraSurface: KeySurface {
-    enum Action: CaseIterable, Hashable, Sendable { case up, down, search, open, comment, newIssue, ticket, importIssue, refresh }
+    enum Action: CaseIterable, Hashable, Sendable { case up, down, search, open, comment, newIssue, ticket, importIssue, refresh, move, markSeen, openIssue }
 
     struct Facts: Hashable, Sendable {
         /// An issue is picked, and shown.
@@ -18,6 +18,12 @@ enum JiraSurface: KeySurface {
         /// Why no issue can be made.
         var newOff: String?
         var isReading = false
+        /// What changed is shown: ↩ opens the entry's issue, and Import has no key.
+        var inFeed = false
+        /// Why Move can't run on this issue, in the machine's words.
+        var moveOff: String? = nil
+        /// An entry is newer than the seen mark.
+        var hasUnseen = false
 
         static let fixtures: [Facts] = [false, true].flatMap { pick in
             [false, true].flatMap { ticket in
@@ -25,28 +31,47 @@ enum JiraSurface: KeySurface {
                     Facts(hasPick: pick, hasTicket: ticket, offline: offline, newOff: pick ? nil : "no project is set up for Jira", isReading: ticket)
                 }
             }
-        } + [Facts(commentOff: "acme refused its token", importOff: "An open ticket already holds it.")]
+        } + [Facts(commentOff: "acme refused its token", importOff: "An open ticket already holds it."),
+             Facts(moveOff: "acme refused its token"),
+             Facts(inFeed: true), Facts(hasPick: false, inFeed: true), Facts(hasTicket: true, inFeed: true, hasUnseen: true),
+             Facts(offline: "The Harness can't be reached.", inFeed: true, hasUnseen: true)]
     }
 
     static let scope = KeyScope.jira
     private static let none = "no issue selected"
 
     static let bindings: [KeyBinding<Action, Facts>] = [
-        .init(.ticket, "t / enter", "open its ticket", .item, weight: 80, symbol: "rectangle.split.3x1", word: "ticket") { $0.hasPick && $0.hasTicket ? .on : .hidden },
+        .init(.ticket, "t / enter", "open its ticket", .item, weight: 80, symbol: "rectangle.split.3x1", word: "ticket") { $0.hasPick && $0.hasTicket && !$0.inFeed ? .on : .hidden },
         .init(.importIssue, "enter", "import…", .item, weight: 80, symbol: "square.and.arrow.down", word: "import") { f in
+            guard !f.inFeed else { return .hidden }
             guard f.hasPick else { return .off(none) }
             guard !f.hasTicket else { return .hidden }
             return (f.offline ?? f.importOff).map(KeyAvailability.off) ?? .on
         },
         .init(.ticket, "t", "open its ticket", .item, weight: 20, symbol: "rectangle.split.3x1", word: "ticket") { f in
-            f.hasPick && f.hasTicket ? .hidden : .off(f.hasPick ? "no ticket carries it" : none)
+            // In the feed ↩ opens the issue, so t alone opens the ticket.
+            if f.inFeed { return f.hasPick && f.hasTicket ? .on : .off(f.hasPick ? "no ticket carries it" : none) }
+            return f.hasPick && f.hasTicket ? .hidden : .off(f.hasPick ? "no ticket carries it" : none)
+        },
+        .init(.openIssue, "enter", "open issue", .item, weight: 80, symbol: "arrow.right.circle", word: "open issue") { f in
+            guard f.inFeed else { return .hidden }
+            return f.hasPick ? .on : .off(none)
         },
         .init(.open, "o", "open in Jira", .item, weight: 70, symbol: "arrow.up.right", word: "open") { $0.hasPick ? .on : .off(none) },
         .init(.comment, "c", "comment in Jira…", .item, weight: 60, symbol: "text.bubble", word: "comment") { f in
             guard f.hasPick else { return .off(none) }
             return (f.offline ?? f.commentOff).map(KeyAvailability.off) ?? .on
         },
+        .init(.move, "m", "move in Jira…", .item, weight: 65, symbol: "arrow.left.arrow.right", word: "move") { f in
+            guard !f.inFeed else { return .hidden }
+            guard f.hasPick else { return .off(none) }
+            return (f.offline ?? f.moveOff).map(KeyAvailability.off) ?? .on
+        },
         .init(.newIssue, "n", "new issue…", .app, weight: 50, word: "new issue") { f in (f.offline ?? f.newOff).map(KeyAvailability.off) ?? .on },
+        .init(.markSeen, "e", "mark seen", .app, weight: 45, word: "mark seen") { f in
+            guard f.inFeed else { return .hidden }
+            return f.hasUnseen ? .on : .off("nothing new")
+        },
         .init(.refresh, "R", "read Jira again", .app, weight: 40, word: "refresh") { $0.isReading ? .off("reading now") : .on },
         .init(.search, "/", "find by key or text", .filter, weight: 30, word: "find"),
         .init(.down, "j / down", "next issue", .move, weight: 12, word: "down"),

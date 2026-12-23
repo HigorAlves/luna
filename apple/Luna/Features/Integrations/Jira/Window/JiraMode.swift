@@ -30,7 +30,8 @@ extension AgentsView {
 
     /// The Jira issue in the inspector: the pick, while the list shows it.
     var jiraPick: JiraIssueItem? {
-        guard mode == .jira else { return nil }
+        // On the Harness page the inspector closes.
+        guard mode == .jira, !jiraWindow.gated else { return nil }
         return jiraWindow.pick(in: jiraWindow.listed(board: boardStore.board))
     }
 }
