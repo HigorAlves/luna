@@ -306,9 +306,14 @@ final class JiraWindow {
         await jira.pollNow()
     }
 
+    /// The issue the inspector shows. Not `selected`: in What changed, `selected` is a feed entry's id, and
+    /// an answer for an issue the inspector has left must be dropped.
+    @ObservationIgnored private var inspected: String?
+
     /// The picked issue read whole when only a ticket's link knew it; one
     /// already read, or a read under way for it, is left.
     func loadDetail(_ key: String) async {
+        inspected = key
         if detail?.id != key { detail = nil }
         // Read whole on each pick, even one a list holds: a search may carry
         // a cut-down comment list. Only on the user's pick, never polled.
@@ -317,18 +322,18 @@ final class JiraWindow {
         guard let ref = JiraRef(id: key), let machine = jira.machine else { return }
         do {
             let issue = try await machine.issue(ref)
-            guard selected == key else { return }
+            guard inspected == key else { return }
             detail = issue
             detailFailure = nil
         } catch {
-            guard selected == key else { return }
+            guard inspected == key else { return }
             detailFailure = (key, JiraMachineWords.words(error))
         }
     }
 
     /// The issue shown read again, after the user's comment, so the thread has it.
     func reread(_ key: String) async {
-        guard selected == key else { return }
+        guard inspected == key else { return }
         detail = nil
         await loadDetail(key)
     }
@@ -352,7 +357,7 @@ final class JiraWindow {
     /// The issue as a write of the user's left it.
     func took(_ issue: JiraIssue) {
         jira.took(issue)
-        if selected == issue.id { detail = issue }
+        if inspected == issue.id { detail = issue }
     }
 
     // MARK: Showing

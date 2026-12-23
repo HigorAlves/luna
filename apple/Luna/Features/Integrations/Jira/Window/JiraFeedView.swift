@@ -7,7 +7,7 @@ struct JiraFeedView: View {
     let days: [JiraFeedDay]
     let counts: [JiraFeedFilter: Int]
     @Binding var filter: JiraFeedFilter
-    /// The picked issue's id; an entry of that issue wears the wash.
+    /// The picked entry's id: only that entry wears the wash.
     let selected: String?
     let seenAt: Date?
     let now: Date
@@ -61,7 +61,6 @@ struct JiraFeedView: View {
                     ForEach(days) { day in dayView(day) }
                 }
             }
-            .frame(maxWidth: 900, alignment: .leading)
             .padding(.horizontal, 12).padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -76,6 +75,7 @@ struct JiraFeedView: View {
                     ThemedSegment(id: f, label: f.label, badge: counts[f])
                 },
                 selection: $filter, raised: true, labelSize: 12)
+                .fixedSize()
             Spacer(minLength: 0)
             Button(action: onMarkSeen) {
                 Label("Mark all seen", systemImage: "checkmark")
@@ -120,7 +120,7 @@ struct JiraFeedView: View {
     // MARK: Entry
 
     private func row(_ e: JiraFeedEntry) -> some View {
-        let picked = e.issueId != nil && e.issueId == selected
+        let picked = e.id == selected
         return HStack(alignment: .top, spacing: 10) {
             Circle().fill(JiraFeed.isNew(e, seenAt: seenAt, now: now) ? SettingsTheme.accent : .clear)
                 .frame(width: 6, height: 6).padding(.top, 7)

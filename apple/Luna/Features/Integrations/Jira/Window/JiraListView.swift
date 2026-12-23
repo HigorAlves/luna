@@ -276,8 +276,7 @@ struct JiraListView: View {
 
     private func feed(_ listed: JiraWindow.Listed, now: Date) -> some View {
         @Bindable var window = window
-        let pickedIssue = listed.entries.first { $0.id == window.selected }?.issueId
-        return JiraFeedView(days: listed.days, counts: listed.filterCounts, filter: $window.feedFilter, selected: pickedIssue,
+        return JiraFeedView(days: listed.days, counts: listed.filterCounts, filter: $window.feedFilter, selected: window.selected,
                             seenAt: window.seenAt, now: now, reading: firstRead, keepsActivity: jira.machineReads?.keepsActivity ?? true,
                             onPick: { window.selected = $0.id; keys.refocus() },
                             onMarkSeen: { Task { await window.markSeen() } },
