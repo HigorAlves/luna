@@ -116,35 +116,11 @@ struct BoardCardView: View {
         return nil
     }
 
-    /// The phase a card's bar shows: the machine's Build slice, else the harness's own report.
-    nonisolated static func phase(_ task: BoardTask) -> (n: Int, of: Int, name: String?)? {
-        if let phase = task.machine?.phase, phase.of > 0 { return (phase.n, phase.of, phase.name) }
-        guard let run = task.runs.last, let i = run.phaseIndex, let n = run.totalPhases, n > 0 else { return nil }
-        return (i, n, run.phase)
-    }
-
-    /// What the running stage does now, under the card's line: "Rebasing onto main".
-    nonisolated static func activityLine(_ task: BoardTask) -> String? {
-        task.isDone ? nil : task.machine?.activity?.label
-    }
-
-    /// A Ship watch that only watches its pull request: nothing works on the card, so the band does not turn; a round that rebases, merges or fixes is work again.
-    nonisolated static func isWatching(_ task: BoardTask) -> Bool {
-        guard let m = task.machine, !task.isDone else { return false }
-        return m.running && m.state == "awaiting_ship" && m.activity == nil && !m.waitingOnYou
-    }
-
-    /// "4/4 criteria" once the stages passed some; a count that only says how many were planned says nothing on a card.
-    nonisolated static func criteriaChip(_ m: BoardMachineFacts) -> String? {
-        guard m.criteriaTotal > 0, m.criteriaDone > 0 else { return nil }
-        return "\(m.criteriaDone)/\(m.criteriaTotal) \(m.criteriaTotal == 1 ? "criterion" : "criteria")"
-    }
-
-    /// "unit (macos) failing", the first check by name; else how many.
-    nonisolated static func checksChip(failed: Int?, first: String?) -> String {
-        if let first { return failed.map { $0 > 1 ? "\(first) + \($0 - 1) failing" : "\(first) failing" } ?? "\(first) failing" }
-        return failed.map { "\($0) check\($0 == 1 ? "" : "s") failing" } ?? "Checks failing"
-    }
+    nonisolated static func phase(_ task: BoardTask) -> (n: Int, of: Int, name: String?)? { BoardCardState.phase(task) }
+    nonisolated static func activityLine(_ task: BoardTask) -> String? { BoardCardState.activityLine(task) }
+    nonisolated static func isWatching(_ task: BoardTask) -> Bool { BoardCardState.isWatching(task) }
+    nonisolated static func criteriaChip(_ m: BoardMachineFacts) -> String? { BoardCardState.criteriaChip(m) }
+    nonisolated static func checksChip(failed: Int?, first: String?) -> String { BoardCardState.checksChip(failed: failed, first: first) }
 
     /// A machine's ticket, in its words: what it asks, why it stopped, who has it, what it does.
     nonisolated static func machineLine(_ m: BoardMachineFacts, isDone: Bool) -> String? {
