@@ -88,7 +88,7 @@ struct BoardModelsTests {
         let v = try JSONDecoder().decode(BoardViewOptions.self, from: Data(json.utf8))
         let d = BoardViewOptions()
         #expect(v.layout == d.layout && v.groupBy == d.groupBy && v.order == d.order && v.doneWindow == d.doneWindow)
-        #expect(v.showRuns == false, "what it does know is kept")
+        #expect(v.activity == false, "what it does know is kept, the old key is read")
         let b = try JSONDecoder().decode(Board.self, from: Data(#"{"view":{"layout":"timeline"},"projects":[{"id":"\#(UUID().uuidString)","name":"kept"}]}"#.utf8))
         #expect(b.projects.map(\.name) == ["kept"], "one unknown value never loses the board's state")
     }

@@ -24,6 +24,17 @@ struct MachineBoardClientTests {
         #expect(none.dueDates == nil && none.view == nil && none.collapsed == nil, "a machine with no client says nothing")
     }
 
+    @Test func thePlannersClientCarriesTheOpenedStages() throws {
+        let value = MachineBoardClient.planner(settings: BoardSettings(), view: BoardViewOptions(), collapsed: ["done"], opened: ["verify", "intake"])
+        guard case .object(let o) = value else { Issue.record("an object"); return }
+        #expect(o["opened"] == ["intake", "verify"], "sorted")
+        #expect(MachineBoardClient.read(planner: ["client": value]).opened == ["intake", "verify"])
+        #expect(MachineBoardClient.read(planner: ["client": ["collapsed": ["done"]]]).opened == nil, "a client without the key reads nil")
+        var board = Board()
+        board.opened = [.verify]
+        #expect(MachineBoardClient.planner(board) == MachineBoardClient.planner(settings: board.settings, view: board.view, collapsed: [BoardStage.done.rawValue], opened: ["verify"]))
+    }
+
     @Test func theBoardReadsItAndAChangeSendsItWhole() throws {
         var source = MachineBoardMap.Source()
         source.settings = ["workdayMinutes": 300, "client": ["dueDates": false, "collapsed": ["done", "verify"]]]

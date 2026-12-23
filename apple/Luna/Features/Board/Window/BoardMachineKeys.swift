@@ -36,7 +36,7 @@ extension BoardView {
 
     func machineKeys(_ groups: [Group], _ b: Board) -> KeySource {
         KeySource([
-            .surface(BoardKeySurface.self, facts: { boardFacts(groups, b) }, run: { runBoard($0, $1, groups, b) }),
+            .surface(BoardKeySurface.self, facts: { boardFacts(unfolded(groups, b), b) }, run: { runBoard($0, $1, groups, b) }),
             .surface(TicketGateKeys.self, facts: { ticketFacts(b) }, run: { action, _ in runGate(action, b) }, prompt: { gatePrompt($0, b) }),
             .surface(BoardViewKeys.self, facts: {
                 viewFacts
@@ -68,7 +68,17 @@ extension BoardView {
         BoardKeySurface.Facts(ticket: ticketFacts(b), isEmpty: groups.allSatisfy(\.tasks.isEmpty), needsYou: Self.needing(groups).count, editable: focusedTask(b)?.isDone == false)
     }
 
-    private func runBoard(_ action: BoardKeySurface.Action, _ stroke: KeyStroke, _ groups: [Group], _ b: Board) {
+    /// Whether the board draws the stage as a rail: its cards cannot be reached by the arrows.
+    private func isFolded(_ g: Group, _ b: Board) -> Bool {
+        guard let stage = g.stage else { return false }
+        return BoardColumns.folded(stage, count: g.tasks.count, collapsed: b.collapsed, opened: b.opened,
+                                   empty: b.shownOptions(for: filter.view, draft: viewDraft).emptyStages, reading: false)
+    }
+
+    private func unfolded(_ groups: [Group], _ b: Board) -> [Group] { groups.filter { !isFolded($0, b) } }
+
+    private func runBoard(_ action: BoardKeySurface.Action, _ stroke: KeyStroke, _ all: [Group], _ b: Board) {
+        let groups = unfolded(all, b)
         let grid = groups.map { $0.tasks.map(\.id) }
         let column = groups.first { $0.tasks.contains { $0.id == focused } }
         switch action {
@@ -80,7 +90,12 @@ extension BoardView {
         case .last: focused = column?.tasks.last?.id ?? focused
         case .halfDown: focused = Self.moved(grid, from: focused, down: 5)
         case .halfUp: focused = Self.moved(grid, from: focused, down: -5)
-        case .column: if let n = stroke.digit, groups.indices.contains(n - 1), let first = groups[n - 1].tasks.first { focused = first.id }
+        case .column:
+            // The digit counts every stage, folded or not; a folded one opens first.
+            guard let n = stroke.digit, all.indices.contains(n - 1) else { break }
+            let target = all[n - 1]
+            if isFolded(target, b), let stage = target.stage { store.setCollapsed(stage, false) }
+            if let first = target.tasks.first { focused = first.id }
         case .needsNext: focused = Self.stepped(Self.needing(groups), from: focused, 1) ?? focused
         case .needsPrevious: focused = Self.stepped(Self.needing(groups), from: focused, -1) ?? focused
         case .open, .edit: if let focused { openPage(focused) }
@@ -90,12 +105,9 @@ extension BoardView {
         case .find: nav.focusSearch()
         case .onlyMine: if filter.runs.contains(.waiting) { filter.runs.remove(.waiting) } else { filter.runs.insert(.waiting) }
         case .onlyRepo: if let p = focusedTask(b)?.projectId { filter.projects = filter.projects == [p] ? [] : [p] }
-        case .byStage: group(.status, b)
-        case .byRepo: group(.project, b)
-        case .byAge:
-            var view = b.view
-            view.order = .created
-            store.setView(view)
+        case .byStage: setDraft { $0.groupBy = .status; $0.rows = .none }
+        case .byRepo: setDraft { $0.groupBy = .project; $0.rows = .project }
+        case .byAge: setDraft { $0.order = .created }
         case .byToday: nav.today = true
         case .fold: fold(column, true)
         case .unfold: fold(column, false)
@@ -108,12 +120,6 @@ extension BoardView {
             else if filter.activeCount > 0 || !filter.query.isEmpty { filter = filter.cleared; filter.query = "" }
             else { selectedTask = nil; focused = nil; quickAdd = nil }
         }
-    }
-
-    private func group(_ by: BoardViewOptions.GroupBy, _ b: Board) {
-        var view = b.view
-        view.groupBy = by
-        store.setView(view)
     }
 
     private func fold(_ g: Group?, _ on: Bool) { if let stage = g?.stage { store.setCollapsed(stage, on) } }
@@ -164,12 +170,9 @@ extension BoardView {
         case .filter(let text): filter.query = text; return nil
         case .group(let order):
             switch order {
-            case .stage: group(.status, store.board)
-            case .repo: group(.project, store.board)
-            case .age:
-                var view = store.board.view
-                view.order = .created
-                store.setView(view)
+            case .stage: setDraft { $0.groupBy = .status; $0.rows = .none }
+            case .repo: setDraft { $0.groupBy = .project; $0.rows = .project }
+            case .age: setDraft { $0.order = .created }
             }
             return nil
         default: return PaletteProblem("Not on the board")
@@ -217,6 +220,8 @@ struct BoardAnswers: ViewModifier {
     /// The surface in front; nil where there is none.
     var desk: KeyDesk?
     var isOn = true
+    /// False: the caller draws `BoardRefusalToast` itself, where its own overlays are.
+    var drawsRefusal = true
     /// The question is gone: what had the keys takes them again.
     var onAnswered: () -> Void = {}
     @State private var own = KeyDesk()
@@ -225,24 +230,7 @@ struct BoardAnswers: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
-                if isOn, let refusal = store.refusal {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(InspectorInk.approval).accessibilityHidden(true)
-                        Text(refusal.why).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                        Button { store.clearRefusal() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Close")
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .frame(maxWidth: 560)
-                    .background(WindowChrome.raised, in: .rect(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
-                    .padding(.bottom, 44)
-                    .accessibilityElement(children: .combine)
-                    .task(id: refusal.id) {
-                        do { try await Task.sleep(for: .seconds(Self.seconds)); store.clearRefusal() } catch {}
-                    }
-                }
-            }
+            .overlay(alignment: .bottom) { if isOn && drawsRefusal { BoardRefusalToast(store: store) } }
             .onChange(of: store.asking?.id, initial: true) { _, _ in if isOn, let desk { TicketAsking.show(store, on: desk) } }
             // Where no surface is (Today, the Inbox, a ritual), one only while the question is up.
             .background { if shows { Color.clear.frame(width: 0, height: 0).surfaceKeys(own, KeySource()).accessibilityHidden(true) } }
@@ -256,6 +244,30 @@ struct BoardAnswers: ViewModifier {
                 shows = false
                 onAnswered()
             }
+    }
+}
+
+/// What the store refused, for 8 s, with its ×.
+struct BoardRefusalToast: View {
+    @Bindable var store: BoardStore
+
+    var body: some View {
+        if let refusal = store.refusal {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(InspectorInk.approval).accessibilityHidden(true)
+                Text(refusal.why).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Button { store.clearRefusal() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .frame(maxWidth: 560)
+            .background(WindowChrome.raised, in: .rect(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            .padding(.bottom, 44)
+            .accessibilityElement(children: .combine)
+            .task(id: refusal.id) {
+                do { try await Task.sleep(for: .seconds(BoardAnswers.seconds)); store.clearRefusal() } catch {}
+            }
+        }
     }
 }
 

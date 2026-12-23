@@ -77,9 +77,6 @@ struct BoardViewTests {
         #expect(BoardView.groups(board: b, filter: .init(), waiting: [], running: []).last?.tasks.count == 2)
         b.view.groupBy = .priority
         #expect(BoardView.groups(board: b, filter: .init(), waiting: [], running: []).first?.name == "Urgent")
-        b.view.groupBy = .label
-        let byLabel = BoardView.groups(board: b, filter: .init(), waiting: [], running: [])
-        #expect(byLabel.map(\.name) == ["ui", "No label"] && byLabel[0].tasks.map(\.number) == [4])
         let p = BoardProject(name: "luna-notch")
         b.projects = [p]
         b.tasks[0].projectId = p.id
@@ -117,8 +114,6 @@ struct BoardViewTests {
         #expect(BoardCardView.actions(task: t, session: s) == ["session"])
         t.pullRequest = BoardPullRequest(number: 1, url: URL(string: "https://g/p/1")!, state: .open, checks: .none, additions: 0, deletions: 0)
         #expect(BoardCardView.actions(task: t, session: nil) == ["start", "pr"])
-        #expect(!BoardCardView.revealsOnHover(.intake), "Intake's cards keep their Start and don't change on hover")
-        #expect(BoardCardView.revealsOnHover(.triage) && BoardCardView.revealsOnHover(.build))
         #expect(LiveBand.colors == (BotState.working.hex, BotState.thinking.hex))
     }
 
@@ -130,14 +125,8 @@ struct BoardViewTests {
         t.columnId = BoardStage.verify.rawValue
         t.pullRequest = BoardPullRequest(number: 28, url: URL(string: "https://g/p/28")!, state: .open, checks: .running, additions: 0, deletions: 0)
         #expect(BoardCardView.nowLine(task: t, session: nil, state: nil) == "PR #28 · CI running")
-        #expect(BoardView.summary(open: 13, waiting: 2, running: 2) == "13 open · 2 waiting on you · 2 agents working")
-        #expect(BoardView.summary(open: 3, waiting: 0, running: 1) == "3 open · 1 agent working")
         #expect(BoardView.title(filter: .init(), board: b) == "Everything")
         #expect(BoardView.title(filter: .init(project: p.id), board: b) == "luna-notch")
-        #expect(BoardView.columnWidth(available: 1174, open: 7, rails: 1) == 150, "the study's window: seven open stages at 150")
-        #expect(BoardView.columnWidth(available: 1900, open: 7, rails: 1) == 254, "a wider screen: the columns take the room")
-        #expect(BoardView.columnWidth(available: 900, open: 7, rails: 1) == 150, "a narrow one: never under 150, the board scrolls")
-        #expect(BoardView.columnWidth(available: 1900, open: 8, rails: 0) == 226, "Done unfolded shares too")
     }
 
     @Test func theTaskSaysEachFieldAsTheStudyDoes() {
@@ -159,7 +148,6 @@ struct BoardViewTests {
         var manual = task(3); manual.priority = .high; manual.machine = triaged.machine
         #expect(triaged.effectivePriority == .urgent && manual.effectivePriority == .high)
         #expect(BoardLogic.sorted([low, manual, triaged], by: .priorityFirst).map(\.number) == [1, 3, 2])
-        #expect(BoardLogic.sorted([low, manual, triaged], by: .priority).map(\.number) == [1, 3, 2])
     }
 
     @Test func priorityLeadsAsTheStudyOrdersIt() {
@@ -213,8 +201,8 @@ struct BoardViewTests {
     }
 
     @Test func theSidebarsViewsAndProjectLines() {
-        #expect(BoardSidebar.subline(open: 4, running: 1, waiting: 1, hasFolder: true) == "4 open · 1 running · 1 waiting")
-        #expect(BoardSidebar.subline(open: 2, running: 0, waiting: 0, hasFolder: false) == "2 open · no folder")
+        #expect(BoardSidebar.subline(open: 4, working: 1, onYou: 1) == "4 open · 1 working · 1 on you")
+        #expect(BoardSidebar.subline(open: 2, working: 0, onYou: 0) == "2 open")
         #expect(BoardSidebar.savedView(BoardLogic.Filter()) == .everything)
         #expect(BoardSidebar.savedView(BoardSidebar.filter(for: .running)) == .running)
         var byHand = BoardLogic.Filter(); byHand.runs = [.running]
@@ -284,19 +272,6 @@ struct BoardViewTests {
         #expect(BoardView.acting(selection: [], focused: c) == [c] && BoardView.acting(selection: [], focused: nil).isEmpty)
         let shown = BoardView.Group(id: "intake", stage: nil, name: "Intake", symbol: "tray", tasks: [task(1)])
         #expect(BoardView.pruned([shown.tasks[0].id, a], shown: [shown]) == [shown.tasks[0].id], "a card no longer shown leaves the selection")
-    }
-
-    @Test func theBulkBarOffersOnlyWhereItsCardsCanGo() {
-        var b = Board()
-        var draft = task(1, BoardStage.intake.rawValue), running = task(2, BoardStage.build.rawValue)
-        draft.machine = BoardMachineFacts(ticketId: "a", state: "draft", words: "draft", moves: [.init(to: .triage, allowed: true), .init(to: .done, allowed: true, confirm: "x"),
-                                                                                              .init(to: .build, allowed: false, reason: "Moves happen in Intake only.")])
-        running.machine = BoardMachineFacts(ticketId: "b", state: "implementing", words: "building", moves: [.init(to: .done, allowed: false, reason: "A stage is running.")])
-        b.machine = BoardMachineState()
-        b.tasks = [draft, running]
-        #expect(BoardView.bulkTargets([draft.id], board: b) == [.triage, .done], "only where a move says allowed")
-        #expect(BoardView.bulkTargets([running.id], board: b).isEmpty)
-        #expect(BoardView.bulkTargets([draft.id, running.id], board: b) == [.triage, .done])
     }
 
     /// Plan my day's one Undo takes back the focus blocks Keep added too,

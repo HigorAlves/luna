@@ -28,6 +28,7 @@ enum MachineBoardMap {
         b.machine = source.state
         let client = MachineBoardClient.read(planner: source.settings)
         b.collapsed = Set((client.collapsed ?? source.local.collapsed).compactMap(BoardStage.init(rawValue:)))
+        b.opened = Set((client.opened ?? source.local.opened).compactMap(BoardStage.init(rawValue:)))
         let labels = labelNames(source.planner)
         b.labels = source.planner.labels.visible.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
             .map { BoardLabel(name: $0.name, hue: Int($0.hue ?? 0), excludedFromCapacity: $0.excludedFromCapacity) }
@@ -202,7 +203,7 @@ enum MachineBoardMap {
     }
 
     static func facts(_ ticket: MachineTicket, conflicts: [(id: String, changes: TicketEdit.Changes)] = [], pending: Bool = false) -> BoardMachineFacts {
-        BoardMachineFacts(
+        var facts = BoardMachineFacts(
             ticketId: ticket.id, state: ticket.state, words: TicketWords.state(ticket.state), waitingOnYou: ticket.waitingOnYou, running: ticket.running, queued: ticket.queued,
             question: ticket.waitingOnYou ? TicketWords.question(ticket) : nil, gate: ticket.gate?.id, since: date(ticket.card.clocks?.gate?.since),
             reason: ticket.reason, hold: ticket.hold.map(holdWords), spentUsd: ticket.spentUsd ?? ticket.session?.costUsd,
@@ -221,6 +222,17 @@ enum MachineBoardMap {
             shipWait: TaskRunWords.shipWait(ticket).map { .init(ready: $0.ready, why: $0.why) }, evidence: ticket.evidenceSummary.map { .init(count: $0.count, seen: $0.seen) },
             thumbs: ticket.evidenceThumbs.map { .init(href: $0.href, kind: $0.kind.rawValue, label: $0.label) }, failedCheck: ticket.failedCheck,
             suggestion: TicketHints.chip(ticket.card.record?.suggestion), triagePriority: ticket.card.record?.priority)
+        let card = ticket.card
+        facts.workedMs = card.workedMs
+        facts.diff = card.diff.map { .init(added: $0.added, removed: $0.removed) }
+        facts.tests = card.tests.map { .init(passed: $0.passed, total: $0.total) }
+        facts.retries = card.retries?.total
+        facts.dependsOn = ticket.dependsOn.isEmpty ? nil : ticket.dependsOn
+        facts.part = card.splitPart.map { .init(n: $0.n, of: $0.of) }
+        let engines = Set(card.engines.values.compactMap(TaskRunWords.engineName)).sorted()
+        facts.engines = engines.isEmpty ? nil : engines
+        facts.size = card.sizeBucket
+        return facts
     }
 
     /// The machine's clocks, each as it counts now.
@@ -315,6 +327,7 @@ enum MachineBoardMap {
         out.archived = p.archived
         out.paused = !p.active
         out.monthBudgetUSD = p.budgetUsd
+        out.repo = p.repo
         // Its run choices are its client on the machine, nothing else: what the Projects modal shows is what applies.
         MachineBoardClient.read(project: p.client, into: &out)
         if let recipe = p.recipeId { out.harnessId = "user.\(recipe)" }
@@ -368,7 +381,7 @@ enum MachineBoardMap {
 
     static func view(_ v: PlannerView) -> BoardSavedView? {
         guard let id = uuid(v.id), let filter: BoardLogic.Filter = try? v.filter?.decoded() else { return nil }
-        return BoardSavedView(id: id, name: v.name, filter: filter)
+        return BoardSavedView(id: id, name: v.name, filter: filter, options: v.options.flatMap { try? $0.decoded(as: BoardViewOptions.self) })
     }
 
     /// The planner's own settings, over what this Mac keeps.

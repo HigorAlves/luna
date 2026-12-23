@@ -172,6 +172,57 @@ final class BoardStore {
         return backing.start(taskId)
     }
 
+    /// Moves cards to a stage with one question for the batch (`MachineBacking.placeAll`). Whether it was taken.
+    @discardableResult
+    func placeAll(_ ids: [UUID], to stage: BoardStage) -> Bool {
+        guard let backing else { refuse(readOnly ?? ""); return false }
+        return backing.placeAll(ids, stage)
+    }
+
+    /// Start each one, as `start` does. Only the first refusal is said.
+    func startAll(_ ids: [UUID]) {
+        var first: String?
+        for id in ids {
+            if !start(id), first == nil { first = refusal?.why }
+        }
+        if let first, refusal?.why != first { refuse(first) }
+    }
+
+    /// One change: the priority of every card.
+    func setPriority(_ priority: BoardPriority, of ids: [UUID]) {
+        let ids = Set(ids), at = now()
+        update { b in
+            for i in b.tasks.indices where ids.contains(b.tasks[i].id) && b.tasks[i].priority != priority {
+                b.tasks[i].priority = priority
+                b.tasks[i].updatedAt = at
+            }
+        }
+    }
+
+    /// One change: the label on every card (`on`), or off every card. A new name is made first (`ensureLabels`).
+    func setLabel(_ name: String, on: Bool, of ids: [UUID]) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if on { ensureLabels([name]) }
+        let ids = Set(ids), at = now()
+        // The board's own spelling wins: a name that differs in case is the same label.
+        let spelled = board.labels.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.name ?? name
+        update { b in
+            for i in b.tasks.indices where ids.contains(b.tasks[i].id) {
+                let has = Self.has(b.tasks[i].labels, name)
+                if on, !has { b.tasks[i].labels.append(spelled) } else if !on, has { b.tasks[i].labels.removeAll { $0.caseInsensitiveCompare(name) == .orderedSame } } else { continue }
+                b.tasks[i].updatedAt = at
+            }
+        }
+    }
+
+    /// Display's Save to view: a saved view's own options, else the board's (`boardView`, every built-in view).
+    func saveViewOptions(_ options: BoardViewOptions, to view: String?) {
+        update { b in
+            if let view, let i = b.savedViews.firstIndex(where: { $0.name == view }) { b.savedViews[i].options = options } else { b.view = options }
+        }
+    }
+
     /// Approve and Looks right are answered in the ticket's page: it opens.
     func approve(_ taskId: UUID) { backing?.open(taskId) }
 
@@ -234,7 +285,9 @@ final class BoardStore {
 
     /// Folds a stage to a rail, or opens it.
     func setCollapsed(_ stage: BoardStage, _ on: Bool) {
-        update { if on { $0.collapsed.insert(stage) } else { $0.collapsed.remove(stage) } }
+        update {
+            if on { $0.collapsed.insert(stage); $0.opened.remove(stage) } else { $0.collapsed.remove(stage); $0.opened.insert(stage) }
+        }
     }
 
     func setView(_ view: BoardViewOptions) { update { $0.view = view } }

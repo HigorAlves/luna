@@ -85,7 +85,7 @@ struct MachineBackingTests {
         rig.machine.fail("POST /tasks", nil)
         answer("POST /tasks", 200, ["id": .string(made.id.uuidString.lowercased()), "title": "New", "seq": 150])
         #expect(rig.store.task(made.id)?.machine?.unmade?.contains("hasn't answered") == true)
-        #expect(BoardCardView.machineLine(rig.store.task(made.id)!.machine!, isDone: false)?.hasPrefix("Not made") == true && BoardCardView.footer(rig.store.task(made.id)!)?.opens == .edit)
+        #expect(BoardCardView.machineLine(rig.store.task(made.id)!.machine!, isDone: false)?.hasPrefix("Not made") == true && BoardCardState.needs(rig.store.task(made.id)!)?.opens == .edit)
         // The machine doesn't have it: no key of a ticket's is for it.
         let store = rig.store
         let runs = RunController(store: { store }, sessions: AgentSessionStore(makeTransport: { _, _, _, _, _ in FakeTransport() }, held: HookServer.HeldRequests()),
@@ -300,6 +300,43 @@ struct MachineBackingTests {
         #expect(!rig.backing.start(TicketJSON.id) && rig.store.refusal?.why == "The ticket has started.")
     }
 
+
+    private func batch(refusing third: String? = nil) -> MachineBoardRig {
+        func ticket(_ n: Int) -> WireValue {
+            let done = n == 17 && third != nil ? TicketJSON.move("Done", third) : TicketJSON.move("Done", confirm: "This cancels the ticket.")
+            return TicketJSON.wire(["id": .string("0f8c1d1e-0000-4000-8000-0000000000\(n)"), "number": .int(n), "seq": .int(100 + n), "moves": [done]])
+        }
+        return MachineBoardRig(tickets: [ticket(15), ticket(16), ticket(17)])
+    }
+
+    @Test func aBatchToDoneIsAskedOnce() async throws {
+        let rig = batch()
+        try await rig.live()
+        let ids = (15...17).map { UUID(uuidString: "0F8C1D1E-0000-4000-8000-0000000000\($0)")! }
+        let paths = ids.map { "/tasks/\($0.uuidString.lowercased())/move" }
+        for (i, path) in paths.enumerated() {
+            rig.machine.answer("POST \(path)", 200, TicketJSON.text(TicketJSON.wire(["id": .string(ids[i].uuidString.lowercased()), "number": .int(15 + i), "state": "closed", "column": "Done", "seq": .int(200 + i)])))
+        }
+        #expect(rig.store.placeAll(ids, to: .done))
+        let ask = try #require(rig.store.asking)
+        #expect(ask.title == "Cancel 3 tickets?" && ask.message == "This cancels the ticket." && ask.verb == "Cancel them" && ask.destructive)
+        #expect(paths.allSatisfy { rig.machine.count("POST \($0)") == 0 }, "nothing goes before the yes")
+        ask.yes(nil)
+        await eventually("moved") { paths.allSatisfy { rig.machine.count("POST \($0)") == 1 } }
+        #expect(paths.allSatisfy { rig.machine.last("POST \($0)")?.json == ["to": "Done", "confirm": true] })
+        rig.store.clearAsking()
+    }
+
+    @Test func aBatchWithOneRefusalSaysWhyAndSendsNothing() async throws {
+        let rig = batch(refusing: "It is building.")
+        try await rig.live()
+        let ids = (15...17).map { UUID(uuidString: "0F8C1D1E-0000-4000-8000-0000000000\($0)")! }
+        #expect(!rig.store.placeAll(ids, to: .done))
+        let why = try #require(rig.store.refusal?.why)
+        #expect(why.hasSuffix(": It is building.") && why.contains("17") && rig.store.asking == nil)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(!rig.machine.requests.contains { $0.hasPrefix("POST") && $0.hasSuffix("/move") })
+    }
 }
 
 extension BoardViewOptions {

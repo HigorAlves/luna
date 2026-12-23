@@ -227,7 +227,8 @@ enum MachineBoardChanges {
 
     private static func views(_ a: [BoardSavedView], _ b: [BoardSavedView]) -> [MachineBoardChange] {
         guard a != b else { return [] }
-        let fields = { (v: BoardSavedView) -> [String: WireValue] in ["name": .string(v.name), "filter": (try? WireValue(encoding: v.filter)) ?? [:]] }
+        let fields = { (v: BoardSavedView) -> [String: WireValue] in ["name": .string(v.name), "filter": (try? WireValue(encoding: v.filter)) ?? [:],
+                                                                  "options": v.options.flatMap { try? WireValue(encoding: $0) } ?? .null] }
         return entities(.view, a.map { (MachineBoardMap.wire($0.id), fields($0)) }, b.map { (MachineBoardMap.wire($0.id), fields($0)) })
     }
 

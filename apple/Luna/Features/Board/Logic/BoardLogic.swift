@@ -326,6 +326,8 @@ enum BoardLogic {
         var dues: Set<Due> = []
         /// The sidebar view it came from: shown as one token; changing a token leaves the view.
         var view: String? = nil
+        /// The "Needs a look" chip you picked: only the tickets with that kind. It is a token like the others.
+        var look: BoardAttention.Kind? = nil
 
         init(query: String = "", project: UUID? = nil) {
             self.query = query
@@ -348,6 +350,8 @@ enum BoardLogic {
             runs = Set(strings(.runs).compactMap(Run.init(rawValue:)))
             dues = Set(strings(.dues).compactMap(Due.init(rawValue:)))
             view = try? c.decodeIfPresent(String.self, forKey: .view)
+            // A kind from a newer Luna reads as no look, like the other tokens.
+            look = (try? c.decodeIfPresent(String.self, forKey: .look)).flatMap(BoardAttention.Kind.init(rawValue:))
         }
 
         /// The one project the sidebar picked, when exactly one is.
@@ -356,10 +360,12 @@ enum BoardLogic {
         var isEmpty: Bool { self == Filter() }
         /// The filter with the query kept and nothing else: what Clear leaves.
         var cleared: Filter { Filter(query: query) }
+        /// The filter without its look: what the strip counts.
+        var unlooked: Filter { var f = self; f.look = nil; return f }
         /// How many categories it narrows: the Filter chip's count.
         var activeCount: Int {
             [!projects.isEmpty, !stages.isEmpty, !kinds.isEmpty, !priorities.isEmpty, !labels.isEmpty,
-             !agents.isEmpty, !runs.isEmpty, !dues.isEmpty].filter { $0 }.count
+             !agents.isEmpty, !runs.isEmpty, !dues.isEmpty, look != nil].filter { $0 }.count
         }
     }
 
@@ -387,6 +393,7 @@ enum BoardLogic {
                 || t.labels.contains(where: { $0.lowercased().contains(q) }) || t.checklist.contains(where: { $0.text.lowercased().contains(q) })
             if !hit { return false }
         }
+        if let look = filter.look, !BoardAttention.kinds(t).contains(look) { return false }
         if !filter.kinds.isEmpty, !filter.kinds.contains(t.kind) { return false }
         if !filter.agents.isEmpty, !filter.agents.contains(t.agent) { return false }
         if !filter.priorities.isEmpty, !filter.priorities.contains(t.effectivePriority) { return false }
@@ -426,13 +433,74 @@ enum BoardLogic {
         return n > 0 ? "\(n) hidden by filters" : nil
     }
 
+    /// The open tickets that the board counts: not done, and not in a paused project unless the filter picks that project.
+    nonisolated static func open(_ board: Board, filter: Filter) -> [BoardTask] {
+        let paused = Set(board.projects.filter(\.paused).map(\.id))
+        return board.tasks.filter { t in
+            if t.isDone { return false }
+            if let p = t.projectId, paused.contains(p), !filter.projects.contains(p) { return false }
+            return true
+        }
+    }
+
+    /// The band's line: "18 open · 4 working · 2 on you". Zero parts are left out; "open" always shows.
+    nonisolated static func summary(open: Int, working: Int, onYou: Int) -> String {
+        var parts = ["\(open) open"]
+        if working > 0 { parts.append("\(working) working") }
+        if onYou > 0 { parts.append("\(onYou) on you") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What the footer says is left out, and how to bring it back.
+    enum Hidden: Equatable, Sendable {
+        /// The paused projects' open tickets, left out until they are picked: one reason for all of them,
+        /// so ten paused projects still take one line.
+        case paused(names: [String], open: Int)
+        /// The filter (tokens, search, look) shows some of the open tickets.
+        case narrowed(shown: Int, of: Int)
+    }
+
+    /// The paused projects (not archived, not picked) with open tickets, as one reason; then `narrowed` when shownOpen < open(board, filter).count.
+    nonisolated static func hidden(_ board: Board, filter: Filter, shownOpen: Int) -> [Hidden] {
+        var names: [String] = [], left = 0
+        for p in board.projects where p.paused && !p.archived && !filter.projects.contains(p.id) {
+            let n = board.tasks.filter { $0.projectId == p.id && !$0.isDone }.count
+            if n > 0 { names.append(p.name); left += n }
+        }
+        var out: [Hidden] = names.isEmpty ? [] : [.paused(names: names, open: left)]
+        let total = open(board, filter: filter).count
+        if shownOpen < total { out.append(.narrowed(shown: shownOpen, of: total)) }
+        return out
+    }
+
+    /// "quarry is paused: its 12 open tickets are left out" · "quarry and relay are paused: their 14 …" ·
+    /// "3 projects are paused: their 24 …" (the names go in the help) · "Showing 3 of 18 open".
+    nonisolated static func words(_ hidden: Hidden) -> String {
+        switch hidden {
+        case .paused(let names, let n):
+            let tickets = "\(n) open \(n == 1 ? "ticket is" : "tickets are") left out"
+            return switch names.count {
+            case 1: "\(names[0]) is paused: its \(tickets)"
+            case 2: "\(names[0]) and \(names[1]) are paused: their \(tickets)"
+            default: "\(names.count) projects are paused: their \(tickets)"
+            }
+        case .narrowed(let shown, let total):
+            return "Showing \(shown) of \(total) open"
+        }
+    }
+
+    /// Nothing is read yet: a machine is set up, `machine.readAt` is nil and the board has no tickets.
+    nonisolated static func isReading(_ board: Board) -> Bool {
+        guard let m = board.machine else { return false }
+        return m.setUp && m.readAt == nil && board.tasks.isEmpty
+    }
+
     /// Cards sorted for a column by the view's order.
     nonisolated static func sorted(_ tasks: [BoardTask], by order: BoardViewOptions.Order) -> [BoardTask] {
         switch order {
         case .priorityFirst: tasks.sorted { ($1.effectivePriority.bars, $0.order, $0.number) < ($0.effectivePriority.bars, $1.order, $1.number) }
         case .manual:   tasks.sorted { ($0.order, $0.number) < ($1.order, $1.number) }
         case .updated:  tasks.sorted { $0.updatedAt > $1.updatedAt }
-        case .priority: tasks.sorted { ($1.effectivePriority.bars, $0.number) < ($0.effectivePriority.bars, $1.number) }
         case .created:  tasks.sorted { $0.createdAt > $1.createdAt }
         }
     }
