@@ -85,13 +85,20 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 - `TicketStatusCard.swift` — the sidebar's one card: what happens, who it waits on, the gate's buttons
 - `TicketPageParts.swift` — the gate buttons, conflicts, the unmade and offline bodies, the key footer, prompts
 - `TicketReviewViews.swift` — the review a gate would post: the verdict chip, the body (three lines, Read all), each line comment as a card under its hunk, the replies; Edit, Remove, Restore
-- `TicketSectionViews.swift` — the machine's other sections as tabs: Result, Question, Stopped, Design, Evidence, Runs, Changes
-- `TicketPlanViews.swift` — the plan, one layout for Review and Plan (brief and guardrails, criteria, steps, history; code map, risk and approvals, triage record; at the gate also what to look at first, each criterion's scenarios and the checks), the Tests tab's cases by criterion; `TicketPlanWords`
+- `TicketSectionViews.swift` — the shared text pieces (block, Markdown, bullets, row, mark) and the gates' own views: Question, Stopped, Result, Design
+- `TicketPlanViews.swift` — `TicketPlanWords`, the plan's words; `TicketPlanOutcome`, what a plan that isn't one says (the reply, the archive, the split)
 - `TicketStoryPage.swift` — the ticket page: band, the story left and the workbench right (a sheet under 1300 pt), the page's keys and gate rows
 - `TicketStoryFeed.swift` — the left pane: title, filter, pinned stage strip (jump and spy), the feed of stages, events, cards and folds
-- `TicketWorkbenchView.swift` — the right pane: properties row, underline tabs over what the ticket has, each tab the old section's view; Runs and the pull request add a chart and the review threads
-- `TicketOverview.swift` — Overview: the Time, Spend, Quality and state tiles and the stage gantt, in Swift Charts
-- `TicketWorkbenchParts.swift` — the properties row, the spend-by-run chart, the pull request's checks bar and threads
+- `TicketWorkbenchView.swift` — the right pane: properties row, the tab bar (a glyph and what each tab holds: "Plan v2", "Tests 9 of 14", "Pull request #1010"), the tab; Changes fills the pane
+- `TicketOverview.swift` — Overview: the Time, Spend, Quality and state tiles, and where the time went, stage by stage (`TicketWorkbench.Overview.byStage`: one row a stage on one scale)
+- `TicketWorkbenchParts.swift` — the properties row, links and parts; `Bench`, the tabs' shared pieces (section head, chips, meter, stack bar, legend key, small button, box, two columns, ring)
+- `TicketPlanTab.swift` — Plan: the version switch (our own, never a segmented Picker), the risk panel, steps one line each, criteria with their scenarios, the code map in a line; brief, approval, triage record and history folded
+- `TicketPullRequestTab.swift` — Pull request: head, the five facts, at the ship gate the release question and checklist short, review threads, checks, what the evidence proves
+- `TicketRunsTab.swift` — Runs: spend (a bar a run, the running total, the ceiling) and the runs' table, a failed run with its error
+- `TicketEvidenceTab.swift` — Evidence: scenarios passed, the media as thumbnails (read through the machine, kept in memory only), what it proves, how to check it
+- `TicketEvidencePreview.swift` — an evidence file in a sheet, as a run's log opens: Markdown drawn, a picture whole, a video played (AVKit), other text as it is; "Open in its app" beside Close
+- `TicketChangesTab.swift` — Changes: the file list and the picked file's diff with its line numbers
+- `TicketTestsTab.swift` — Tests: the ring with coverage and mutation, the cases failing first, coverage by file
 - `TicketSuggestionCard.swift` — triage's suggested hours and labels while some wait to be taken: Accept, a check per value, Dismiss; never applied by itself; TicketHints: its words, the card's chip, "N comments since this plan"
 
 ## Notes carried from the old map
@@ -160,7 +167,7 @@ Each block is the old Map entry that described this area; a name in it may now s
 ```
     Views/Board/Ticket/         a ticket as the Luna UI Study's TaskDetail + TaskTimeline (the page); beside the board the ticket is a glance (TicketGlanceView, TicketStatusCard, TicketGlanceSections):
                                 TicketStoryPage (the shell: band, the story left and the workbench right, keys), TicketStoryFeed (title, filter, the pinned stage strip, the feed),
-                                TicketWorkbenchView (the properties row and the tabs) with TicketOverview (the tiles and the stage gantt) and TicketWorkbenchParts (the properties row, the spend chart, the checks bar and threads),
+                                TicketWorkbenchView (the properties row and the tabs) with TicketOverview (the tiles and where the time went), a file per tab (TicketPlanTab, TicketPullRequestTab, TicketRunsTab, TicketEvidenceTab, TicketChangesTab, TicketTestsTab) and TicketWorkbenchParts (the properties row, the tabs' shared pieces),
                                 TaskRailViews (TaskTag, RailValue and the shared words), TaskBodySections (description,
                                 criteria "3 of 4" with passed-in, subtasks), TaskTimelineViews (the actor marks, TaskQuote),
                                 TicketSuggestionCard (triage's suggested hours and labels while some wait to be taken: Accept, a check per value, Dismiss; never applied by itself; TicketHints: its words, the card's chip, "N comments since this plan"),

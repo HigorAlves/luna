@@ -67,12 +67,31 @@ public struct TicketWorkbench: Equatable, Sendable {
         public let current: Bool
     }
 
+    /// One stage's time over all its passes, for "where the time went".
+    public struct StageTime: Equatable, Sendable, Identifiable {
+        /// The machine's name: Intake, Triage, Plan, Build, Verify, Evidence, Ship, Done.
+        public let stage: String
+        /// How many times the ticket entered it.
+        public let passes: Int
+        /// The passes' durations added up.
+        public let totalMs: Int
+        /// The part of `totalMs` that waited on you.
+        public let onYouMs: Int
+        /// The ticket is in it now.
+        public let current: Bool
+        /// A pass went over its own limit: a limit is per pass, so the sum is never held against it.
+        public let over: Bool
+        public var id: String { stage }
+    }
+
     public struct Overview: Equatable, Sendable {
         public let time: Time?
         public let spend: Spend?
         public let quality: Quality?
         public let state: StateTile?
         public let gantt: [Bar]
+        /// One row a stage, in journey order; a stage never reached, or one that took no time and is not now (Done at the end), is left out.
+        public let byStage: [StageTime]
     }
 
     public let tabs: [TabItem]
@@ -150,7 +169,25 @@ public struct TicketWorkbench: Equatable, Sendable {
     // MARK: Overview
 
     private static func overview(_ ticket: MachineTicket, _ detail: TicketDetail?, _ timeline: TaskTimeline?) -> Overview {
-        Overview(time: time(timeline), spend: spend(ticket, detail), quality: quality(detail), state: stateTile(ticket, detail), gantt: gantt(timeline))
+        Overview(time: time(timeline), spend: spend(ticket, detail), quality: quality(detail), state: stateTile(ticket, detail), gantt: gantt(timeline),
+                 byStage: byStage(timeline))
+    }
+
+    /// The journey's order; a stage the machine names that is not in it comes after, as first met.
+    static let journey = ["Intake", "Triage", "Plan", "Build", "Verify", "Evidence", "Ship", "Done"]
+
+    private static func byStage(_ timeline: TaskTimeline?) -> [StageTime] {
+        guard let stages = timeline?.stages, !stages.isEmpty else { return [] }
+        var names: [String] = []
+        for stage in stages where !names.contains(stage.stage) { names.append(stage.stage) }
+        let ordered = names.sorted { a, b in (journey.firstIndex(of: a) ?? journey.count, names.firstIndex(of: a) ?? 0) < (journey.firstIndex(of: b) ?? journey.count, names.firstIndex(of: b) ?? 0) }
+        return ordered.compactMap { name in
+            let passes = stages.filter { $0.stage == name }
+            let total = passes.reduce(0) { $0 + $1.durationMs }, current = passes.contains { $0.current }
+            guard total > 0 || current else { return nil }
+            return StageTime(stage: name, passes: passes.count, totalMs: total, onYouMs: passes.reduce(0) { $0 + $1.waitingOnYouMs }, current: current,
+                             over: passes.contains { pass in pass.limitMs.map { pass.durationMs > $0 } ?? false })
+        }
     }
 
     private static func time(_ timeline: TaskTimeline?) -> Time? {

@@ -175,12 +175,15 @@ struct TaskRailRow<Value: View>: View {
 struct TaskHeading<Trailing: View>: View {
     let title: String
     var count: String? = nil
+    /// What the section's word means, on hover of an info mark after the title.
+    var info: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.85))
             if let count { Text(count).font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary) }
+            if let info { TaskInfoMark(text: info) }
             Spacer(minLength: 0)
             trailing()
         }
@@ -188,9 +191,31 @@ struct TaskHeading<Trailing: View>: View {
     }
 }
 
+/// An info mark: its words in a popover while the pointer rests on it, or after a click. A popover, because a `.help` tooltip
+/// on the ticket page's headings never showed.
+struct TaskInfoMark: View {
+    let text: String
+    @State private var shown = false
+
+    var body: some View {
+        Image(systemName: "info.circle").font(.system(size: 11))
+            .foregroundStyle(shown ? HierarchicalShapeStyle.secondary : .tertiary)
+            .padding(3).contentShape(.rect)
+            .onHover { shown = $0 }
+            .onTapGesture { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 300, alignment: .leading).padding(12)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
 extension TaskHeading where Trailing == EmptyView {
-    init(title: String, count: String? = nil) {
-        self.init(title: title, count: count) { EmptyView() }
+    init(title: String, count: String? = nil, info: String? = nil) {
+        self.init(title: title, count: count, info: info) { EmptyView() }
     }
 }
 

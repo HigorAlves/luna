@@ -265,8 +265,10 @@ final class TicketWorkspace {
         artifacts.clear(ticket: id)
     }
 
-    /// An evidence file of the ticket, opened from its click.
-    func open(_ artifact: TicketArtifact, refuse: (String) -> Void) async { await artifacts.open(artifact, of: self, refuse: refuse) }
+    /// An evidence file of the ticket, opened from its click and handed to `show` (the page's preview sheet).
+    func open(_ artifact: TicketArtifact, refuse: (String) -> Void, show: (URL) -> Void) async {
+        await artifacts.open(artifact, of: self, refuse: refuse, show: show)
+    }
 
     func sendAnswers() {
         guard let ticket else { return }

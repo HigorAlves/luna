@@ -63,7 +63,7 @@ struct TaskCommentBox: View {
 /// The plan's cases with what verifying said of each, the coverage of the lines it added and the mutation score.
 struct TaskTestsView: View {
     let tests: TaskTests
-    /// The plan's own scenarios are drawn above instead (`TicketCasesView`).
+    /// Off where the plan's own scenarios are drawn instead.
     var cases = true
 
     var body: some View {

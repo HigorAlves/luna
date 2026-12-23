@@ -7,11 +7,12 @@ import BuddyEngine
 struct TicketBlock<Content: View>: View {
     let title: String
     var count: String? = nil
+    var info: String? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TaskHeading(title: title, count: count)
+            TaskHeading(title: title, count: count, info: info)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -240,9 +241,11 @@ struct TicketResultView: View {
     let canEditReview: Bool
     let onDismiss: (ResultPage.Finding) -> Void
     let canDismiss: Bool
+    /// The Pull request tab already says the release question and the checklist, short.
+    var inline = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let question = page.releaseQuestion {
+            if !inline, let question = page.releaseQuestion {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         if page.isHighRisk { Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(InspectorInk.approval) }
@@ -253,7 +256,7 @@ struct TicketResultView: View {
                 .inspectorCard()
             }
             if let review = page.review { TicketReviewDraft(review: review, workspace: workspace, canEdit: canEditReview) }
-            if !page.checklist.isEmpty {
+            if !inline, !page.checklist.isEmpty {
                 TicketBlock(title: "Ship checklist", count: "\(page.checklist.count { $0.ok }) of \(page.checklist.count)") {
                     VStack(spacing: 0) { ForEach(page.checklist, id: \.id) { item in TicketRow(title: TicketWords.checklist(item.id), end: item.detail) { TicketMark(ok: item.ok) } } }
                 }
@@ -267,10 +270,10 @@ struct TicketResultView: View {
                 }
             }
             if !page.findings.isEmpty {
-                TicketBlock(title: "Findings", count: "\(page.findings.count) open") { VStack(alignment: .leading, spacing: 8) { ForEach(page.findings) { finding($0) } } }
+                TicketBlock(title: "Findings", count: "\(page.findings.count) open", info: ResultPage.findingsInfo) { VStack(alignment: .leading, spacing: 8) { ForEach(page.findings) { finding($0) } } }
             }
             if !page.settled.isEmpty {
-                TicketBlock(title: "Settled") { VStack(spacing: 0) { ForEach(Array(page.settled.enumerated()), id: \.offset) { _, s in TicketRow(title: s.title, end: s.how) { TicketMark(ok: true) } } } }
+                TicketBlock(title: "Settled", info: ResultPage.settledInfo) { VStack(spacing: 0) { ForEach(Array(page.settled.enumerated()), id: \.offset) { _, s in TicketRow(title: s.title, end: s.how) { TicketMark(ok: true) } } } }
             }
         }
     }
@@ -297,28 +300,11 @@ struct TicketResultView: View {
 
 // MARK: - Runs, Diff, Evidence, Design, PR, Activity, Engines, Overview
 
-struct TicketRunsView: View {
-    let runs: [TicketRun]
-    let row: Int
-    let onPick: (Int) -> Void
-    var body: some View {
-        if runs.isEmpty { TicketNote("Nothing ran yet.") } else {
-            TicketBlock(title: "Runs", count: "\(runs.count)") {
-                VStack(spacing: 0) {
-                    ForEach(Array(runs.enumerated()), id: \.element.id) { i, run in
-                        Button { onPick(i) } label: {
-                            TicketRow(title: TicketWords.state(run.stage).sentence + (run.attempt > 1 ? " #\(run.attempt)" : ""),
-                                      detail: [run.engine, run.outcome.map { $0.replacingOccurrences(of: "_", with: " ") }, run.turns.map { "\($0) turns" }].compactMap { $0 }.joined(separator: " · "),
-                                      end: [run.costUsd.map { "$" + String(format: "%.2f", $0) }, TicketWhen.took(run.startedAt, run.endedAt)].compactMap { $0 }.joined(separator: " · "), on: i == row) {
-                                if run.status == "running" { Circle().fill(Color(hex: BotState.working.hex)).frame(width: 7, height: 7) } else { TicketMark(ok: run.status == "passed" ? true : run.status == "failed" ? false : nil) }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
+extension ResultPage {
+    /// The hover words of the Findings heading: what a finding is and what "open" means.
+    static let findingsInfo = "Problems that Verify's code review found in this change. Each finding has a severity (Blocker, Fix or Nit), a file and line, and the criterion that it affects. Open means that no one fixed, kept, dismissed or waived it yet."
+    /// The hover words of the Settled heading: each way a finding ends (the contract's `resolution.status`).
+    static let settledInfo = "Findings that have an end. Fixed: a later commit corrected it. Kept: the author kept the code as it is. Dismissed: a person said that it is not a problem. Waived: a person accepted it for this change. The name after \"by\" is who settled it."
 }
 
 struct TicketDiffView: View {
@@ -362,56 +348,6 @@ struct TicketDiffView: View {
             if line.hasPrefix("+") { return DiffLine(mark: .added, text: String(line.dropFirst())) }
             if line.hasPrefix("-") { return DiffLine(mark: .removed, text: String(line.dropFirst())) }
             return DiffLine(mark: .same, text: String(line.hasPrefix(" ") ? line.dropFirst() : line))
-        }
-    }
-}
-
-struct TicketEvidenceView: View {
-    let evidence: TicketEvidence?
-    let artifacts: [TicketArtifact]
-    let row: Int
-    let canRate: Bool
-    let onRate: (Bool) -> Void
-    let onOpen: (TicketArtifact) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let e = evidence {
-                TicketBlock(title: "Evidence", count: [e.revision.map { "pack \($0)" }, e.published ? "published" : nil].compactMap { $0 }.joined(separator: " · ")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TicketText(e.summary)
-                        if let note = e.note { TicketNote(note) }
-                        if !e.scenarios.isEmpty { VStack(spacing: 0) { ForEach(Array(e.scenarios.enumerated()), id: \.offset) { _, s in TicketRow(title: s.text, end: s.test) { TicketMark(ok: s.result == "pass" ? true : s.result == "fail" ? false : nil) } } } }
-                        if let how = e.howToVerify { InspectorFactRow(label: "How to check") { Text(how).fixedSize(horizontal: false, vertical: true) } }
-                        if let risk = e.risk, risk != "none" { InspectorFactRow(label: "Risk") { Text(risk.sentence) } }
-                        if !e.outOfMap.isEmpty { InspectorFactRow(label: "Outside the plan") { Text(e.outOfMap.joined(separator: ", ")).foregroundStyle(InspectorInk.approval).fixedSize(horizontal: false, vertical: true) } }
-                        HStack(spacing: 6) {
-                            Text("Was it useful?").font(.system(size: 12)).foregroundStyle(.secondary)
-                            Button { onRate(true) } label: { HStack(spacing: 5) { Text("Yes"); InspectorKeycap(keys: "y") } }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)).disabled(!canRate)
-                            Button { onRate(false) } label: { HStack(spacing: 5) { Text("No…"); InspectorKeycap(keys: "n") } }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)).disabled(!canRate)
-                        }
-                    }
-                }
-            }
-            if !artifacts.isEmpty {
-                TicketBlock(title: "Files", count: "\(artifacts.count)") {
-                    VStack(spacing: 0) {
-                        ForEach(Array(artifacts.enumerated()), id: \.element.id) { i, a in
-                            Button { onOpen(a) } label: { TicketRow(title: a.label.isEmpty ? a.name ?? a.kind : a.label, detail: a.name, end: a.kind, on: i == row) { Image(systemName: Self.symbol(a.kind)).font(.system(size: 11.5)).foregroundStyle(.secondary) } }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            if evidence == nil, artifacts.isEmpty { TicketNote("No evidence yet: Verify makes it.") }
-        }
-    }
-
-    nonisolated static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "screenshot", "cover": "photo"
-        case "video": "play.rectangle"
-        case "har": "network"
-        default: "doc.text"
         }
     }
 }

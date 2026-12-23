@@ -33,6 +33,11 @@ struct TicketStoryPage: View {
     @Environment(BoardStore.self) var store
     @Environment(RunController.self) var runs
     @Environment(GitStore.self) private var git
+    @Environment(BoardNavigator.self) private var nav
+    #if !APPSTORE
+    @Environment(GitPullDetails.self) private var gitDetails
+    @Environment(GitDesk.self) private var gitDesk
+    #endif
     @State var desk = KeyDesk()
     @State private var filter = TicketStory.Filter.everything
     @State private var sheet = false
@@ -44,6 +49,8 @@ struct TicketStoryPage: View {
     /// The item j and k stand on, and the folds and threads that are open.
     @State private var cursor: String?
     @State private var expanded: Set<String> = []
+    /// The evidence file shown in its sheet, as a run's log is.
+    @State private var previewing: TicketArtifact?
     @FocusState private var commenting: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -63,9 +70,12 @@ struct TicketStoryPage: View {
                         if narrow, sheet, let ticket { sheetView(ticket, width: g.size.width) }
                     }
                 }
+                // A long unbreakable line (a path, a URL) must not widen the page past the window: the band and the panes keep its width.
+                .frame(width: g.size.width, height: g.size.height, alignment: .top)
             }
         }
         .surfaceKeys(desk, source)
+        .sheet(item: $previewing, onDismiss: { desk.refocus() }) { TicketEvidencePreview(artifact: $0, workspace: workspace) { previewing = nil } }
         .onAppear { workspace.load(); if sheetOpen { sheet = true } }
         // Opened to be read and answered: the window would give its title's field the cursor.
         .task {
@@ -87,7 +97,7 @@ struct TicketStoryPage: View {
                 story(ticket).frame(width: narrow || hidden ? nil : TicketStoryLayout.storyWidth(width)).frame(maxWidth: narrow || hidden ? .infinity : nil)
                 if !narrow && !hidden {
                     Rectangle().fill(WindowChrome.hairline).frame(width: 1)
-                    workbench(ticket, closes: false)
+                    workbench(ticket, closes: false).frame(maxWidth: .infinity)
                 }
             }
         } else {
@@ -123,9 +133,55 @@ struct TicketStoryPage: View {
     private func story(_ ticket: MachineTicket) -> some View {
         let now = Date()
         let glance = glance(ticket, now: now)
-        return TicketStoryFeed(story: story(of: ticket), steps: glance.stages, line: glance.stageLine, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) }, opening: opening, onReadAll: readTicket, cursor: cursor, expanded: $expanded,
+        let story = story(of: ticket)
+        let paths = Self.threadPaths(story)
+        return TicketStoryFeed(story: story, steps: glance.stages, ink: glance.card.ink, filter: $filter, onOpen: { reveal($0) }, opening: opening, onReadAll: readTicket, cursor: cursor, expanded: $expanded,
+                               threads: threadContext,
                                title: { TicketTitleField(task: task, store: store, offline: offline) },
                                gate: { gate(ticket, glance, now: now) }, composer: { commentBox(ticket) })
+            // The excerpts' patches, each read once.
+            .task(id: paths) { if !paths.isEmpty { workspace.loadReviewPatches(for: paths) } }
+            #if !APPSTORE
+            // Git's own read of the threads, so its Reply and Resolve can ask.
+            .task(id: paths.isEmpty ? nil : pull?.id) { if let pull, !paths.isEmpty { await gitDetails.read(pull) } }
+            #endif
+    }
+
+    /// The files the review threads in the story sit on.
+    nonisolated static func threadPaths(_ story: TicketStory) -> [String] {
+        var paths: Set<String> = []
+        for row in story.rows {
+            guard case .group(let group) = row else { continue }
+            for case .card(let card) in group.items {
+                switch card.body {
+                case .review(_, let threads), .threads(let threads): paths.formUnion(threads.compactMap { $0.line == nil ? nil : $0.path })
+                case .comment: break
+                }
+            }
+        }
+        return paths.sorted()
+    }
+
+    /// The threads' patches, and Git mode's Reply and Resolve when Git holds the pull request; else the way to it in Git.
+    private var threadContext: TicketThreadContext {
+        var context = TicketThreadContext(patches: workspace.reviewPatches)
+        #if !APPSTORE
+        if let pull {
+            let details = gitDetails, git = gitDesk
+            let slot = { (part: GitPullDetails.Part) in GitDesk.Slot(pull.id, part.name) }
+            let off = git.off(pull) ?? (details.detail(pull) == nil ? details.problem(pull) ?? "Git is still reading its threads" : nil)
+            context.verbs = TicketThreadVerbs(off: off,
+                                              words: { id in Binding(get: { details.words(.reply(id), on: pull) }, set: { details.say($0, .reply(id), on: pull) }) },
+                                              resolving: { git.isWorking(slot(.resolve($0))) },
+                                              replying: { git.isWorking(slot(.reply($0))) },
+                                              failure: { git.failure(slot(.resolve($0))) ?? git.failure(slot(.reply($0))) },
+                                              resolve: { ask(details.prompt(.resolve($0), on: pull)) },
+                                              reply: { ask(details.prompt(.reply($0), on: pull)) })
+            return context
+        }
+        #endif
+        if let url = prURL { context.openInGit = { nav.open(pullRequest: url) } }
+        return context
     }
 
     /// The description, as the feed's first card.
@@ -142,12 +198,26 @@ struct TicketStoryPage: View {
         VStack(alignment: .leading, spacing: 12) {
             TicketUnmade(task: task, store: store, offline: offline, desk: desk, onBack: onBack)
             TicketConflicts(workspace: workspace, task: task)
-            TicketStatusCard(glance: glance, ticket: ticket, desk: desk, offlineLine: offline.map { TicketGlance.offlineLine($0, reachable: workspace.source.failure == nil, readAt: workspace.source.readAt, now: now) },
-                             alsoOff: offline == nil ? [] : TicketGlanceKeys.wanted(facts(online: true)),
-                             live: runs.liveSession(for: task).map { live in { onOpenSession(live.id) } }, onOpenPage: { section in
-                                 if let section { show(section) } else { workspace.picked = nil; revealBench() }
-                             }, now: now)
+            HStack(alignment: .top, spacing: TicketPageMetrics.iconColumnGap) {
+                // Where the ticket is now, on the feed's line.
+                Circle().fill(TicketStatusCard.ink(glance.card.ink)).frame(width: 11, height: 11)
+                    .background(Circle().fill(SettingsTheme.page).padding(-4))
+                    .frame(width: TicketPageMetrics.iconCircle).padding(.top, 16)
+                    .accessibilityHidden(true)
+                TicketStatusCard(glance: Self.storyGlance(glance), ticket: ticket, desk: desk, offlineLine: offline.map { TicketGlance.offlineLine($0, reachable: workspace.source.failure == nil, readAt: workspace.source.readAt, now: now) },
+                                 alsoOff: offline == nil ? [] : TicketGlanceKeys.wanted(facts(online: true)),
+                                 live: runs.liveSession(for: task).map { live in { onOpenSession(live.id) } }, onOpenPage: { section in
+                                     if let section { show(section) } else { workspace.picked = nil; revealBench() }
+                                 }, now: now)
+            }
         }
+    }
+
+    /// The gate's card as the feed shows it: at the plan gate only its second line, as the brief is the feed's first card and the Plan tab's.
+    static func storyGlance(_ glance: TicketGlance) -> TicketGlance {
+        var shown = glance
+        if shown.card.kind == .planApproval { shown.card.body = nil }
+        return shown
     }
 
     private func commentBox(_ ticket: MachineTicket) -> some View {
@@ -245,7 +315,7 @@ struct TicketStoryPage: View {
     }
 
     /// A file of the machine's is read with Luna's own token, so it opens once Luna has it, never by a link.
-    private func openArtifact(_ artifact: TicketArtifact) { Task { await workspace.open(artifact, refuse: { store.refuse($0) }) } }
+    private func openArtifact(_ artifact: TicketArtifact) { previewing = artifact }
 
     // MARK: - Keys
 
@@ -289,9 +359,10 @@ struct TicketStoryPage: View {
     }
 
     private func openPR() {
-        let url = workspace.detail?.ship?.pr.flatMap { URL(string: $0.url) } ?? task.pullRequest?.url
-        if let url { openURL(url) }
+        if let url = prURL { openURL(url) }
     }
+
+    private var prURL: URL? { workspace.detail?.ship?.pr.flatMap { URL(string: $0.url) } ?? task.pullRequest?.url }
 
     private func prompt(_ action: TicketPageKeys.Action) -> KeyPrompt? {
         guard let ticket else { return nil }
