@@ -3490,6 +3490,27 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "jira.activity"
+                ]
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraActivityItem"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "task.shipped"
                 ]
               },
@@ -9532,6 +9553,112 @@
           "title",
           "url",
           "at"
+        ]
+      },
+      "JiraActivityItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "site": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "moved",
+              "move_refused",
+              "reached",
+              "commented",
+              "linked",
+              "unlinked",
+              "imported",
+              "intake_took",
+              "intake_brief",
+              "intake_declined",
+              "intake_held",
+              "intake_compliance",
+              "intake_drafted",
+              "site_failed",
+              "site_back"
+            ]
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "machine",
+              "person",
+              "jira",
+              "intake",
+              "site"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "short": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "warn",
+              "bad"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "site",
+          "key",
+          "taskId",
+          "kind",
+          "by",
+          "text",
+          "short",
+          "strong",
+          "detail",
+          "quote",
+          "tone"
         ]
       },
       "TaskShipped": {
@@ -16989,6 +17116,21 @@
             "items": {
               "$ref": "#/components/schemas/JiraItemAction"
             }
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/JiraRowTicket"
+          },
+          "lastEvent": {
+            "$ref": "#/components/schemas/JiraRowEvent"
+          },
+          "commentCount": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastComment": {
+            "$ref": "#/components/schemas/JiraRowComment"
           }
         },
         "required": [
@@ -17043,6 +17185,202 @@
           "allowed",
           "reason",
           "confirm"
+        ]
+      },
+      "JiraRowTicket": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "setup",
+              "awaiting_setup",
+              "triage",
+              "awaiting_answers",
+              "awaiting_approval",
+              "test_design",
+              "awaiting_test_check",
+              "implementing",
+              "escalated",
+              "paused_rate_limit",
+              "verifying",
+              "e2e",
+              "awaiting_design",
+              "delivering",
+              "ci_watch",
+              "evidence",
+              "awaiting_ship",
+              "shipping",
+              "reviewing_memory",
+              "closed",
+              "archived",
+              "reviewing",
+              "addressing",
+              "pr_watch",
+              "in_session"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "Intake",
+              "Triage",
+              "Plan",
+              "Build",
+              "Verify",
+              "Evidence",
+              "Ship",
+              "Done"
+            ]
+          },
+          "blocked": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "wanted": {
+                "type": "string"
+              },
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "why": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "wanted",
+              "current",
+              "why",
+              "at"
+            ]
+          },
+          "syncedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "stage",
+          "blocked",
+          "syncedAt"
+        ]
+      },
+      "JiraRowEvent": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "moved",
+              "move_refused",
+              "reached",
+              "commented",
+              "linked",
+              "unlinked",
+              "imported",
+              "intake_took",
+              "intake_brief",
+              "intake_declined",
+              "intake_held",
+              "intake_compliance",
+              "intake_drafted",
+              "site_failed",
+              "site_back"
+            ]
+          },
+          "by": {
+            "type": "string",
+            "enum": [
+              "machine",
+              "person",
+              "jira",
+              "intake",
+              "site"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "plain",
+              "warn",
+              "bad"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "by",
+          "text",
+          "strong",
+          "at",
+          "tone"
+        ]
+      },
+      "JiraRowComment": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "excerpt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "authorId",
+          "at",
+          "mine",
+          "excerpt"
         ]
       },
       "JiraSiteRead": {
@@ -17128,6 +17466,18 @@
                 "items": {
                   "$ref": "#/components/schemas/JiraComment"
                 }
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraHistory"
+                }
+              },
+              "activity": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JiraActivityItem"
+                }
               }
             },
             "required": [
@@ -17170,6 +17520,57 @@
           "authorId",
           "body",
           "created"
+        ]
+      },
+      "JiraHistory": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "author",
+          "authorId",
+          "field",
+          "from",
+          "to",
+          "text",
+          "strong"
         ]
       },
       "JiraCommentPosted": {
@@ -17662,6 +18063,18 @@
               },
               "everySecs": {
                 "type": "number"
+              },
+              "lastPolledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [

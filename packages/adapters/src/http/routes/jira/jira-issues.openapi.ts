@@ -1,11 +1,18 @@
 // OpenAPI route definitions of Jira's own issues: the lists over every site, one issue, its comments and transitions, projects and
 // fields, an issue with no ticket, the import into tickets and the mapping in force. A site is named by its address (`acme.atlassian.net`).
 import {
+  COLUMNS,
   JIRA_TEXT_MAX,
+  JiraActivityBy,
+  type JiraActivityItem,
+  JiraActivityKind,
+  type JiraActivityPage,
+  JiraActivityTone,
   JiraCommentInput,
   type JiraCommentView,
   JiraImportInput,
   type JiraFieldView,
+  type JiraHistoryEntry,
   type JiraIssueDetail,
   type JiraIssuePage,
   type JiraIssueRow,
@@ -13,6 +20,9 @@ import {
   JiraNewIssueInput,
   JiraProblemCode,
   type JiraRepoView,
+  type JiraRowComment,
+  type JiraRowEvent,
+  type JiraRowTicket,
   type JiraSiteRead,
   JiraTransitionInput,
   type JiraTransitionView,
@@ -48,6 +58,46 @@ export const JiraSiteReadSchema = z
   .openapi("JiraSiteRead");
 expectSame<Same<z.infer<typeof JiraSiteReadSchema>, JiraSiteRead>>();
 
+export const JiraActivityItemSchema = z
+  .object({
+    id: z.string(),
+    at: z.string(),
+    site: z.string().nullable(),
+    key: z.string().nullable(),
+    taskId: z.string().nullable(),
+    kind: JiraActivityKind,
+    by: JiraActivityBy,
+    text: z.string(),
+    short: z.string(),
+    strong: z.string().nullable(),
+    detail: z.string().nullable(),
+    quote: z.string().nullable(),
+    tone: JiraActivityTone,
+  })
+  .openapi("JiraActivityItem");
+expectSame<Same<z.infer<typeof JiraActivityItemSchema>, JiraActivityItem>>();
+export const JiraActivityPageSchema = z.object({ items: z.array(JiraActivityItemSchema), cursor: z.string().nullable(), seenAt: z.string().nullable() }).openapi("JiraActivityPage");
+expectSame<Same<z.infer<typeof JiraActivityPageSchema>, JiraActivityPage>>();
+
+const RowTicketSchema = z
+  .object({
+    id: z.string(),
+    state: TaskState,
+    stage: z.enum(COLUMNS),
+    blocked: z.object({ wanted: z.string(), current: z.string().nullable(), why: z.string(), at: z.string() }).nullable(),
+    syncedAt: z.string().nullable(),
+  })
+  .openapi("JiraRowTicket");
+expectSame<Same<z.infer<typeof RowTicketSchema>, JiraRowTicket>>();
+const RowEventSchema = z.object({ kind: JiraActivityKind, by: JiraActivityBy, text: z.string(), strong: z.string().nullable(), at: z.string(), tone: JiraActivityTone }).openapi("JiraRowEvent");
+expectSame<Same<z.infer<typeof RowEventSchema>, JiraRowEvent>>();
+const RowCommentSchema = z.object({ author: z.string(), authorId: z.string().nullable(), at: z.string(), mine: z.boolean(), excerpt: z.string() }).openapi("JiraRowComment");
+expectSame<Same<z.infer<typeof RowCommentSchema>, JiraRowComment>>();
+const HistorySchema = z
+  .object({ at: z.string(), author: z.string(), authorId: z.string().nullable(), field: z.string(), from: z.string().nullable(), to: z.string().nullable(), text: z.string(), strong: z.string().nullable() })
+  .openapi("JiraHistory");
+expectSame<Same<z.infer<typeof HistorySchema>, JiraHistoryEntry>>();
+
 const PersonSchema = z.object({ id: z.string(), name: z.string().nullable() }).nullable();
 const ActionSchema = z.object({ id: z.enum(["comment", "transition", "import"]), allowed: z.boolean(), reason: z.string().nullable(), confirm: z.string().nullable() }).openapi("JiraItemAction");
 export const JiraIssueRowSchema = z
@@ -69,13 +119,17 @@ export const JiraIssueRowSchema = z
     reporter: PersonSchema,
     taskId: z.string().nullable().openapi({ description: "The open ticket linked to it" }),
     actions: z.array(ActionSchema),
+    ticket: RowTicketSchema.nullable().optional(),
+    lastEvent: RowEventSchema.nullable().optional(),
+    commentCount: z.number().int().nullable().optional(),
+    lastComment: RowCommentSchema.nullable().optional(),
   })
   .openapi("JiraIssueRow");
 expectSame<Same<z.infer<typeof JiraIssueRowSchema>, JiraIssueRow>>();
 
 const CommentSchema = z.object({ id: z.string().nullable(), author: z.string(), authorId: z.string().nullable(), body: z.string().openapi({ description: "Markdown" }), created: z.string() }).openapi("JiraComment");
 expectSame<Same<z.infer<typeof CommentSchema>, JiraCommentView>>();
-export const JiraIssueDetailSchema = JiraIssueRowSchema.extend({ description: z.string().openapi({ description: "Markdown" }), components: z.array(z.string()), comments: z.array(CommentSchema) }).openapi("JiraIssueDetail");
+export const JiraIssueDetailSchema = JiraIssueRowSchema.extend({ description: z.string().openapi({ description: "Markdown" }), components: z.array(z.string()), comments: z.array(CommentSchema), history: z.array(HistorySchema).optional(), activity: z.array(JiraActivityItemSchema).optional() }).openapi("JiraIssueDetail");
 expectSame<Same<z.infer<typeof JiraIssueDetailSchema>, JiraIssueDetail>>();
 
 const IssuePageSchema = z.object({ issues: z.array(JiraIssueRowSchema), sites: z.array(JiraSiteReadSchema), cursor: z.string().nullable() }).openapi("JiraIssuePage");
@@ -94,7 +148,7 @@ const RepoViewSchema = z
     problem: z.enum(["no_site", "site_required", "unknown_site"]).nullable(),
     mapped: z.boolean().openapi({ description: "Whether its project settings name a Jira site (`jira.site`); else it is on the only site there is" }),
     project: z.string().nullable(),
-    intake: z.object({ jql: z.string(), everySecs: z.number() }).nullable(),
+    intake: z.object({ jql: z.string(), everySecs: z.number(), lastPolledAt: z.string().nullable().optional(), error: z.string().nullable().optional() }).nullable(),
     on: z.record(z.string(), z.string()),
     comments: z.enum(["none", "milestones", "gates"]),
     fields: z.record(z.string(), z.record(z.string(), z.string())),
