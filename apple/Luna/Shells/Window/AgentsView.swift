@@ -3,8 +3,8 @@ import LunaDesign
 import AppKit
 import BuddyEngine
 
-/// Luna's window: Board (the machine's tickets in its eight stages, Today and
-/// the Inbox), Sessions, Git (your pull requests by what they need from you),
+/// Luna's window: Board (the machine's tickets in its eight stages and Today),
+/// Inbox (what needs you; its badge is the notch's count), Sessions, Git (your pull requests by what they need from you),
 /// Jira (your issues and the tickets carrying them) and Machine (what it
 /// runs), each with an inspector beside it. All five are always there: with no
 /// machine set up the machine's say "Connect a Harness".
@@ -93,6 +93,7 @@ struct AgentsView: View {
     @Environment(GitStore.self) var git
     @Environment(GitActions.self) var gitActions
     @Environment(InboxNeeds.self) var needs
+    @Environment(InboxStore.self) var inboxStore
     @Environment(AgentCatalog.self) var catalog
     @Environment(ReadAloud.self) var readAloud
     @Environment(IslandState.self) var island
@@ -154,7 +155,7 @@ struct AgentsView: View {
     }
 
     /// The mode switch: Board · Inbox · Sessions · Git · Jira · Machine as glyphs, the Inbox
-    /// with the count of what needs you, Git with the count of pull requests that need you and Jira with its Needs you.
+    /// with the notch's count of what needs you, Git with the count of pull requests that need you and Jira with its Needs you.
     /// With no machine set up, the Board, Inbox, Git, Jira and Machine say "Connect a Harness".
     nonisolated static func modes(gitBadge: Int, inboxBadge: Int = 0, jiraBadge: Int = 0) -> [WindowModeItem] {
         Mode.ordered.map { mode in
@@ -213,7 +214,7 @@ struct AgentsView: View {
         NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
                 // Under the traffic lights, which sit at the top of the sidebar.
-                WindowModeSwitch(modes: Self.modes(gitBadge: git.needsYou, inboxBadge: needs.snapshot.count,
+                WindowModeSwitch(modes: Self.modes(gitBadge: git.needsYou, inboxBadge: inboxStore.needsYou,
                                                   jiraBadge: jiraWindow.needsYou(board: boardStore.board, now: Date())), selection: $mode)
                     .padding(.horizontal, 10).padding(.top, WindowModeSwitch.top(lights: lights)).padding(.bottom, 8)
                 if mode == .machine {
@@ -222,7 +223,9 @@ struct AgentsView: View {
                     jiraSidebar
                 } else if mode == .git {
                     gitSidebar
-                } else if mode == .board || mode == .inbox {
+                } else if mode == .inbox {
+                    inboxSidebar
+                } else if mode == .board {
                     boardSidebar
                 } else {
                     sessionsSidebar
@@ -252,7 +255,9 @@ struct AgentsView: View {
                     jiraDetail
                 } else if mode == .git {
                     gitDetail
-                } else if mode == .inbox || mode == .board {
+                } else if mode == .inbox {
+                    inboxDetail
+                } else if mode == .board {
                     boardDetail
                 } else {
                     sessionsDetail
@@ -279,6 +284,8 @@ struct AgentsView: View {
                 jiraInspector
             } else if mode == .git {
                 gitInspector
+            } else if mode == .inbox {
+                inboxInspector
             } else if inspector {
                 InspectorColumn(width: $inspectorWidth, available: detailWidth) { inspectorContent }
                     // A slide only: an opacity on the column would wrap every tab's own fade.
@@ -292,6 +299,7 @@ struct AgentsView: View {
             .animation(Motion.select(reduceMotion), value: inspector)
             .animation(Motion.select(reduceMotion), value: gitPick == nil)
             .animation(Motion.select(reduceMotion), value: jiraPick == nil)
+            .animation(Motion.select(reduceMotion), value: inboxPick == nil)
         }
         .environment(inspectorSelection)
         .modifier(SidebarButton(isShown: columns != .detailOnly, action: toggleSidebar))
@@ -319,6 +327,7 @@ struct AgentsView: View {
             // afresh, on the board: what was asked is read here, not only on change.
             mode = Self.openingMode(mode, board: nav.openTask != nil || nav.ritual != nil || nav.band != .board, git: nav.takeGit(),
                                     jira: nav.takeJira(), machine: nav.takeMachine(), inbox: nav.takeInbox())
+            if let view = nav.takeInboxView() { inboxStore.show(view) }
             if mode == .jira { jiraWindow.open() }
             if let s = nav.takeSession() { mode = .sessions; selected = s }
             takeCompose()
@@ -340,9 +349,17 @@ struct AgentsView: View {
         .onChange(of: mode) { _, m in if m == .git { inspector = git.selected != nil } }
         .onChange(of: git.selected) { _, s in if mode == .git { inspector = s != nil } }
         .onChange(of: nav.machineAsks) { _, _ in if nav.takeMachine() { mode = .machine } }
-        .onChange(of: nav.inboxAsks) { _, _ in if nav.takeInbox() { mode = .inbox } }
+        .onChange(of: nav.inboxAsks) { _, _ in
+            if nav.takeInbox() { mode = .inbox }
+            if let view = nav.takeInboxView() { inboxStore.show(view) }
+        }
+        // The Inbox's panel opens on what was picked there, as Git's does.
+        .onChange(of: mode) { _, m in if m == .inbox { inspector = inboxStore.selected != nil } }
+        .onChange(of: inboxStore.selected) { _, s in if mode == .inbox { inspector = s != nil } }
+        // Git's review opened on a pull request: its Inbox item is seen.
+        .onChange(of: git.review?.pull) { _, id in if let id { inboxStore.pullReviewed(id) } }
         // A card picked opens the side panel; nothing picked closes it.
-        .onChange(of: boardTask) { _, t in if mode == .board || mode == .inbox { inspector = t != nil } }
+        .onChange(of: boardTask) { _, t in if mode == .board { inspector = t != nil } }
         // A plan card's Open in Docs: the inspector comes to read it.
         .onChange(of: inspectorSelection.doc) { _, d in if d != nil { inspector = true } }
         .onChange(of: boardQuery) { _, q in boardFilter.query = q }
@@ -384,7 +401,7 @@ struct AgentsView: View {
 
     /// What the inspector column holds for the mode and selection.
     @ViewBuilder var inspectorContent: some View {
-        if mode == .board || mode == .inbox { boardInspector } else { sessionsInspector }
+        if mode == .board { boardInspector } else { sessionsInspector }
     }
 
     /// The window has no toolbar, so its two keys live here: ⌃⌘S for the

@@ -2,8 +2,7 @@
 // A day is counted as a day of the calendar, never as 24 hours, so a change of the clocks moves nothing.
 import { createHash } from "node:crypto";
 
-import type { ArchiveReason, PlanFields, PlannerSettings, RecurrenceRule } from "@hardness/contracts";
-import type { DaySummary, DayTicket } from "@hardness/contracts/planner";
+import type { ArchiveReason, DaySummary, DayTicket, PlanFields, PlannerSettings, RecurrenceRule } from "@hardness/contracts";
 
 const DAY_MS = 86_400_000;
 const utc = (day: string): number => Date.parse(`${day}T00:00:00Z`);

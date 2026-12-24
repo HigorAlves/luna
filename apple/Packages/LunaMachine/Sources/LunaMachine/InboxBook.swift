@@ -7,14 +7,18 @@ import Foundation
 public struct InboxBook: Equatable, Sendable {
     private var items: [MachineInbox.Item] = []
     private var pending: [String: (mark: InboxMark, at: Date)] = [:]
+    private var snoozedRead: [MachineInbox.Item] = []
+    private var doneRead: [MachineInbox.Item] = []
     /// Moved by each answer: a list asked before it is older than it.
     public private(set) var mark = 0
     public private(set) var unreadable = 0
+    /// The machine answered `?state=`.
+    public private(set) var keepsMarks = false
 
     public init() {}
 
     public static func == (a: InboxBook, b: InboxBook) -> Bool {
-        a.items == b.items && a.mark == b.mark && a.unreadable == b.unreadable && a.pending.mapValues(\.mark) == b.pending.mapValues(\.mark)
+        a.items == b.items && a.snoozedRead == b.snoozedRead && a.doneRead == b.doneRead && a.mark == b.mark && a.unreadable == b.unreadable && a.pending.mapValues(\.mark) == b.pending.mapValues(\.mark)
     }
 
     /// A list read; false when a mark landed since it was asked.
@@ -27,6 +31,13 @@ public struct InboxBook: Equatable, Sendable {
         }.map(\.element)
         unreadable = inbox.unreadable
         return true
+    }
+
+    /// The machine's snoozed and done lists as last read (`GET /inbox?state=`). An older machine ignores `?state=` and sends the needs list: that answer is not kept.
+    public mutating func adoptMarked(snoozed: MachineInbox?, done: MachineInbox?) {
+        snoozedRead = snoozed?.state == .snoozed ? snoozed?.items ?? [] : []
+        doneRead = done?.state == .done ? done?.items ?? [] : []
+        keepsMarks = snoozed?.state == .snoozed || done?.state == .done
     }
 
     /// Shown at once; what the machine answers ends it.
@@ -48,12 +59,41 @@ public struct InboxBook: Equatable, Sendable {
 
     private mutating func replace(_ item: MachineInbox.Item) {
         if let i = items.firstIndex(where: { $0.key == item.key }) { items[i] = item }
+        if let i = snoozedRead.firstIndex(where: { $0.key == item.key }) { snoozedRead[i] = item }
+        if let i = doneRead.firstIndex(where: { $0.key == item.key }) { doneRead[i] = item }
+    }
+
+    /// The list's own and the read ones, each once and with its mark on its way on top: a mark moves an item from one list to the other.
+    private func marked() -> [MachineInbox.Item] {
+        var seen = Set<String>()
+        return (items + snoozedRead + doneRead).filter { seen.insert($0.key).inserted }.map { item in
+            guard let mine = pending[item.key] else { return item }
+            var shown = item
+            mine.mark.apply(&shown, now: mine.at)
+            return shown
+        }
+    }
+
+    /// Snoozed until later, soonest to wake first: the read list's, and the list's own a snooze on its way hides; less one a wake or a done is on its way for.
+    public func snoozed(_ now: Date) -> [MachineInbox.Item] {
+        guard keepsMarks else { return [] }
+        return marked().filter { $0.doneAt == nil && ($0.snoozedUntil.map { $0 > now } ?? false) }
+            .sorted { ($0.snoozedUntil ?? .distantFuture) < ($1.snoozedUntil ?? .distantFuture) }
+    }
+
+    /// Marked done, the newest first: the read list's, and the list's own a done on its way hides; less one an undo is on its way for.
+    public func done(_ now: Date) -> [MachineInbox.Item] {
+        guard keepsMarks else { return [] }
+        return marked().filter { $0.doneAt != nil }
+            .sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
     }
 
     public func isPending(_ key: String) -> Bool { pending[key] != nil }
 
     /// The machine's own, with nothing on top: what a mark is made on.
-    public func item(_ key: String) -> MachineInbox.Item? { items.first { $0.key == key } }
+    public func item(_ key: String) -> MachineInbox.Item? {
+        items.first { $0.key == key } ?? snoozedRead.first { $0.key == key } ?? doneRead.first { $0.key == key }
+    }
 
     /// Everything that waits, oldest first, less what is done or snoozed.
     public func shown(_ now: Date) -> [MachineInbox.Item] {
@@ -129,8 +169,8 @@ extension MachineNotice.Kind {
         case .needsYou: 6
         case .gateOverdue: 5
         case .pr: 3
-        case .stageOverdue, .paused: 2
-        case .jiraMoved: 1
+        case .stageOverdue, .paused, .shipped: 2
+        case .jiraMoved, .closed: 1
         case .unknown: 0
         }
     }

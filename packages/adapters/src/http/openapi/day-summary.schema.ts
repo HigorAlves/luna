@@ -1,5 +1,5 @@
 // The OpenAPI schema of GET /planner/days/{day}, pinned to the contract's `DaySummary`.
-import { DaySummary } from "@hardness/contracts/planner";
+import { DaySummary } from "@hardness/contracts";
 import type { z } from "@hono/zod-openapi";
 
 import { expectSame, type Same } from "./schemas.ts";

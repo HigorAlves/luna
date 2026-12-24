@@ -66,28 +66,9 @@ enum BoardKeys {
         }
     }
 
-    /// What the board's keys still do in the Inbox, which takes its own
-    /// (↑↓, A, ↩, esc: `InboxKeys`): the bands' keys and the search.
-    nonisolated static func worksInInbox(_ action: Action) -> Bool {
-        switch action {
-        case .newTask, .todayMode, .inboxMode, .search: true
-        default: false
-        }
-    }
-
     /// The shortcut table the footer and the docs show.
     static let legend: [(keys: String, does: String)] = [
         ("/", "find a task"), ("C", "new task"), ("1–4", "priority"), ("N", "quick add"), ("X", "done"), ("T", "to Today"), ("F", "Today mode"), ("I", "Inbox"), ("space", "open"), ("A", "advance"),
          ("O", "open session"), ("P", "open PR"), ("⌫", "delete"),
     ]
-}
-
-/// The Inbox's row walk, for the chat tabs: the item the arrows land on.
-enum InboxKeys {
-    /// The item the arrows land on: the next or previous shown, the first when none is.
-    nonisolated static func step(_ ids: [String], from current: String?, down: Bool) -> String? {
-        guard !ids.isEmpty else { return nil }
-        guard let current, let i = ids.firstIndex(of: current) else { return down ? ids.first : ids.last }
-        return ids[down ? min(ids.count - 1, i + 1) : max(0, i - 1)]
-    }
 }

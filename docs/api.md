@@ -294,12 +294,13 @@ A row carries `ticket`, `lastEvent`, `commentCount` and `lastComment`. One issue
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/inbox` | All items that wait for a person, oldest first. |
+| GET | `/inbox` | All items that wait for a person, oldest first. `state` is `needs` (the default), `snoozed` or `done`; the answer says which list it is. Each item carries `ref`, `state`, `project`, `who`, `lastRun`, `tries`, `pr` and `episode`. |
 | PATCH | `/inbox/{key}` | Snoozes an item, or marks it done or seen. |
+| POST | `/inbox/{key}/act` | Runs a hint of an item that is not a ticket's: a draft posted or kept back, an image approved, an MCP login started. Body `{ action, episode }`. 409 `stale_item` when the item moved, 400 `not_allowed`, 503 `hint_off`, 502 `hint_failed`. |
 | POST | `/inbox/approve-all` | Approves several gates of one split. The client asks the person first. |
 | GET | `/digest` | What changed since the person last looked. |
 | POST | `/digest/seen` | The person looked at the digest. |
-| GET | `/notices` | The moments that a client can announce. Each has ids and a kind. |
+| GET | `/notices` | The moments that a client can announce. Each has ids, a kind (`shipped` and `closed` too) and its words: `title`, `key`, `line`, `tone` and `actor`. |
 | POST | `/notices/seen` | The client announced these notices. |
 | GET | `/floor` | The machine's work in one answer, with no host path. |
 

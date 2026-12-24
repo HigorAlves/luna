@@ -250,7 +250,6 @@ targets:
           - Features/Actions/AskControllerTests.swift
           - Features/Actions/RequestPlannerTests.swift
           - Features/Inbox/InboxMachineTests.swift
-          - Features/Inbox/InboxMachineViewTests.swift
           - Features/Integrations/Machine/MachineInboxTests.swift
           - Features/Integrations/Machine/MachineOpsDomainTests.swift
           - Features/Snapping/SnapSessionTests.swift

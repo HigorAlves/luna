@@ -18,6 +18,8 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
     /// The area, with its rev; nil before it was read.
     private(set) var kept: MachineSettingsArea?
     private(set) var isSwitching = false
+    private(set) var feed: [MachineNotice] = []
+    private(set) var keepsFeed = false
 
     @ObservationIgnored private let inbox: @MainActor () -> InboxMachine?
     @ObservationIgnored private let say: @MainActor ([MachineNotice]) -> [String]
@@ -25,12 +27,19 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
     @ObservationIgnored private var digestAsked: Date?
     @ObservationIgnored private var readsList = Again()
     @ObservationIgnored private var readsNotices = Again()
+    @ObservationIgnored private var readsFeed = Again()
     @ObservationIgnored private var listAt = Date.distantPast
 
     /// Without its loop the machine says nothing when the list moves: an older one is read again on a ping.
     nonisolated static let staleAfter: TimeInterval = 60
     /// Pages of notices one read takes at most.
     nonisolated static let pages = 20
+    /// What the feed holds: a week, 200 notices at most, read in 3 pages at most.
+    nonisolated static let feedDays = 7
+    nonisolated static let feedKept = 200
+    nonisolated static let feedPages = 3
+    /// The machine's page of notices; a full one may have more behind it.
+    nonisolated static let noticePage = 500
 
     /// One read at a time; what comes meanwhile is one more.
     private struct Again { var running = false, wanted = false }
@@ -83,6 +92,11 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         }
     }
     var makesNotices: Bool? { kept?.enabled }
+    var isDown: Bool { if case .down = status { true } else { false } }
+    var snoozed: [MachineInbox.Item] { list.snoozed(now()) }
+    var done: [MachineInbox.Item] { list.done(now()) }
+    var keepsMarks: Bool { list.keepsMarks }
+    var feedSeenAt: Date? { digest?.sinceAt }
     /// Items this build couldn't read: said, never guessed.
     var unreadable: Int { list.unreadable }
 
@@ -97,7 +111,8 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
             guard let kept = try await ask({ try await $0.markInbox(key, rev: rev, mark) }) else { return nil }
             list.kept(kept)
             // Taken back, it is to be listed again.
-            if list.item(key) == nil { reread() }
+            // A wake or an undo puts it back on the needs list, which only a read has.
+            if list.item(key) == nil || mark == .wake || mark == .done(false) { reread() }
             return nil
         } catch {
             list.refused(key, current: (error as? MachineError)?.current())
@@ -122,6 +137,31 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         } catch { return MachineBacking.words(error) }
     }
 
+    /// Moves the seen mark to `at`, then reads the digest; nil when it went through.
+    func seenUpTo(_ at: Date) async -> String? {
+        if let why = refusal { return why }
+        do {
+            _ = try await ask({ try await $0.digestSeen(DigestSeen(at: MachineDate.text(at))) })
+            try await readDigest()
+            return nil
+        } catch { return MachineBacking.words(error) }
+    }
+
+    func act(_ key: String, _ hint: InboxHint, episode: String) async -> (url: URL?, why: String?) {
+        if let why = refusal { return (nil, why) }
+        do {
+            guard let acted = try await ask({ try await $0.actInbox(key, hint, episode: episode) }) else { return (nil, nil) }
+            reread()
+            // Only a page of the web is opened.
+            let url = acted.url.flatMap(URL.init(string:)).flatMap { ["https", "http"].contains($0.scheme) ? $0 : nil }
+            return (url, nil)
+        } catch {
+            if let error = error as? MachineError, error.isUnsupported { return (nil, "Update the Harness to do this from here.") }
+            if error is CancellationError { return (nil, nil) }
+            return (nil, MachineBacking.words(error))
+        }
+    }
+
     func refresh() { reread() }
 
     // MARK: Reading
@@ -132,6 +172,7 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         inbox()?.take(self)
         try? await readDigest()
         hearNotices()
+        readFeedAgain()
     }
 
     private func readArea() async throws {
@@ -148,13 +189,24 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         for _ in 0..<3 {
             let asked = list.mark
             guard let read = try await ask({ try await $0.inbox() }) else { return }
+            let snoozed = await readMarked(.snoozed), done = await readMarked(.done)
+            if snoozed.stopped || done.stopped { return }
             var next = list
             guard next.adopt(read, askedAt: asked) else { continue }
+            next.adoptMarked(snoozed: snoozed.read, done: done.read)
             listAt = now()
-            if next != list { list = next }
+            if next != list || next.keepsMarks != list.keepsMarks { list = next }
             return
         }
         listAt = .distantPast
+    }
+
+    /// One of the marked lists; `read` is nil from an older machine or a failure, `stopped` when Luna stopped or forgot meanwhile.
+    private func readMarked(_ state: InboxState) async -> (read: MachineInbox?, stopped: Bool) {
+        do {
+            guard let read = try await ask({ try await $0.inbox(state: state) }) else { return (nil, true) }
+            return (read, false)
+        } catch is CancellationError { return (nil, true) } catch { return (nil, false) }
     }
 
     private func readDigest() async throws {
@@ -169,7 +221,9 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         guard case .changed(let change) = message else { return }
         switch change.area {
         case .inbox: reread()
-        case .notices: hearNotices()
+        case .notices:
+            hearNotices()
+            readFeedAgain()
         case .settings where change.settingsArea == MachineSettingsArea.Name.inbox.rawValue: Task { try? await readArea() }
         default: break
         }
@@ -182,6 +236,39 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
                 try await me.readDigest()
             } catch { me.listAt = .distantPast }
         }
+    }
+
+    // MARK: The feed
+
+    private func readFeedAgain() {
+        again(\.readsFeed) { me in try? await me.readFeed() }
+    }
+
+    /// The last 7 days of notices, newest first. A 4xx is an older machine: no feed.
+    private func readFeed() async throws {
+        let since = now().addingTimeInterval(-Double(Self.feedDays) * 86_400)
+        var found: [MachineNotice] = []
+        do {
+            var page = try await ask({ try await $0.notices(since: since) })
+            for _ in 0..<Self.feedPages {
+                guard let read = page else { return }
+                found += read.items
+                guard read.items.count >= Self.noticePage, let last = read.items.last, let at = last.at else { break }
+                let cursor = NoticeLedger.Cursor(at: at, id: last.id)
+                page = try await ask({ try await $0.notices(after: cursor) })
+            }
+        } catch let error as MachineError where error.isRefusal {
+            if keepsFeed { keepsFeed = false }
+            if !feed.isEmpty { feed = [] }
+            return
+        }
+        var seen = Set<String>()
+        let newest = found.filter { seen.insert($0.id).inserted }.sorted {
+            let a = MachineDate.read($0.at) ?? .distantPast, b = MachineDate.read($1.at) ?? .distantPast
+            return a != b ? a > b : $0.id > $1.id
+        }.prefix(Self.feedKept)
+        if feed != Array(newest) { feed = Array(newest) }
+        if !keepsFeed { keepsFeed = true }
     }
 
     private func again(_ which: ReferenceWritableKeyPath<MachineInboxDomain, Again>, _ work: @escaping @MainActor (MachineInboxDomain) async -> Void) {
@@ -211,6 +298,8 @@ final class MachineInboxDomain: MachineDomainStore<MachineInbox.Item>, InboxMach
         super.forget()
         if list != InboxBook() { list = InboxBook() }
         if digest != nil { digest = nil }
+        if !feed.isEmpty { feed = [] }
+        if keepsFeed { keepsFeed = false }
         if kept != nil { kept = nil }
         digestAsked = nil
         listAt = .distantPast

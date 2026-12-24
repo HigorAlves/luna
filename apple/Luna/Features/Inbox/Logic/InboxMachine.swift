@@ -27,6 +27,37 @@ protocol InboxMachineSource: AnyObject {
     func approveAll(_ gates: InboxApproveAll) async throws -> [InboxApproved.Result]
     func digestSeen() async -> String?
     func refresh()
+
+    /// The Harness can't be reached: nothing of it is shown or counted.
+    var isDown: Bool { get }
+    /// What a person snoozed that still stands (`GET /inbox?state=snoozed`), soonest to wake first.
+    var snoozed: [MachineInbox.Item] { get }
+    /// What a person marked done that still stands (`GET /inbox?state=done`), newest first.
+    var done: [MachineInbox.Item] { get }
+    /// The machine answered `?state=`.
+    var keepsMarks: Bool { get }
+    /// The notices of the last 7 days, newest first, 200 at most, with their words.
+    var feed: [MachineNotice] { get }
+    /// The machine answered `GET /notices?since=`.
+    var keepsFeed: Bool { get }
+    /// Where the person last looked: the digest's `since`.
+    var feedSeenAt: Date? { get }
+    /// Moves the seen mark to `at` (`POST /digest/seen`), then reads the digest; nil when it went through.
+    func seenUpTo(_ at: Date) async -> String?
+    /// `POST /inbox/{key}/act`: the page a login opens, or why not.
+    func act(_ key: String, _ hint: InboxHint, episode: String) async -> (url: URL?, why: String?)
+}
+
+extension InboxMachineSource {
+    var isDown: Bool { false }
+    var snoozed: [MachineInbox.Item] { [] }
+    var done: [MachineInbox.Item] { [] }
+    var keepsMarks: Bool { false }
+    var feed: [MachineNotice] { [] }
+    var keepsFeed: Bool { false }
+    var feedSeenAt: Date? { nil }
+    func seenUpTo(_ at: Date) async -> String? { InboxMachine.notTheHarness }
+    func act(_ key: String, _ hint: InboxHint, episode: String) async -> (url: URL?, why: String?) { (nil, InboxMachine.notTheHarness) }
 }
 
 @MainActor
@@ -72,12 +103,45 @@ final class InboxMachine {
         if self.source !== source { self.source = source; results = []; lastDone = nil }
     }
 
-    /// What waits, of what the machine reads; nil while the machine has no say here.
+    nonisolated static let notTheHarness = "The Inbox isn't the Harness's."
+
+    /// What waits, of what the machine reads; nil while the machine has no say here. Empty while the Harness is down.
     var items: [MachineInbox.Item]? {
         guard let source else { return nil }
+        if source.isDown { return [] }
         let reads = self.reads
         return source.items.filter { reads.has($0.kind) }
     }
+
+    /// The Harness is on and can't be reached.
+    var isDown: Bool { source?.isDown == true }
+
+    /// What a person snoozed, of what the machine reads, soonest to wake first.
+    var snoozed: [MachineInbox.Item] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.snoozed.filter { reads.has($0.kind) }
+    }
+
+    /// What a person marked done, of what the machine reads, newest first.
+    var done: [MachineInbox.Item] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.done.filter { reads.has($0.kind) }
+    }
+
+    /// False from an older machine: Snoozed and Done are then empty for want of a list, not because nothing is marked.
+    var keepsMarks: Bool { source?.keepsMarks == true }
+
+    /// What changed in the last 7 days, newest first, of what the machine reads.
+    var feed: [MachineNotice] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.feed.filter { reads.has($0) }
+    }
+
+    var keepsFeed: Bool { source?.keepsFeed == true }
+    var feedSeenAt: Date? { source?.feedSeenAt }
 
     /// Whether the machine has told it makes no notices: what Luna reads of it is then said as before.
     var makesNoNotices: Bool { source?.makesNotices == false }
@@ -100,6 +164,12 @@ final class InboxMachine {
     @discardableResult
     func digestSeen() async -> String? { await source?.digestSeen() }
 
+    /// Everything up to `at` was looked at; nil when it went through, else why not.
+    func seenUpTo(_ at: Date) async -> String? {
+        guard let source else { return Self.notTheHarness }
+        return await source.seenUpTo(at)
+    }
+
     nonisolated static let awayHead = "While you were away: "
     /// Home's card has half the room: the line without its head.
     nonisolated static func short(_ line: String) -> String { line.hasPrefix(awayHead) ? String(line.dropFirst(awayHead.count)) : line }
@@ -108,9 +178,23 @@ final class InboxMachine {
 
     /// Nil when it went through, else why not.
     func mark(_ key: String, _ mark: InboxMark) async -> String? {
-        guard let source else { return "The Inbox isn't the Harness's." }
+        guard let source else { return Self.notTheHarness }
         if let why = source.refusal { return why }
         return await source.mark(key, mark, rev: nil)
+    }
+
+    /// A mark on an item that is not listed now (a snoozed or a done one): made on its own rev.
+    func mark(_ item: MachineInbox.Item, _ mark: InboxMark) async -> String? {
+        guard let source else { return Self.notTheHarness }
+        if let why = source.refusal { return why }
+        return await source.mark(item.key, mark, rev: item.rev)
+    }
+
+    /// Runs the item's hint; the page a login opens, or why not.
+    func act(_ item: MachineInbox.Item, _ hint: InboxHint) async -> (url: URL?, why: String?) {
+        guard let source else { return (nil, Self.notTheHarness) }
+        if let why = source.refusal { return (nil, why) }
+        return await source.act(item.key, hint, episode: item.episode ?? "")
     }
 
     struct Done: Identifiable, Equatable {
@@ -173,190 +257,9 @@ final class InboxMachine {
     func show(_ results: [Result]) { self.results = results }
 }
 
-// MARK: - The window's rules, pure
+// MARK: - Where an item is acted on, pure
 
 extension InboxMachine {
-    /// The source chips of the window's Inbox, one stream narrowed to where an item comes from.
-    enum Source: String, CaseIterable, Sendable {
-        case all, tickets, pulls, setup
-
-        var label: String {
-            switch self {
-            case .all: "All"
-            case .tickets: "Tickets"
-            case .pulls: "PRs"
-            case .setup: "Setup"
-            }
-        }
-
-        var symbol: String? {
-            switch self {
-            case .all: nil
-            case .tickets: "checkmark.seal"
-            case .pulls: "arrow.triangle.pull"
-            case .setup: "slider.horizontal.3"
-            }
-        }
-
-        var emptyLine: String {
-            switch self {
-            case .all: "Nothing needs you."
-            case .tickets: "No ticket waits on you."
-            case .pulls: "No pull request waits on you."
-            case .setup: "Nothing waits on a setup."
-            }
-        }
-    }
-
-    /// What you will do with a row: it asks you now, or it waits on something else.
-    enum Lane: Sendable { case needsYou, waiting }
-
-    /// A stream's group, headed by its lane.
-    struct Group: Identifiable, Equatable {
-        let lane: Lane
-        let rows: [Row]
-        var id: String { lane == .needsYou ? "needs" : "waiting" }
-        var title: String { lane == .needsYou ? "Needs you" : "Waiting" }
-    }
-
-    /// A row: what this Mac holds for you, or what the machine says waits.
-    enum Row: Identifiable, Equatable {
-        case local(Inbox.Item)
-        case machine(MachineInbox.Item)
-
-        var id: String {
-            switch self {
-            case .local(let item): item.id
-            case .machine(let item): item.id
-            }
-        }
-
-        var task: UUID? {
-            switch self {
-            case .local(let item): item.taskId
-            case .machine(let item): item.taskId.flatMap(UUID.init(uuidString:))
-            }
-        }
-
-        var since: Date {
-            switch self {
-            case .local(let item): item.since
-            case .machine(let item): item.since ?? .distantPast
-            }
-        }
-
-        var item: MachineInbox.Item? { if case .machine(let item) = self { item } else { nil } }
-
-        /// A held request is answered: it is under Review.
-        var split: MachineInbox.Split {
-            switch self {
-            case .local: .review
-            case .machine(let item): item.split
-            }
-        }
-
-        /// Where it comes from: a held request or a ticket's gate is a ticket; a pull request; the rest is a setup.
-        var source: Source {
-            switch self {
-            case .local: .tickets
-            case .machine(let item):
-                switch item.kind {
-                case .ticket: .tickets
-                case .pr: .pulls
-                case .budget, .jira, .ticketDraft, .complianceDraft, .base, .mcp, .unknown: .setup
-                }
-            }
-        }
-
-        /// A run gone quiet waits on something else; everything else asks you.
-        var lane: Lane { split == .stale ? .waiting : .needsYou }
-
-        /// Past its time, as the machine says.
-        var overdue: Bool { item?.overdue == true }
-
-        /// P0 first; none last.
-        var priority: Int { item?.priority.flatMap(InboxSay.priority)?.rank ?? 9 }
-    }
-
-    /// Held requests and the machine's items.
-    nonisolated static func rows(asks: [Inbox.Item], items: [MachineInbox.Item]) -> [Row] {
-        asks.map(Row.local) + items.map(Row.machine)
-    }
-
-    /// The stream for a chip: what asks you first, late and pressing on top (overdue, then P0 to P3, then oldest), then what waits.
-    nonisolated static func stream(_ rows: [Row], source: Source) -> [Group] {
-        let held = rows.filter { source == .all || $0.source == source }
-        func ordered(_ lane: Lane) -> [Row] {
-            held.filter { $0.lane == lane }.sorted {
-                if $0.overdue != $1.overdue { return $0.overdue }
-                if $0.priority != $1.priority { return $0.priority < $1.priority }
-                return $0.since < $1.since
-            }
-        }
-        return [Lane.needsYou, .waiting].compactMap { lane in
-            let rows = ordered(lane)
-            return rows.isEmpty ? nil : Group(lane: lane, rows: rows)
-        }
-    }
-
-    /// The chips: All with the one count (the sum of the others), then the machine's sources.
-    nonisolated static func chips(_ rows: [Row]) -> [Inbox.Tab] {
-        let sources = Source.allCases.filter { $0 != .all }.map { source in
-            Inbox.Tab(id: source.rawValue, label: source.label, symbol: source.symbol, count: rows.filter { $0.source == source }.count)
-        }
-        let all = sources.reduce(0) { $0 + $1.count }
-        return [Inbox.Tab(id: Source.all.rawValue, label: Source.all.label, count: all)] + sources.filter { $0.count > 0 || $0.id == Source.tickets.rawValue }
-    }
-
-    /// The chip shown for a kept one: an old tab's name is All.
-    nonisolated static func chip(_ kept: String) -> String {
-        Source(rawValue: kept) != nil ? kept : Source.all.rawValue
-    }
-
-    /// The tab `by` away, round the end.
-    nonisolated static func step(_ ids: [String], from id: String, _ by: Int) -> String {
-        guard !ids.isEmpty, let i = ids.firstIndex(of: id) else { return ids.first ?? id }
-        return ids[((i + by) % ids.count + ids.count) % ids.count]
-    }
-
-    /// The row a step away, held at the ends; the first when none is picked.
-    nonisolated static func walk(_ ids: [String], from id: String?, _ by: Int) -> String? {
-        guard let id, let i = ids.firstIndex(of: id) else { return by > 0 ? ids.first : ids.last }
-        return ids[min(max(0, i + by), ids.count - 1)]
-    }
-
-    /// A person's word for a split, the row's pill.
-    nonisolated static func pill(_ split: MachineInbox.Split) -> String {
-        switch split {
-        case .approve: "Approve"
-        case .review: "Review"
-        case .failed: "Failed"
-        case .stale: "Stale"
-        case .pr: "PR"
-        case .machine: "Harness"
-        case .unknown: "Waits"
-        }
-    }
-
-    nonisolated static func symbol(_ item: MachineInbox.Item) -> String {
-        switch item.kind {
-        case .ticket:
-            switch item.split {
-            case .approve: "checkmark.seal"
-            case .failed: "exclamationmark.triangle"
-            case .stale: "hourglass"
-            default: "questionmark.circle"
-            }
-        case .pr: "arrow.triangle.pull"
-        case .ticketDraft, .complianceDraft: "doc.text"
-        case .base: "shippingbox.circle"
-        case .budget: "dollarsign.circle"
-        case .jira: "link"
-        case .mcp: "key"
-        case .unknown: "tray"
-        }
-    }
-
     /// Where `o`, ↩ and Open take an item.
     enum Place: Equatable, Sendable {
         case ticket(UUID)
@@ -368,7 +271,10 @@ extension InboxMachine {
 
     nonisolated static func place(_ item: MachineInbox.Item) -> Place {
         switch item.kind {
-        case .pr: return pullURL(item.key).map(Place.pull) ?? .nowhere
+        case .pr:
+            // GitHub Enterprise opens on its own host.
+            if let url = item.ref?.url.flatMap(URL.init(string:)), url.scheme == "https", url.host() != nil { return .pull(url) }
+            return pullURL(item.key).map(Place.pull) ?? .nowhere
         case .ticketDraft: return .machine(.tickets)
         case .complianceDraft: return .machine(.compliance)
         case .base: return .machine(.repos)
@@ -425,118 +331,6 @@ extension InboxMachine {
 extension Inbox {
     /// What this Mac holds for you on the machine's board: a held request, or a session of its that waits.
     nonisolated static func asks(board: Board, facts: Facts, now: Date = Date()) -> [Item] {
-        sorted(board.tasks.filter { !$0.isDone }.compactMap { item(for: $0, board: board, facts: facts, now: now) }.filter { $0.split == .answer }, board: board)
-    }
-}
-
-// MARK: - The pane's layers
-
-extension InboxMachine {
-    /// What the Inbox's pane says of a row, as the Inbox Wide Pane Study's five layers: the eyebrow and status line (the decision), one
-    /// sentence per verb (what happens if you act), and the few facts that matter. Pure, derived in the app from the kind, the split,
-    /// the ticket and the pull request Luna already has; a line nothing supports is left out, never made up.
-    /// Derived (the machine sends no text for them): every consequence, the eyebrow and the setup facts. Real: the status's wait, the
-    /// ticket's risk, size, estimate, criteria and project, the pull request's checks, review and merge state.
-    struct Layers: Equatable {
-        struct Consequence: Equatable { let verb: String; let text: String }
-        struct Fact: Equatable {
-            enum Tone: Equatable { case plain, good, warn, bad }
-            let label: String
-            let value: String
-            var tone = Tone.plain
-        }
-        var eyebrow: String
-        var status: String
-        var consequences: [Consequence] = []
-        var facts: [Fact] = []
-    }
-
-    nonisolated static func layers(_ row: Row, ticket: MachineTicket?, pull: GitPull?, project: String?, now: Date) -> Layers {
-        let waited = row.since == .distantPast ? nil : Inbox.span(max(0, now.timeIntervalSince(row.since)))
-        var facts: [Layers.Fact] = []
-        if let waited { facts.append(.init(label: "Waiting", value: waited, tone: row.overdue ? .bad : .plain)) }
-        if let project { facts.append(.init(label: "Project", value: project)) }
-        let put = Layers.Consequence(verb: "Snooze", text: "Hides it until the time you pick; it comes back earlier if it becomes something else.")
-        let done = Layers.Consequence(verb: "Done", text: "Takes it off this list until it becomes something else. Nothing is answered.")
-        switch row {
-        case .local(let item):
-            let asks = item.approval != nil ? "A tool is waiting for your yes" : item.question != nil ? "A session asked you a question" : "A session waits on you"
-            var out = Layers(eyebrow: item.approval != nil ? "Permission" : item.question != nil ? "Question" : "Asks you", status: "\(asks)" + (waited.map { " · \($0)" } ?? ""), facts: facts)
-            out.facts.insert(.init(label: "Ticket", value: item.ticket), at: 0)
-            if item.approval != nil {
-                out.consequences = [.init(verb: "Allow", text: "The session runs it now."), .init(verb: "Deny", text: "The session is told no and goes on without it.")]
-            } else if item.question != nil {
-                out.consequences = [.init(verb: "Answer", text: "Your answer goes to the session, which carries on with it.")]
-            }
-            return out
-        case .machine(let item):
-            let off = item.actions.filter { !$0.allowed }
-            let offLine = off.compactMap { a in a.reason.map { "\(a.id.replacingOccurrences(of: "_", with: " ").sentence) is off: \($0)" } }.joined(separator: " ")
-            var out = Layers(eyebrow: "", status: "", facts: facts)
-            let snoozeDone = off.contains { $0.id == "done" || $0.id == "snooze" } ? [] : [put, done]
-            switch item.kind {
-            case .ticket, .budget, .jira, .unknown:
-                let state = ticket?.state ?? ""
-                if let r = ticket?.card.record {
-                    if let risk = r.risk { out.facts.append(.init(label: "Risk", value: risk.sentence, tone: risk == "high" ? .bad : risk == "medium" ? .warn : .good)) }
-                    out.facts.append(.init(label: "Size", value: r.size.uppercased()))
-                }
-                if let m = ticket?.plan.estimateMinutes { out.facts.append(.init(label: "Estimate", value: BoardLogic.duration(minutes: m))) }
-                if let t = ticket, t.criteriaTotal > 0 { out.facts.append(.init(label: "Criteria", value: "\(t.criteriaDone) of \(t.criteriaTotal)")) }
-                switch item.split {
-                case .approve:
-                    let approval = ReviewWords.approval(ticket)
-                    out.eyebrow = ticket.map(TicketWords.approvalEyebrow) ?? "Plan approval"
-                    out.status = "Waiting on you" + (waited.map { " · \($0)" } ?? "")
-                    out.consequences = [.init(verb: approval.verb, text: approval.text),
-                                        .init(verb: "Send back…", text: "The Harness revises it with your note, and asks again.")]
-                case .failed:
-                    out.eyebrow = "Run gave up"
-                    out.status = "Stopped and waiting on you" + (waited.map { " · \($0)" } ?? "")
-                    out.consequences = [.init(verb: "Retry…", text: "Starts the run again from where it stopped; the Harness asks again if it fails.")]
-                case .stale:
-                    out.eyebrow = "Gone quiet"
-                    out.status = "Nothing heard from it" + (waited.map { " · \($0)" } ?? "")
-                    out.consequences = [.init(verb: "Open", text: "Opens the ticket to see where it stands.")]
-                case .review:
-                    out.eyebrow = "Question"
-                    out.status = "Waiting on your answer" + (waited.map { " · \($0)" } ?? "")
-                    out.consequences = [.init(verb: "Answer", text: "Your answers go to the Harness, which carries on with them.")]
-                default:
-                    out.eyebrow = item.kind == .budget ? "Budget spent" : item.kind == .jira ? "Jira" : "Waits on you"
-                    out.status = "Waiting on you" + (waited.map { " · \($0)" } ?? "")
-                    if item.kind == .budget { out.consequences = [.init(verb: "Raise…", text: "Held work on the ticket starts again under the limit you set.")] }
-                }
-                if item.kind != .budget { out.consequences.append(.init(verb: "Open", text: "Opens the ticket page.")) }
-                out.consequences += snoozeDone
-            case .pr:
-                if let p = pull {
-                    out.eyebrow = p.split.label
-                    let checks = GitInbox.checksCard(p.checks)
-                    out.facts = [.init(label: "Checks", value: [checks.title, checks.tally].compactMap { $0 }.joined(separator: " · "),
-                                       tone: p.checks.state == .failure ? .bad : p.checks.state == .success ? .good : .plain),
-                                 .init(label: "Review", value: GitInbox.reviewCard(p).title, tone: p.pr.review == .changesRequested ? .warn : p.pr.review == .approved ? .good : .plain),
-                                 .init(label: "Merge", value: GitInbox.mergeCard(p).title)] + out.facts
-                } else {
-                    out.eyebrow = "Pull request"
-                }
-                out.status = item.why + (waited.map { " · \($0)" } ?? "")
-                out.consequences = [.init(verb: "Open in Git", text: "Opens the pull request in Git, where its threads, checks and the merge are acted on.")] + snoozeDone
-            case .ticketDraft, .complianceDraft:
-                out.eyebrow = "Draft waiting"
-                out.status = "Nothing leaves before you approve" + (waited.map { " · \($0)" } ?? "")
-                out.consequences = [.init(verb: "Read it", text: "Opens the draft in Harness mode, where you approve, edit or ignore it.")] + snoozeDone
-            case .base:
-                out.eyebrow = "Image approval"
-                out.status = item.why
-                out.consequences = [.init(verb: "Open Repos", text: "Opens the repository, where its image is approved. Until then builds run on the Harness's own image.")] + snoozeDone
-            case .mcp:
-                out.eyebrow = "Sign-in needed"
-                out.status = item.why + (waited.map { " · \($0)" } ?? "")
-                out.consequences = [.init(verb: "Settings", text: "Opens the Harness's settings, where you sign in. Sessions that use \(item.title) can't call it until you do.")] + snoozeDone
-            }
-            if !offLine.isEmpty { out.consequences.append(.init(verb: "Why not", text: offLine)) }
-            return out
-        }
+        sorted(board.tasks.filter { !$0.isDone }.compactMap { item(for: $0, board: board, facts: facts, now: now) }, board: board)
     }
 }
