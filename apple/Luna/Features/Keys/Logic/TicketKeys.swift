@@ -24,6 +24,8 @@ struct TicketKeyFacts: Equatable, Sendable {
     var blockedHere: String?
     /// How many tickets are marked: X, d, w and a act on them.
     var marked = 0
+    /// The window's Inbox: its u and A are the x menu's there (`InboxListKeys`).
+    var inInbox = false
 
     /// An action of the machine's, as a key: on, or off with its reason.
     func action(_ id: String, or missing: String) -> KeyAvailability {
@@ -86,14 +88,16 @@ enum TicketGateKeys: KeySurface {
         .init(.rewatch, "r", "look at the pull request again", .gate, weight: 85, symbol: "arrow.clockwise") { $0.at(["pr_watch"], "rewatch", or: "not watching") },
         .init(.reject, "N", "reject, with a comment", .gate, weight: 80, risk: .destructive, symbol: "xmark.seal") { $0.action("reject", or: "only a plan or a release is rejected") },
         .init(.excuse, "u", "approve, excusing criteria", .gate, weight: 75, risk: .confirm, symbol: "checklist.unchecked") { f in
-            guard !f.onBoard else { return .hidden }
+            guard !f.onBoard, !f.inInbox else { return .hidden }
             return f.needs(f.state(["awaiting_approval"]) && f.gaps > 0, or: f.state(["awaiting_approval"]) ? "every criterion has a scenario" : "not at the plan's gate")
         },
         .init(.openExcuse, "u", "open to excuse criteria", .gate, weight: 75, symbol: "checklist.unchecked") { f in
             guard f.onBoard else { return .hidden }
             return f.needs(f.state(["awaiting_approval"]), or: "not at the plan's gate")
         },
-        .init(.skipRules, "A", "approve, skip the rules", .gate, weight: 40, risk: .confirm, symbol: "brain") { $0.needs($0.state(["reviewing_memory"]), or: "no memory review waiting") },
+        .init(.skipRules, "A", "approve, skip the rules", .gate, weight: 40, risk: .confirm, symbol: "brain") { f in
+            f.inInbox ? .hidden : f.needs(f.state(["reviewing_memory"]), or: "no memory review waiting")
+        },
         .init(.record, "T", "correct the triage record", .gate, weight: 45, risk: .confirm, symbol: "pencil.line") { f in
             f.needs(f.hasRecord && f.state(["awaiting_answers", "awaiting_approval"]), or: f.hasRecord ? "corrected at the questions or the plan" : "triage wrote no record yet")
         },
