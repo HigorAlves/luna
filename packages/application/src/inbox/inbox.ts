@@ -1,10 +1,11 @@
 // The inbox as it runs: it reads what others keep (the board, the PR poller, the drafts, the images, the MCP logins), on what the bus says and
 // by the minute, lays a person's marks over it, and makes the notices. It starts no model and writes to no service. Nothing depends on it.
-import type { ApproveAllResult, Digest, InboxItem, InboxSettings, InboxSplit, InboxView, Notice, PullRequest, Task } from "@hardness/contracts";
+import type { ApproveAllResult, Digest, InboxActed, InboxHint, InboxItem, InboxSettings, InboxSplit, InboxState, InboxView, Notice, PullRequest, Task } from "@hardness/contracts";
 
 import { type ComplianceDraftFacts, type BaseFacts, type InboxEntry, type InboxFacts, type InboxMark, type TicketDraftFacts, type TicketFacts, digestOf, hiddenBy, inboxCounts, inboxItems, noFacts, undated } from "@hardness/domain/inbox";
-import { type InboxSource, type JiraMove, conditionsOf, settle } from "@hardness/domain/inbox";
+import { type EndedTicket, type InboxSource, type JiraMove, type NoticeSubject, conditionsOf, markedBy, noticeWords, settle } from "@hardness/domain/inbox";
 import { TransitionError } from "@hardness/domain/tasks";
+import { type HintTarget, type InboxHints, HintNotAllowedError, hintTarget, runHint } from "./inbox-hints.ts";
 import type { InboxStore, NoticeCursor } from "./inbox-store.ts";
 import { ApproverRequiredError, ConfigRebuildError, CoverageGapsError, NotReleaseOwnerError, OutsideApproverRequiredError, SameApproverError, SplitChangedError, SplitNotValidError, StaleGateError, TaskBusyError, TaskNotFoundError } from "@application/pipeline/pipeline.ts";
 import { Poke } from "@application/ops/poke.ts";
@@ -12,7 +13,7 @@ import { MINUTE_MS, Ticker } from "./ticker.ts";
 
 /** What the inbox reads, each part on its own: one that fails never blanks the others. Null: not read yet (a poller before its first poll). */
 export interface InboxReader {
-  tickets(): Promise<{ tickets: TicketFacts[]; moves: JiraMove[] }>;
+  tickets(): Promise<{ tickets: TicketFacts[]; moves: JiraMove[]; ended?: EndedTicket[] }>;
   /** Changes whenever `tickets()` would answer with other rows, and costs much less. What is no row (an event, a clock) is not in it. */
   ticketsSignature(): Promise<string>;
   prs(): Promise<PullRequest[] | null>;
@@ -38,6 +39,9 @@ export interface InboxDeps {
   /** Approves the open gate if it is that one. */
   decide(taskId: string, gate: string): Promise<void>;
   settings?: () => Promise<InboxSettings>;
+  hints?: InboxHints;
+  /** What the notices are about, by `${entity}:${id}`, for their words; absent: notices carry no words. */
+  noticeSubjects?(refs: ReadonlyArray<Notice["ref"]>): Promise<Map<string, NoticeSubject>>;
   now?: () => Date;
   pokeMs?: number;
   everyMs?: number;
@@ -57,6 +61,17 @@ export class StaleInboxRevError extends Error {
     this.name = "StaleInboxRevError";
   }
 }
+
+/** 409 `stale_item`: the item moved past the episode the person saw. Nothing was sent. */
+export class StaleInboxItemError extends Error {
+  constructor(readonly current: InboxItem) {
+    super(`the item moved on: it stands at ${current.episode ?? "another episode"} now`);
+    this.name = "StaleInboxItemError";
+  }
+}
+
+/** Which source holds what a hint changes. */
+const HINT_SOURCE: Readonly<Record<HintTarget["kind"], InboxSource>> = { ticket_draft: "drafts", compliance_draft: "drafts", base: "bases", mcp: "mcp" };
 
 const SOURCES: readonly InboxSource[] = ["tickets", "prs", "drafts", "bases", "mcp"];
 
@@ -91,6 +106,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 export class Inbox {
   private facts: InboxFacts = noFacts();
   private moves: JiraMove[] = [];
+  private ended: EndedTicket[] = [];
   private signature: string | null = null;
   private readonly ready: Record<InboxSource, boolean> = { tickets: false, prs: false, drafts: false, bases: false, mcp: false };
   private readonly failing = new Set<InboxSource>();
@@ -143,12 +159,29 @@ export class Inbox {
     if (this.entries.some((e) => e.key === `task:${taskId}` && e.split === "stale")) this.pokes.poke("nothing");
   }
 
-  async view(split?: InboxSplit): Promise<InboxView> {
+  /** `state` absent or `needs`: what waits. `snoozed`: soonest to wake first. `done`: newest first. `counts` stay the needs list's. */
+  async view(split?: InboxSplit, state: InboxState = "needs"): Promise<InboxView> {
     // The cursor is read first: a change after it is a message the client gets.
     const seq = await this.deps.lastSeq();
     await this.current();
-    const items = await this.items();
-    return { items: split === undefined ? items : items.filter((item) => item.split === split), counts: inboxCounts(items), seq };
+    const needs = await this.items();
+    const listed = state === "needs" ? needs : await this.marked(state);
+    return { items: split === undefined ? listed : listed.filter((item) => item.split === split), counts: inboxCounts(needs), seq, state };
+  }
+
+  /** Runs a hint on an item that is not a ticket's. The item is found whatever its marks are. */
+  async act(key: string, action: InboxHint, episode: string): Promise<InboxActed> {
+    await this.current();
+    const entry = this.entries.find((e) => e.key === key);
+    if (!entry) throw new NoInboxItemError(key);
+    if (entry.episode !== episode) throw new StaleInboxItemError(itemOf(entry, (await this.deps.store.marks()).get(key)));
+    const target = hintTarget(key, this.facts);
+    if (!target) throw new HintNotAllowedError(`${entry.kind} has no ${action} action`);
+    const { url } = await runHint(this.deps.hints ?? {}, target, action);
+    this.pokes.poke(HINT_SOURCE[target.kind]);
+    await this.current();
+    const after = this.entries.find((e) => e.key === key);
+    return { item: after ? itemOf(after, (await this.deps.store.marks()).get(key)) : null, url };
   }
 
   async patch(key: string, change: { snoozedUntil?: string | null | undefined; done?: boolean | undefined; seen?: boolean | undefined }, ifRev: number): Promise<InboxItem> {
@@ -209,8 +242,16 @@ export class Inbox {
     await this.deps.store.digestSeen(at > now ? now : at);
   }
 
-  notices(after: NoticeCursor | null, limit: number): Promise<Notice[]> {
-    return this.deps.store.notices(after, limit);
+  async notices(after: NoticeCursor | null, limit: number): Promise<Notice[]> {
+    const notices = await this.deps.store.notices(after, limit);
+    const { noticeSubjects } = this.deps;
+    if (!noticeSubjects || notices.length === 0) return notices;
+    const subjects = await noticeSubjects(notices.map((n) => n.ref));
+    return notices.map((n) => {
+      const subject = subjects.get(`${n.ref.entity}:${n.ref.id}`);
+      const words = subject ? noticeWords(n.kind, subject) : null;
+      return { ...n, title: words?.title ?? null, key: words?.key ?? null, line: words?.line ?? null, tone: words?.tone ?? null, actor: words?.actor ?? null };
+    });
   }
 
   async noticesSeen(ids: readonly string[]): Promise<void> {
@@ -250,7 +291,7 @@ export class Inbox {
       }
     };
     await Promise.all([
-      take("tickets", () => reader.tickets(), ({ tickets, moves }) => ((this.facts.tickets = tickets), (this.moves = moves), (this.signature = signature))),
+      take("tickets", () => reader.tickets(), ({ tickets, moves, ended = [] }) => ((this.facts.tickets = tickets), (this.moves = moves), (this.ended = ended), (this.signature = signature))),
       take("prs", () => reader.prs(), (prs) => (this.facts.prs = prs)),
       take("drafts", () => reader.drafts(), ({ ticketDrafts, complianceDrafts }) => Object.assign(this.facts, { ticketDrafts, complianceDrafts })),
       take("bases", () => reader.bases(), (bases) => (this.facts.bases = bases)),
@@ -276,7 +317,7 @@ export class Inbox {
     // A source that was never read before, on this database, starts from what it holds.
     const known = await this.deps.store.baseline();
     const first = SOURCES.filter((source) => this.ready[source] && !known.has(source));
-    const settled = settle(open, conditionsOf(this.facts, { now, moves: this.moves }), { ready: this.ready, now, muted, silent: new Set(first) });
+    const settled = settle(open, conditionsOf(this.facts, { now, moves: this.moves, ended: this.ended }), { ready: this.ready, now, muted, silent: new Set(first) });
     if (!this.running) return this.deps.store.settle({ entered: settled.entered.filter((e) => seen(e.id)), left: settled.left.filter(seen), notices: [], at: now });
     return this.deps.store.settle({ ...settled, at: now, baseline: first });
   }
@@ -285,6 +326,15 @@ export class Inbox {
     const marks = await this.deps.store.marks();
     const now = this.now();
     return this.entries.filter((entry) => !hiddenBy(marks.get(entry.key), entry.episode, now)).map((entry) => itemOf(entry, marks.get(entry.key)));
+  }
+
+  /** The entries a person marked, as items: snoozed ones soonest to wake first, done ones newest first. */
+  private async marked(state: "snoozed" | "done"): Promise<InboxItem[]> {
+    const marks = await this.deps.store.marks();
+    const now = this.now();
+    const at = (item: InboxItem) => Date.parse((state === "done" ? item.doneAt : item.snoozedUntil) ?? "");
+    const items = this.entries.filter((entry) => markedBy(marks.get(entry.key), entry.episode, now) === state).map((entry) => itemOf(entry, marks.get(entry.key)));
+    return items.sort((a, b) => (state === "done" ? at(b) - at(a) : at(a) - at(b)));
   }
 
   /** Tells the clients when the list is not the one they were last told of. */
@@ -305,5 +355,5 @@ export class Inbox {
 function itemOf({ episode, ...entry }: InboxEntry, mark: InboxMark | undefined): InboxItem {
   const holds = mark?.episode === episode ? mark : null;
   const iso = (at: Date | null | undefined) => at?.toISOString() ?? null;
-  return { ...entry, rev: mark?.rev ?? 0, seenAt: iso(holds?.seenAt), snoozedUntil: iso(holds?.snoozedUntil), doneAt: iso(holds?.doneAt) };
+  return { ...entry, episode, rev: mark?.rev ?? 0, seenAt: iso(holds?.seenAt), snoozedUntil: iso(holds?.snoozedUntil), doneAt: iso(holds?.doneAt) };
 }
