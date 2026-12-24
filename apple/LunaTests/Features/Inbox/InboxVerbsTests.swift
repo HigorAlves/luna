@@ -130,9 +130,10 @@ struct InboxVerbsTests {
         #expect(lines[1].does == "back to Plan, with your note")
     }
 
-    @Test func aProposalCountsItsTickets() {
+    /// Its tickets are made only on its own card, so the Inbox reads it or ignores it.
+    @Test func aProposalIsReadOrIgnored() {
         let lines = InboxVerbs.lines(local(.proposal), InboxVerbFacts(proposalCount: 3))
-        #expect(lines.map(\.title) == ["Read", "Create 3", "Ignore…"])
+        #expect(lines.map(\.title) == ["Read", "Ignore…"])
     }
 
     @Test func aPullRequestsAgentsShowOnlyWhenNothingStandsInTheWay() {

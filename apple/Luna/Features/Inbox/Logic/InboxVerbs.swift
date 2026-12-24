@@ -15,7 +15,7 @@ enum InboxVerb: String, CaseIterable, Sendable {
     // A pull request.
     case reviewInGit, handToHarness, fixCI
     // What a session proposes, and the machine's drafts, images and logins.
-    case readProposal, createProposal, ignoreProposal, readDraft, approveDraft, ignoreDraft, approveImage, logIn
+    case readProposal, ignoreProposal, readDraft, approveDraft, ignoreDraft, approveImage, logIn
     // Marks: the store's.
     case snooze, done, wake, undo
     case open
@@ -49,7 +49,6 @@ enum InboxVerb: String, CaseIterable, Sendable {
         case .handToHarness: "Hand to the Harness"
         case .fixCI: "Fix CI"
         case .readProposal, .readDraft: "Read"
-        case .createProposal: "Create"
         case .ignoreProposal, .ignoreDraft: "Ignore…"
         case .approveDraft, .approveImage: "Approve…"
         case .logIn: "Log in"
@@ -211,7 +210,7 @@ enum InboxVerbs {
             return out
         case .ship: return [.ship, .sendBack]
         case .answers: return [.answerQuestions, .openTicket]
-        case .proposal: return [.readProposal, .createProposal, .ignoreProposal]
+        case .proposal: return [.readProposal, .ignoreProposal]
         case .draft: return [.readDraft, .approveDraft, .ignoreDraft]
         case .failed: return [.retry, .sendBack, .archive]
         case .pr: return [.reviewInGit] + (agentVerb(item, facts).map { [$0] } ?? [])
@@ -256,7 +255,7 @@ enum InboxVerbs {
     private nonisolated static func reachesHarness(_ verb: InboxVerb, _ item: InboxItem) -> Bool {
         switch verb {
         case .answer, .allowOnce, .alwaysAllow, .deny, .openSession, .reply, .stepDone, .notNow, .askWhere, .stopTurn, .keepWaiting,
-             .readProposal, .createProposal, .ignoreProposal, .openRun, .openTicket, .reviewInGit, .open:
+             .readProposal, .ignoreProposal, .openRun, .openTicket, .reviewInGit, .open:
             false
         case .snooze, .done, .wake, .undo:
             item.machine != nil
@@ -266,7 +265,6 @@ enum InboxVerbs {
     }
 
     private nonisolated static func title(_ verb: InboxVerb, _ facts: InboxVerbFacts) -> String {
-        if verb == .createProposal, let n = facts.proposalCount { return "Create \(n)" }
         return verb.title
     }
 
@@ -310,7 +308,6 @@ enum InboxVerbs {
         case .handToHarness: return "it reviews; you read its review first"
         case .fixCI: return "the Harness repairs the red run"
         case .readProposal: return "the card, written whole"
-        case .createProposal: return "Luna makes the tickets in Intake"
         case .ignoreProposal: return "the session is told no"
         case .readDraft: return "the draft, in Harness mode"
         case .approveDraft: return "it is posted where it goes"

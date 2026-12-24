@@ -39,8 +39,7 @@ struct InboxActs {
     func prompt(_ verb: InboxVerb, _ item: InboxItem) -> KeyPrompt? {
         switch verb {
         case .deny: return denyPrompt(item)
-        case .createProposal: return proposalPrompt(item, create: true)
-        case .ignoreProposal: return proposalPrompt(item, create: false)
+        case .ignoreProposal: return ignorePrompt(item)
         case .approveDraft, .ignoreDraft, .approveImage: return hintPrompt(verb, item)
         default:
             guard let gate = verb.gate, let verbs, let ticket = verbs.ticket(item.taskId) else { return nil }
@@ -80,7 +79,7 @@ struct InboxActs {
         case .readProposal:
             guard item.entry?.proposal != nil else { return "That proposal is gone." }
             return request(.openProposal, item)
-        case .createProposal, .ignoreProposal: return "That proposal is gone."
+        case .ignoreProposal: return "That proposal is gone."
         case .readDraft:
             guard let m = item.machine else { return "That draft is gone." }
             InboxMachine.open(m, inbox: machine, nav: nav)
@@ -226,27 +225,15 @@ struct InboxActs {
 
     // MARK: - A proposal
 
-    private func proposalPrompt(_ item: InboxItem, create: Bool) -> KeyPrompt? {
+    /// Ignore asks y first. A proposal's tickets are made only from its own card (a click there), so the Inbox reads it.
+    private func ignorePrompt(_ item: InboxItem) -> KeyPrompt? {
         guard let p = item.entry?.proposal, let card = proposals.book.card(p.id), card.isOpen else { return nil }
-        let proposals = proposals, board = board
+        let proposals = proposals
         let still: @MainActor (Subject) -> Bool = { _ in proposals.book.card(card.id)?.isOpen == true }
         let subject = Subject(id: card.id.uuidString, name: p.title, rev: card.revision)
         let facts = [KeyPrompt.Fact(label: "From", value: p.who), KeyPrompt.Fact(label: "Where", value: p.destination)]
-        if !create {
-            return KeyPrompt(subject, question: "Ignore \(p.title)?", facts: facts + does(.ignoreProposal, item), verb: "Ignore", accepts: .yOnly, stillValid: still) { _, _ in
-                proposals.refuse(card.id)
-            }
-        }
-        let tickets: Bool
-        if case .tickets = card.content.act { tickets = true } else { tickets = false }
-        let count = card.content.keys.count
-        let question = tickets ? "Create \(count) \(count == 1 ? "ticket" : "tickets") in Intake?" : "\(p.title)?"
-        return KeyPrompt(subject, question: question, facts: facts, verb: tickets ? "Create" : "Go ahead", accepts: .yOnly, stillValid: still) { _, _ in
-            Task {
-                // Every row, as the card was drawn; the desk refuses a card that changed.
-                await proposals.accept(card.id, shown: card.content, rows: Set(card.content.keys))
-                if let why = proposals.refusals[card.id] { board.refuse(why) }
-            }
+        return KeyPrompt(subject, question: "Ignore \(p.title)?", facts: facts + does(.ignoreProposal, item), verb: "Ignore", accepts: .yOnly, stillValid: still) { _, _ in
+            proposals.refuse(card.id)
         }
     }
 
