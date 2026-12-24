@@ -261,10 +261,46 @@ final class BoardNavigator {
         WindowOpener.openBoard()
     }
 
+    /// The Inbox asked for on a view, taken once by the window (`takeInboxView`).
+    private(set) var inboxView: InboxView? = nil
+
+    /// The Inbox mode on a view, in front of a task's page or a ritual: from the notch's digest strip, Home's Up next or Harness mode.
+    func showInbox(view: InboxView) {
+        pageTask = nil
+        ritual = nil
+        inboxView = view
+        gitPending = false
+        jiraPending = false
+        machinePending = false
+        inboxPending = true
+        inboxAsks += 1
+        WindowOpener.openBoard()
+    }
+
+    /// The view the Inbox was asked for on, once.
+    func takeInboxView() -> InboxView? {
+        defer { inboxView = nil }
+        return inboxView
+    }
+
+    /// A ticket's full page on the board, with no card picked. The board is asked for as `show(task:)` asks for it.
+    func showPage(_ id: UUID, on section: TicketSection? = nil) {
+        openPage(id, on: section)
+        openTask = nil
+        gitPending = false
+        jiraPending = false
+        machinePending = false
+        inboxPending = false
+        asks += 1
+        WindowOpener.openBoard()
+    }
+
     /// The window's Inbox on the machine's digest.
     func showDigest() {
         showInbox(tab: Inbox.allTab)
         inboxDigest = true
+        // The old page's flag stays until the old page goes.
+        inboxView = .changed
     }
 
     /// The Inbox shows the digest in place of its list.
