@@ -257,12 +257,12 @@ describe("the direction", () => {
   /** The names a file exports with a declaration (`export class X`, `export const X`, `export type X`...). */
   const declaredIn = (key: string) => [...readFileSync(fileOf.get(key)!, "utf8").matchAll(/^export (?:abstract )?(?:declare )?(?:class|function|const|let|type|interface|enum) (\w+)/gm)].map((m) => m[1]!);
   const importsOf = (key: string) => [...readFileSync(fileOf.get(key)!, "utf8").matchAll(/import\s+(?:type\s+)?(?:\{([^}]*)\}|[^;]*?)\s+from "([^"]+)"/g)].map((m) => ({ spec: m[2]!, names: (m[1] ?? "").split(",").map((n) => n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!).filter(Boolean) }));
-  const INBOX = /^(domain\/inbox\/(inbox|inbox-notices|notice-words|index)|application\/inbox\/(inbox|inbox-store|index)|adapters\/persistence\/inbox\/inbox-store|adapters\/http\/routes\/inbox\/inbox\.(routes|openapi)|bootstrap\/areas\/inbox)\.ts$/;
+  const INBOX = /^(domain\/inbox\/(inbox|inbox-notices|notice-words|index)|application\/inbox\/(inbox|inbox-store|inbox-hints|index)|adapters\/persistence\/inbox\/inbox-store|adapters\/http\/routes\/inbox\/inbox\.(routes|openapi)|bootstrap\/areas\/inbox)\.ts$/;
 
   it("the inbox reads others, and nothing but the list of areas depends on it", () => {
-    // The two index.ts files are the feature folders' public API; the other nine are the inbox's own files.
+    // The two index.ts files are the feature folders' public API; the other ten are the inbox's own files.
     const own = files.filter((f) => INBOX.test(f) && !f.endsWith("/index.ts"));
-    expect(own).toHaveLength(9);
+    expect(own).toHaveLength(10);
     // A feature's barrel is its public API: importing it for something else (the SLA clocks, say) is not depending on the inbox, so a barrel counts only for a name the inbox's own files declare.
     const names = new Set(own.flatMap(declaredIn));
     const dependsOnInbox = (f: string) =>
