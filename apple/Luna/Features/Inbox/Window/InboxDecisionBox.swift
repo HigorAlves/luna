@@ -226,13 +226,15 @@ struct InboxDecisionBox: View {
         HStack(spacing: 10) {
             Button { onVerb(line.verb) } label: {
                 HStack(spacing: 6) {
-                    Text(line.title).lineLimit(1)
+                    Text(line.title).lineLimit(1).fixedSize()
                     Spacer(minLength: 4)
                     if let key = line.key { InspectorKeycap(keys: key, onAccent: line.primary) }
                 }
             }
             .buttonStyle(InspectorButtonStyle(tone: line.primary ? .primary : .grey))
-            .frame(width: 148)
+            // The column lines the verbs up; a long verb widens its button rather than being cut.
+            .frame(minWidth: 148)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(line.off != nil)
             Text(line.does).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(1)
                 .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
