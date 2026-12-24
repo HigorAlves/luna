@@ -55,6 +55,7 @@ import { AddPackRunTaskId1796300000000 } from "./1796300000000-AddPackRunTaskId.
 import { DropSlack1796400000000 } from "./1796400000000-DropSlack.ts";
 import { AddPlannerRolls1796500000000 } from "./1796500000000-AddPlannerRolls.ts";
 import { AddJiraActivity1796600000000 } from "./1796600000000-AddJiraActivity.ts";
+import { AddGitHubActivity1796700000000 } from "./1796700000000-AddGitHubActivity.ts";
 
 export const MIGRATIONS: Function[] = [
   Init1792712166445,
@@ -113,4 +114,5 @@ export const MIGRATIONS: Function[] = [
   DropSlack1796400000000,
   AddPlannerRolls1796500000000,
   AddJiraActivity1796600000000,
+  AddGitHubActivity1796700000000,
 ];

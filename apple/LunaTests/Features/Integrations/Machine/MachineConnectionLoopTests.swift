@@ -58,7 +58,7 @@ struct MachineConnectionLoopTests {
         // The two domains read at once, so the Jira read may land anywhere among the GitHub reads; each keeps its own order.
         let requests = machine.requests
         #expect(Array(requests.prefix(2)) == ["GET /health", "GET /tasks"])
-        #expect(requests.dropFirst(2).filter { $0 != "GET /jira/status" } == ["GET /settings/github", "GET /github/accounts", "GET /github/prs", "GET /github/prs/all", "GET /tasks"])
+        #expect(requests.dropFirst(2).filter { $0 != "GET /jira/status" } == ["GET /settings/github", "GET /github/accounts", "GET /github/prs", "GET /github/prs/all", "GET /tasks", "GET /github/activity"])
         #expect(requests.filter { $0 == "GET /jira/status" }.count == 1)
         #expect(c.github.tasks.keys.sorted() == ["t1"])
         #expect(c.reposDir == "/Users/me/Developer")

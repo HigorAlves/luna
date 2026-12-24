@@ -14,7 +14,7 @@ struct MachineGitHubTests {
     /// One machine PR as the wire carries it, green and ready unless told otherwise.
     static func wire(_ n: Int = 28, repo: String = "acme/web", author: String = "me", mine: Bool = true, asked: Bool = false,
                      split: String = "ready_to_merge", checks: String = "success", localPath: String? = "/Users/me/Developer/web",
-                     task: String? = nil, actions: String? = nil, extra: String = "") throws -> MachinePullRequest {
+                     task: String? = nil, actions: String? = nil, committed: String = "null", extra: String = "") throws -> MachinePullRequest {
         let json = """
         {"repo":"\(repo)","number":\(n),"title":"PR \(n)","url":"https://github.com/\(repo)/pull/\(n)","author":"\(author)","mine":\(mine),
          "reviewRequested":\(asked),"isDraft":false,"headRef":"feat/\(n)","baseRef":"main","fromFork":false,"reviewDecision":"APPROVED",
@@ -22,7 +22,7 @@ struct MachineGitHubTests {
          "failed":[],"all":[{"name":"build","state":"SUCCESS","url":null},{"name":"lint","state":"\(checks == "failure" ? "FAILURE" : "SUCCESS")","url":"https://ci/1"}]},
          "unresolvedThreads":0,"split":"\(split)","localPath":\(localPath.map { "\"\($0)\"" } ?? "null"),"task":\(task ?? "null"),
          "updatedAt":"2026-11-27T10:00:00Z","createdAt":"2026-11-25T10:00:00Z","reviewRequestedAt":\(asked ? "\"2026-11-26T09:00:00Z\"" : "null"),
-         "threadsComplete":false,"actions":\(actions ?? "null"),"headSha":null,"headCommittedAt":null,"nodeId":null,"body":null\(extra)}
+         "threadsComplete":false,"actions":\(actions ?? "null"),"headSha":null,"headCommittedAt":\(committed),"nodeId":null,"body":null\(extra)}
         """
         return try decoder.decode(MachinePullRequest.self, from: Data(json.utf8))
     }
@@ -92,6 +92,44 @@ struct MachineGitHubTests {
             PrActivity(kind: .checksFailed, repo: "acme/web", number: 99, title: "gone", url: "u", at: "x"),
         ], in: snapshot)
         #expect(events.map(\.message) == ["web#28 is ready to merge"])
+    }
+
+    @Test func theBuddyHearsOnlyItsFiveKinds() throws {
+        let snapshot = MachineGitHub.snapshot(PrSnapshot(prs: [try Self.wire()], polledAt: "x", error: nil))
+        let kinds: [PrActivity.Kind] = [.reviewRequested, .checksFailed, .checksPassed, .readyToMerge, .changesRequested, .unknown]
+        let events = MachineGitHub.events(kinds.map { PrActivity(kind: $0, repo: "acme/web", number: 28, title: "PR 28", url: "u", at: "x") }, in: snapshot)
+        #expect(events.count == 5)
+        // The feed's other kinds ("pushed", "commented"…) are not in this wire type: they never reach the buddy.
+        #expect(MachineGitHub.events([], in: snapshot).isEmpty)
+    }
+
+    @Test func aRowCarriesItsCheapFactsAndWhyItWaits() throws {
+        let extra = """
+        ,"additions":120,"deletions":8,"changedFiles":5,"commentCount":3,"commitCount":2,"headAuthor":"mkato",
+        "labels":[{"name":"bug","color":"D9558B"}],
+        "requestedReviewers":[{"login":"ana-l","team":null},{"login":null,"team":"luna/board"}],
+        "requestedTeam":"luna/board","reviewRequestedBy":"mkato",
+        "latestReviews":[{"author":"ana-l","state":"APPROVED","at":"2026-11-27T08:00:00Z"},{"author":"bo","state":"CHANGES_REQUESTED","at":null},{"author":"cy","state":"DISMISSED","at":null}],
+        "lastComment":{"author":"bo","at":"2026-11-27T09:45:00Z","excerpt":"Looks fine"},
+        "blocker":{"kind":"check_failed","reason":"lint failed","checks":["lint"],"who":[]}
+        """
+        let pr = try #require(MachineGitHub.pullRequest(try Self.wire(committed: #""2026-11-27T09:30:00Z""#, extra: extra)))
+        #expect(pr.headCommittedAt == MachineGitHub.date("2026-11-27T09:30:00Z"))
+        #expect(pr.additions == 120 && pr.deletions == 8 && pr.changedFiles == 5 && pr.commentCount == 3 && pr.commitCount == 2)
+        #expect(pr.headAuthor == "mkato" && pr.requestedTeam == "luna/board" && pr.askedBy == "mkato")
+        #expect(pr.labels == [GitHubLabel(name: "bug", hex: "D9558B")])
+        #expect(pr.requested == [GitReviewer(login: "ana-l", team: nil), GitReviewer(login: nil, team: "luna/board")])
+        #expect(pr.reviews == [GitLatestReview(author: "ana-l", verdict: .approved, at: MachineGitHub.date("2026-11-27T08:00:00Z")),
+                               GitLatestReview(author: "bo", verdict: .changesRequested, at: nil)])
+        #expect(pr.lastComment == GitLastComment(author: "bo", at: try #require(MachineGitHub.date("2026-11-27T09:45:00Z")), excerpt: "Looks fine"))
+        #expect(pr.machine?.blocker == GitBlocker(kind: .checkFailed, reason: "lint failed", checks: ["lint"], who: []))
+        // An older machine sends none of it.
+        let older = try #require(MachineGitHub.pullRequest(try Self.wire()))
+        #expect(older.headCommittedAt == nil && older.additions == nil && older.labels.isEmpty && older.requested.isEmpty)
+        #expect(older.reviews.isEmpty && older.lastComment == nil && older.machine?.blocker == nil)
+        let check = try Self.decoder.decode(PrCheck.self, from: Data(#"{"name":"lint","state":"FAILURE","url":null,"required":true}"#.utf8))
+        #expect(MachineGitHub.check(check).required == true)
+        #expect(pr.checkList.allSatisfy { $0.required == nil })
     }
 }
 

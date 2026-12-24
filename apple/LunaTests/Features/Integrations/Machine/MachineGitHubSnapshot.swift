@@ -170,8 +170,6 @@ struct MachineGitHubSnapshot {
             try await draw(KeyConfirm(desk: KeyDesk(), prompt: try #require(prompt)).padding(20), "prompt-\(name)", width: 400)
         }
         try await draw(GitCloneSheet(pull: try #require(git.pulls.first { $0.pr.number == 14 }), action: .review, onCloned: { _ in }, onCancel: {}), "clone-sheet", width: 340)
-        let file = try #require(GitPullDetails.shared.detail(threads)?.files[1])
-        try await draw(GitPatchSheet(pull: threads, file: file, onClose: {}), "patch", width: 760, height: 560)
     }
 
     /// The x menu, the ? sheet and the footer.

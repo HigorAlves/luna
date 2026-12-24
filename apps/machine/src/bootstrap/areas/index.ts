@@ -33,6 +33,7 @@ export const AREAS: readonly AreaFactory[] = [
       github: m.github,
       pulls: m.pulls,
       once: keptSendOnce(m.idempotency),
+      ...(m.githubActivity ? { activity: m.githubActivity } : {}),
       enabled: () => m.settings.enabled("github"),
       // Git is answered as the account of the repository it names. Started while the machine is built (`build.ts`): the pipeline goes on with its runs then.
       // Stopped by `start.ts` after the pipeline, never with the areas: a run that is stopping still pushes.

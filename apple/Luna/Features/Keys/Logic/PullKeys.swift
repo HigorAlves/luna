@@ -3,9 +3,9 @@ import Foundation
 /// Git's keys, as data. Merge and Close ask, and only y answers.
 enum PullKeys: KeySurface {
     enum Action: CaseIterable, Hashable, Sendable {
-        case merge, fixCI, review, threads, close, open, clone
+        case merge, fixCI, review, threads, close, open, clone, openReview, menu
         case up, down, first, last, halfDown, halfUp, nextSplit, previousSplit, split, allRepos
-        case find, filter, everyRepo, refresh
+        case find, filter, everyRepo, refresh, markSeen
     }
 
     struct Facts: Hashable, Sendable {
@@ -19,12 +19,16 @@ enum PullKeys: KeySurface {
         var hasAll = true
         /// One or more rows are shown.
         var hasRows = true
+        /// What changed is shown: its feed has no groups.
+        var inFeed = false
+        /// An entry of the feed is newer than the seen mark.
+        var hasUnseen = false
     }
 
     static let scope = KeyScope.pulls
 
-    /// The splits 1 to 7 jump to, in the sidebar's order.
-    static let views: [GitView] = GitSplit.allCases.map(GitView.split) + [.allRepos]
+    /// The views 1 to 9 jump to, in the sidebar's order: Needs you, then the groups.
+    static let views: [GitView] = GitGroups.digits
 
     static let none = "no pull request is picked"
 
@@ -34,6 +38,8 @@ enum PullKeys: KeySurface {
             return off[action].map(KeyAvailability.off) ?? .on
         }
     }
+
+    private static let picked: @Sendable (Facts) -> KeyAvailability = { $0.off == nil ? .off(none) : .on }
 
     private static let moves: @Sendable (Facts) -> KeyAvailability = { $0.hasRows ? .on : .off("no pull request is shown") }
 
@@ -47,6 +53,8 @@ enum PullKeys: KeySurface {
         .init(.clone, "C", "clone its repository on the Harness", .item, weight: 50, risk: .confirm, symbol: "square.and.arrow.down", word: "clone") { f in
             f.off == nil ? .off(none) : f.cloneOff.map(KeyAvailability.off) ?? .on
         },
+        .init(.openReview, "enter", "open the review", .item, weight: 88, symbol: "doc.text.magnifyingglass", word: "review", when: picked),
+        .init(.menu, "x", "the Git menu", .item, weight: 72, symbol: "ellipsis.circle", word: "menu", when: picked),
         .init(.up, "k / up", "up", .move, weight: 30, word: "up", when: moves),
         .init(.down, "j / down", "down", .move, weight: 31, word: "down", when: moves),
         .init(.first, "gg", "first", .move, weight: 8, word: "first", when: moves),
@@ -55,12 +63,16 @@ enum PullKeys: KeySurface {
         .init(.halfUp, "ctrl+u / pageup", "half a page up", .move, weight: 7, word: "page up", when: moves),
         .init(.previousSplit, "h / left", "previous split", .move, weight: 28, word: "previous"),
         .init(.nextSplit, "l / right", "next split", .move, weight: 29, word: "next"),
-        .init(.split, "1-6", "that split, in the sidebar's order", .move, weight: 40, word: "split"),
-        .init(.allRepos, "7", "all repos", .move, weight: 10, word: "all repos") { $0.hasAll ? .on : .off("the Harness hasn't listed every repository yet") },
+        .init(.split, "1-9", "that group, in the sidebar's order", .move, weight: 40, word: "group"),
+        .init(.allRepos, "0", "all repos", .move, weight: 10, word: "all repos") { $0.hasAll ? .on : .off("the Harness hasn't listed every repository yet") },
         .init(.find, "/", "find a pull request", .filter, weight: 52, word: "find"),
         .init(.filter, "f", "show one repository", .filter, weight: 55, word: "repository"),
         .init(.everyRepo, "F", "show every repository again", .filter, weight: 54, word: "every repo") { $0.filtered ? .on : .off("no repository is picked") },
         .init(.refresh, "R", "read GitHub now", .app, weight: 45, word: "read now") { $0.refreshing ? .off("GitHub is being read") : .on },
+        .init(.markSeen, "e", "mark all seen", .app, weight: 45, word: "mark seen") { f in
+            guard f.inFeed else { return .hidden }
+            return f.hasUnseen ? .on : .off("nothing new")
+        },
     ]
 
     /// The key of a row's action, for its keycap.
@@ -91,9 +103,9 @@ enum PullKeys: KeySurface {
         }
     }
 
-    /// The split `by` after the one shown; from a view that is none, the first or the last.
+    /// The view `by` after the one shown, as h and l walk them; from a view that is none, the first or the last.
     static func step(from view: GitView, by: Int, hasAll: Bool) -> GitView {
-        let views = hasAll ? Self.views : Self.views.filter { $0 != .allRepos }
+        let views = GitGroups.cycle(hasAll: hasAll)
         guard let i = views.firstIndex(of: view) else { return by > 0 ? views[0] : views[views.count - 1] }
         return views[(i + by + views.count) % views.count]
     }

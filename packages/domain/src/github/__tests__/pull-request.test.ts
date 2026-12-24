@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PullRequest } from "@hardness/contracts";
 
-import { type PrNode, actionsOf, canPush, firstOnPr, fromGraphQl, needsMe, prFields, splitOf, updatedSinceReview, worksOnPr } from "../pull-request.ts";
+import { type PrNode, actionsOf, canPush, firstOnPr, fromGraphQl, needsMe, prFields, splitOf, summarizeChecks, updatedSinceReview, whyBlocked, worksOnPr } from "../pull-request.ts";
 
 const checkRun = (name: string, status: string, conclusion: string | null) => ({
   __typename: "CheckRun",
@@ -304,5 +304,200 @@ describe("updatedSinceReview", () => {
   it("is false for a commit as old as or older than the review", () => {
     expect(updatedSinceReview({ ...base, headCommittedAt: "2026-10-27T09:00:00Z" })).toBe(false);
     expect(updatedSinceReview({ ...base, headCommittedAt: "2026-10-27T08:00:00Z" })).toBe(false);
+  });
+});
+
+describe("prFields: the cheap facts", () => {
+  const limits = { requests: 1, threads: 1, contexts: 1 };
+
+  it("asks isRequired only with `required`", () => {
+    expect(prFields({ ...limits, required: true })).toContain("isRequired(pullRequestNumber:$number)");
+    expect(prFields(limits)).not.toContain("isRequired");
+  });
+
+  it("asks the facts beside the old ones", () => {
+    const q = prFields(limits);
+    for (const part of ["additions deletions changedFiles", "comments(last:1){totalCount nodes{author{login} createdAt bodyText}}", "commits(last:1){totalCount", "author{user{login}}", "combinedSlug", "actor{login}"]) {
+      expect(q).toContain(part);
+    }
+  });
+
+  it("limits labels and reviews, 10 when left out", () => {
+    expect(prFields(limits)).toContain("labels(first:10)");
+    expect(prFields(limits)).toContain("latestOpinionatedReviews(first:10)");
+    const q = prFields({ ...limits, labels: 5, reviews: 3 });
+    expect(q).toContain("labels(first:5)");
+    expect(q).toContain("latestOpinionatedReviews(first:3)");
+  });
+});
+
+describe("fromGraphQl: the cheap facts", () => {
+  const user = (login: string) => ({ __typename: "User", login });
+  const team = (slug: string, combinedSlug?: string) => ({ __typename: "Team", slug, ...(combinedSlug ? { combinedSlug } : {}) });
+  const full = (overrides: Partial<PrNode> = {}): Partial<PrNode> => ({
+    additions: 10,
+    deletions: 4,
+    changedFiles: 3,
+    comments: { totalCount: 2, nodes: [{ author: { login: "kim" }, createdAt: "2026-10-27T09:00:00Z", bodyText: "> ## Looks fine\nsecond line" }] },
+    labels: { nodes: [{ name: "bug", color: "d73a4a" }] },
+    latestOpinionatedReviews: {
+      nodes: [
+        { author: { login: "ana" }, state: "APPROVED", submittedAt: "2026-10-27T08:00:00Z" },
+        { author: { login: "bo" }, state: "CHANGES_REQUESTED", submittedAt: null },
+        { author: { login: "cy" }, state: "COMMENTED", submittedAt: "2026-10-27T08:30:00Z" },
+      ],
+    },
+    commits: { totalCount: 5, nodes: [{ commit: { author: { user: { login: "dev" } }, statusCheckRollup: null } }] },
+    reviewRequests: { nodes: [{ requestedReviewer: user("zed") }, { requestedReviewer: team("core", "o/core") }] },
+    timelineItems: { nodes: [] },
+    ...overrides,
+  });
+
+  it("fills each fact from a node that carries every field", () => {
+    const pr = facts(full());
+    expect(pr).toMatchObject({
+      additions: 10,
+      deletions: 4,
+      changedFiles: 3,
+      commentCount: 2,
+      commitCount: 5,
+      headAuthor: "dev",
+      labels: [{ name: "bug", color: "d73a4a" }],
+      requestedReviewers: [
+        { login: "zed", team: null },
+        { login: null, team: "o/core" },
+      ],
+      requestedTeam: null,
+      lastComment: { author: "kim", at: "2026-10-27T09:00:00Z", excerpt: "Looks fine" },
+    });
+  });
+
+  it("adds no key for an old fixture", () => {
+    const keys = Object.keys(facts({}));
+    for (const key of ["additions", "deletions", "changedFiles", "commentCount", "commitCount", "headAuthor", "labels", "requestedReviewers", "requestedTeam", "reviewRequestedBy", "latestReviews", "lastComment", "blocker"]) {
+      expect(keys).not.toContain(key);
+    }
+  });
+
+  it("names the team only when no request names you", () => {
+    const teamOnly = { reviewRequests: { nodes: [{ requestedReviewer: team("core", "o/core") }] } };
+    const viaTeam = fromGraphQl(node(full(teamOnly)), "o/a", "me", ["core"]);
+    expect(viaTeam.requestedTeam).toBe("o/core");
+    expect(viaTeam.reviewRequested).toBe(true);
+    const direct = fromGraphQl(node(full({ reviewRequests: { nodes: [{ requestedReviewer: team("core") }, { requestedReviewer: user("me") }] } })), "o/a", "me", ["core"]);
+    expect(direct.requestedTeam).toBeNull();
+    expect(fromGraphQl(node(full(teamOnly)), "o/a", "me", []).requestedTeam).toBeNull();
+    expect(fromGraphQl(node(full({ reviewRequests: { nodes: [{ requestedReviewer: team("core") }] } })), "o/a", "me", ["core"]).requestedTeam).toBe("core");
+  });
+
+  it("takes reviewRequestedBy from the latest request event that names you", () => {
+    const event = (createdAt: string, who: string, actor: string | null) => ({ createdAt, requestedReviewer: user(who), actor: actor ? { login: actor } : null });
+    const nodes = [event("2026-10-27T08:00:00Z", "me", "old"), event("2026-10-27T09:00:00Z", "me", "new"), event("2026-10-27T10:00:00Z", "other", "late")];
+    expect(facts(full({ timelineItems: { nodes } })).reviewRequestedBy).toBe("new");
+    expect(facts(full({ timelineItems: { nodes: [event("2026-10-27T08:00:00Z", "me", null)] } })).reviewRequestedBy).toBeNull();
+  });
+
+  it("keeps the latest reviews that approved or asked for changes, and drops COMMENTED", () => {
+    expect(facts(full()).latestReviews).toEqual([
+      { author: "ana", state: "APPROVED", at: "2026-10-27T08:00:00Z" },
+      { author: "bo", state: "CHANGES_REQUESTED", at: null },
+    ]);
+  });
+
+  it("cuts the comment excerpt to 140 characters of its first line with words", () => {
+    const comment = (bodyText: string) => facts(full({ comments: { totalCount: 1, nodes: [{ author: null, createdAt: "t", bodyText }] } })).lastComment;
+    expect(comment("\n\n- * # > x".padEnd(300, "y"))?.excerpt).toHaveLength(140);
+    expect(comment("> quoted")?.excerpt).toBe("quoted");
+    expect(comment("a".repeat(200))?.excerpt).toBe("a".repeat(140));
+    expect(comment("   ")).toBeNull();
+    expect(comment("hi")?.author).toBe("ghost");
+    expect(facts(full({ comments: { totalCount: 0, nodes: [] } })).lastComment).toBeNull();
+  });
+});
+
+describe("summarizeChecks: required", () => {
+  it("keeps isRequired on a check only when its node has it", () => {
+    const sum = summarizeChecks([
+      { ...checkRun("build", "COMPLETED", "FAILURE"), isRequired: true },
+      { ...statusContext("lint", "FAILURE"), isRequired: false },
+      checkRun("e2e", "COMPLETED", "SUCCESS"),
+    ] as never);
+    expect(sum.failed.map((c) => c.required)).toEqual([true, false]);
+    expect(sum.all[2]).not.toHaveProperty("required");
+  });
+});
+
+describe("whyBlocked", () => {
+  const base = (overrides: Partial<PullRequest> = {}) => ({ ...facts({}), split: "mine", localPath: null, task: null, ...overrides }) as Omit<PullRequest, "actions" | "blocker">;
+  const failedCheck = (name: string, required?: boolean | null) => ({ name, state: "FAILURE", url: null, ...(required === undefined ? {} : { required }) });
+  const checks = (failed: ReturnType<typeof failedCheck>[], pending: string[] = []) => ({
+    state: failed.length ? ("failure" as const) : pending.length ? ("pending" as const) : ("success" as const),
+    passed: 1,
+    total: 1 + failed.length + pending.length,
+    failed,
+    all: [{ name: "ok", state: "SUCCESS", url: null }, ...failed, ...pending.map((name) => ({ name, state: "QUEUED", url: null }))],
+  });
+
+  it("returns null when nothing stands in the way", () => {
+    expect(whyBlocked(base())).toBeNull();
+  });
+
+  it("draft beats a review asked", () => {
+    expect(whyBlocked(base({ isDraft: true, reviewRequested: true }))).toEqual({ kind: "draft", reason: "still a draft", checks: [], who: [] });
+    expect(whyBlocked(base({ mergeState: "DRAFT" }))?.kind).toBe("draft");
+  });
+
+  it("a review asked beats a red check, and names the team", () => {
+    const pr = base({ mine: false, reviewRequested: true, checks: checks([failedCheck("lint")]) });
+    expect(whyBlocked(pr)).toEqual({ kind: "review_asked", reason: "waiting on your review", checks: [], who: [] });
+    expect(whyBlocked({ ...pr, requestedTeam: "o/core" })?.who).toEqual(["@o/core"]);
+    expect(whyBlocked({ ...pr, mine: true })?.kind).toBe("check_failed");
+  });
+
+  it("names the failed checks, the required first, and ignores one that is not required", () => {
+    expect(whyBlocked(base({ checks: checks([failedCheck("lint")]) }))).toEqual({ kind: "check_failed", reason: "lint failed", checks: ["lint"], who: [] });
+    const two = whyBlocked(base({ checks: checks([failedCheck("a", false), failedCheck("b", true), failedCheck("c", null)]) }));
+    expect(two).toMatchObject({ reason: "2 checks failed", checks: ["b", "c"] });
+    expect(whyBlocked(base({ checks: checks([failedCheck("a", false)]) }))).toBeNull();
+    const noList = { ...checks([]), state: "failure" as const };
+    expect(whyBlocked(base({ checks: noList }))).toMatchObject({ kind: "check_failed", reason: "a check failed", checks: [] });
+  });
+
+  it("words one, two and many people who asked for changes", () => {
+    const review = (author: string) => ({ author, state: "CHANGES_REQUESTED" as const, at: null });
+    const pr = (authors: string[]) => base({ reviewDecision: "CHANGES_REQUESTED", latestReviews: [{ author: "ok", state: "APPROVED", at: null }, ...authors.map(review)] });
+    expect(whyBlocked(pr(["jrocha"]))).toEqual({ kind: "changes_requested", reason: "jrocha asked for changes", checks: [], who: ["jrocha"] });
+    expect(whyBlocked(pr(["a", "b"]))?.reason).toBe("a and b asked for changes");
+    expect(whyBlocked(pr(["a", "b", "c"]))?.reason).toBe("3 people asked for changes");
+    expect(whyBlocked(pr([]))).toMatchObject({ reason: "changes were asked", who: [] });
+  });
+
+  it("counts open threads, and says so when they were cut short", () => {
+    expect(whyBlocked(base({ unresolvedThreads: 1 }))).toMatchObject({ kind: "threads_open", reason: "1 thread is open" });
+    expect(whyBlocked(base({ unresolvedThreads: 3 }))?.reason).toBe("3 threads are open");
+    expect(whyBlocked(base({ threadsComplete: false }))).toMatchObject({ kind: "threads_open", reason: "threads may be open" });
+  });
+
+  it("conflicts by mergeable and by DIRTY, with the base named", () => {
+    expect(whyBlocked(base({ mergeable: "CONFLICTING" }))).toMatchObject({ kind: "conflicts", reason: "the branch has conflicts with main" });
+    expect(whyBlocked(base({ mergeState: "DIRTY", baseRef: "" }))?.reason).toBe("the branch has conflicts with its base");
+  });
+
+  it("behind", () => {
+    expect(whyBlocked(base({ mergeState: "BEHIND" }))).toMatchObject({ kind: "behind", reason: "the branch is behind main" });
+  });
+
+  it("names the checks that still run", () => {
+    expect(whyBlocked(base({ checks: checks([], ["e2e"]) }))).toEqual({ kind: "checks_running", reason: "checks are still running", checks: ["e2e"], who: [] });
+  });
+
+  it("a missing review names who is asked, a team as @team", () => {
+    const pr = base({ reviewDecision: "REVIEW_REQUIRED", requestedReviewers: [{ login: "zed", team: null }, { login: null, team: "o/core" }] });
+    expect(whyBlocked(pr)).toEqual({ kind: "review_missing", reason: "a review is still missing", checks: [], who: ["zed", "@o/core"] });
+    expect(whyBlocked(base({ reviewDecision: "REVIEW_REQUIRED" }))?.who).toEqual([]);
+  });
+
+  it("blocked, last", () => {
+    expect(whyBlocked(base({ mergeState: "BLOCKED" }))).toEqual({ kind: "blocked", reason: "a rule of the repository still waits", checks: [], who: [] });
   });
 });

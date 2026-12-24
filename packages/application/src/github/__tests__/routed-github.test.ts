@@ -26,6 +26,8 @@ const WRITES: Array<[keyof GitHub, unknown[]]> = [
   ["postReview", ["o/a", 1, { event: "COMMENT", body: "b", comments: [] }]],
   ["replyToThread", ["o/a", "T1", "b"]],
   ["resolveThread", ["o/a", "T1"]],
+  ["unresolveThread", ["o/a", "T1"]],
+  ["addReviewComment", ["o/a", 1, { commitId: "abc", path: "a.ts", line: 1, side: "RIGHT", body: "x" }]],
   ["commentOnIssue", ["o/a", 1, "b"]],
   ["createIssue", ["o/a", { title: "t", body: "b" }]],
   ["openPr", ["o/a", { title: "t", body: "b", head: "h", draft: false }]],
@@ -43,7 +45,7 @@ const callOf = (github: GitHub, method: keyof GitHub, args: unknown[]) => (githu
 
 describe("RoutedGitHub: each call goes to the repository's account", () => {
   it("lists every write of the port here, so a new one cannot miss the refusal below", () => {
-    const READS = ["viewer", "selfLogins", "searchMyPrs", "listOpenPrs", "prFacts", "prDiff", "prFiles", "prComments", "prThreads", "fileAtRef", "prActivity", "prReviews", "reviewRule", "teamMembers", "prMerged", "threadResolved", "threadPr", "listReadyIssues", "issueAssociation", "defaultBranch", "repoPrivate", "branchHead", "prFilePatch", "findPr", "searchIssues", "mergedPrs", "ruleBypasses", "orgMembers", "outsideCollaborators", "orgInvitations", "repoCollaborators", "rulesetBypassActors", "adminsEnforced", "memberActivity", "dependabotAlerts", "codeScanningAlerts", "codeScanningStale", "prChecks", "failedRunLog", "listPrComments", "prHeadSha", "releaseAssets", "latestRelease", "recentReleases"];
+    const READS = ["viewer", "avatar", "selfLogins", "searchMyPrs", "listOpenPrs", "prFacts", "prDiff", "prFiles", "prComments", "prThreads", "fileAtRef", "prActivity", "prReviews", "reviewRule", "teamMembers", "prMerged", "threadResolved", "threadPr", "listReadyIssues", "issueAssociation", "defaultBranch", "repoPrivate", "branchHead", "prFilePatch", "findPr", "searchIssues", "mergedPrs", "ruleBypasses", "orgMembers", "outsideCollaborators", "orgInvitations", "repoCollaborators", "rulesetBypassActors", "adminsEnforced", "memberActivity", "dependabotAlerts", "codeScanningAlerts", "codeScanningStale", "prChecks", "failedRunLog", "listPrComments", "prHeadSha", "releaseAssets", "latestRelease", "recentReleases"];
     expect([...READS, ...WRITES.map(([m]) => m)].sort()).toEqual(Object.keys(noTokenGitHub()).sort());
     const { github } = world([account("a")], {});
     expect(Object.keys(github).sort()).toEqual(Object.keys(noTokenGitHub()).sort());
@@ -260,5 +262,20 @@ describe("the logins of the machine's accounts, after a rename", () => {
     said = new GitHubError("boom", 502);
     expect(await routed.github.selfLogins()).toEqual(["old-name"]);
     expect(asked).toEqual([0, 61 * 60_000, 200 * 60_000]);
+  });
+});
+
+describe("RoutedGitHub.avatar", () => {
+  const photo = { bytes: new Uint8Array([1]), contentType: "image/png" };
+
+  it("asks the first account that is not suspended, with no repository to route by", async () => {
+    const [a, b] = [fakeGitHub({ avatar: async () => null }), fakeGitHub({ avatar: async () => photo })];
+    const w = world([{ ...account("a"), suspended: true }, account("b")], { "token-a": a, "token-b": b });
+    expect(await w.github.avatar("octocat")).toEqual(photo);
+    expect(a.calls).toEqual([]);
+  });
+
+  it("is refused with no_account when the machine has no account", async () => {
+    await expect(world([], {}).github.avatar("octocat")).rejects.toBeInstanceOf(NoAccountError);
   });
 });

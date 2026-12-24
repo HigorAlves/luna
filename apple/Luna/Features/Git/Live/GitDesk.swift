@@ -169,6 +169,77 @@ final class GitDesk {
         return writer.refusal
     }
 
+    // MARK: Update branch and Ready for review
+
+    /// Why Update branch is off now, or nil.
+    func updateBranchOff(_ pull: GitPull) -> String? { offline ?? Self.updateBranchOff(pull, writer: writer(pull)) }
+
+    nonisolated static func updateBranchOff(_ pull: GitPull, writer: MachineWriter) -> String? {
+        if pull.pr.fromFork { return "its branch lives in a fork" }
+        if pull.pr.mergeState != .behind { return "its branch is not behind \(pull.pr.base.isEmpty ? "its base" : pull.pr.base)" }
+        if let why = writer.refusal { return why }
+        if pull.pr.machine?.head?.isEmpty ?? true { return "the head isn't known yet" }
+        return nil
+    }
+
+    /// The question Update branch opens.
+    func updateBranchPrompt(_ pull: GitPull) -> KeyPrompt? {
+        guard updateBranchOff(pull) == nil else { return nil }
+        let actions = actions
+        return GitPrompts.updateBranch(pull, as: writer(pull), stillValid: { [weak self] target in
+            // The head is part of what was asked: a push since makes the answer send nothing.
+            guard let self, let now = self.store.pull(pull.id) else { return false }
+            return self.holds(target, pull.id) && GitPrompts.target(now, as: self.writer(now)) == target && self.updateBranchOff(now) == nil
+        }) { [weak self] in
+            self?.send(Slot(pull.id, "updateBranch")) { try await actions.updateBranch(pull) }
+        }
+    }
+
+    /// Opens Update branch's question; false, and why is kept, when it can't be asked.
+    @discardableResult
+    func askUpdateBranch(_ pull: GitPull) -> Bool {
+        let slot = Slot(pull.id, "updateBranch")
+        guard let prompt = updateBranchPrompt(pull) else {
+            if let why = updateBranchOff(pull) { refuse(slot, why.sentence + ".") }
+            return false
+        }
+        failures[slot] = nil
+        return keys.ask(prompt)
+    }
+
+    /// Why Ready for review is off now, or nil.
+    func readyOff(_ pull: GitPull) -> String? { offline ?? Self.readyOff(pull, writer: writer(pull)) }
+
+    nonisolated static func readyOff(_ pull: GitPull, writer: MachineWriter) -> String? {
+        if !pull.mine { return "it is not yours" }
+        if !pull.pr.isDraft { return "it is not a draft" }
+        return writer.refusal
+    }
+
+    /// The question Ready for review opens.
+    func readyPrompt(_ pull: GitPull) -> KeyPrompt? {
+        guard readyOff(pull) == nil else { return nil }
+        let actions = actions
+        return GitPrompts.ready(pull, as: writer(pull), stillValid: { [weak self] target in
+            guard let self, let now = self.store.pull(pull.id) else { return false }
+            return self.holds(target, pull.id) && self.readyOff(now) == nil
+        }) { [weak self] in
+            self?.send(Slot(pull.id, "ready")) { try await actions.ready(pull) }
+        }
+    }
+
+    /// Opens Ready for review's question; false, and why is kept, when it can't be asked.
+    @discardableResult
+    func askReady(_ pull: GitPull) -> Bool {
+        let slot = Slot(pull.id, "ready")
+        guard let prompt = readyPrompt(pull) else {
+            if let why = readyOff(pull) { refuse(slot, why.sentence + ".") }
+            return false
+        }
+        failures[slot] = nil
+        return keys.ask(prompt)
+    }
+
     /// Opens Merge's or Close's question; false, and why is kept, when it can't be asked.
     @discardableResult
     func ask(_ action: GitAction, _ pull: GitPull) -> Bool {

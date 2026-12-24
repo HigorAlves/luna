@@ -7,7 +7,7 @@ import type { DesignContext } from "../design/design.ts";
 import type { DesignSpec } from "../design/design-spec.ts";
 import type { Column, TaskState } from "../index.ts";
 import type { Tokens } from "../economy/economy.ts";
-import type { PrActivity, PrSnapshot } from "../github/github.ts";
+import type { GitHubActivityItem, PrActivity, PrSnapshot } from "../github/github.ts";
 import type { JiraActivityItem, JiraLink, TaskSla } from "../jira/jira.ts";
 import type { AgentPack, AgentRole, Pack } from "../packs/packs.ts";
 import { type CredentialOwner, EngineId } from "../engines/engines.ts";
@@ -976,6 +976,7 @@ export interface TaskDetail {
  * - `budget.alert`: a spend crossed 80, 90 or 100% of a ceiling (a task's, a repo's month's, the day's).
  * - `github.prs`: the PR inbox changed; carries the whole snapshot.
  * - `github.activity`: what changed in the inbox since the poll before, for a client to say.
+ * - `github.feed`: what happened on the PRs, as the feed words it; live only.
  * - `jira.activity`: what happened to Jira's issues and sites, as the activity feed words it; live only.
  * - `task.shipped`: the task's PR merged; what shipped, where, and how to check it.
  * - `entity.updated`, `entity.deleted`: a planner entity changed or went; replayed with the tasks, on the same cursor.
@@ -994,6 +995,8 @@ export type StreamMessage =
   | { type: "github.prs.all"; snapshot: PrSnapshot }
   /** What changed in the inbox since the poll before, for a client to say out loud; never sent for the first poll. */
   | { type: "github.activity"; activity: PrActivity[] }
+  /** What happened on the PRs, as the feed words it (`GitHubActivity.record`); live only. */
+  | { type: "github.feed"; items: GitHubActivityItem[] }
   /** What happened to Jira's issues and sites, as the activity feed words it; live only. */
   | { type: "jira.activity"; items: JiraActivityItem[] }
   | { type: "task.shipped"; shipped: TaskShipped }

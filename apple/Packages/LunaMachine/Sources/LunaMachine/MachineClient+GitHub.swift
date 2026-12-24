@@ -17,8 +17,16 @@ extension MachineClient {
         public static func rerun(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("checks", "rerun") }
         /// `?path=`.
         public static func patch(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("files", "patch") }
+        public static let activity = MachinePath("github", "activity")
+        public static let seen = MachinePath("github", "seen")
+        public static func timeline(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("activity") }
+        public static func checks(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("checks") }
+        public static func updateBranch(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("update-branch") }
+        public static func threads(_ repo: String, _ number: Int) -> MachinePath { pull(repo, number).appending("threads") }
         public static let open = MachinePath("github", "pr")
         public static let clone = MachinePath("github", "clone")
+        /// The person's photo, as image bytes. github.com only; a bot's login holds `[` and `]`.
+        public static func avatar(login: String) -> MachinePath { MachinePath("github", "people", login, "avatar") }
     }
 
     // MARK: Accounts
@@ -48,9 +56,47 @@ extension MachineClient {
         try await send("POST", GitHubPaths.replies(repo, number, thread: thread), body: GitHubBody(body), .key(key), accept: [201], wait: Self.writeTimeout)
     }
 
-    public func resolve(repo: String, number: Int, thread: String) async throws {
-        try await perform("POST", GitHubPaths.resolve(repo, number, thread: thread), body: GitHubResolve(), wait: Self.writeTimeout)
+    /// `resolved: false` opens the thread again.
+    public func resolve(repo: String, number: Int, thread: String, resolved: Bool = true) async throws {
+        try await perform("POST", GitHubPaths.resolve(repo, number, thread: thread), body: GitHubResolve(resolved: resolved), wait: Self.writeTimeout)
     }
+
+    /// GitHub merges the base into the branch, only while the head is `expectedHead`. Any 2xx (it answers 202); 409 `head_moved` when the head moved.
+    public func updateBranch(repo: String, number: Int, expectedHead: String) async throws {
+        try await perform("POST", GitHubPaths.updateBranch(repo, number), body: ["expectedHead": expectedHead], wait: Self.writeTimeout)
+    }
+
+    /// A new review thread on one line of the diff. 201; 409 `head_moved` when `commitId` is not the head.
+    public func lineComment(repo: String, number: Int, _ comment: GitHubLineComment, key: String) async throws -> GitHubPosted {
+        try await send("POST", GitHubPaths.threads(repo, number), body: comment, .key(key), accept: [201], wait: Self.writeTimeout)
+    }
+
+    /// The person's photo. Nil when the person has none (404 `no_avatar`) or an older machine has no such route.
+    public func githubAvatar(login: String) async throws -> Data? {
+        do {
+            return try await bytes(GitHubPaths.avatar(login: login)).0
+        } catch let error as MachineError where error.isUnsupported {
+            return nil
+        }
+    }
+
+    // MARK: What happened on the PRs, and one PR's story and checks
+
+    /// `GET /github/activity`, newest first. An older machine answers 404 (`MachineError.isUnsupported`).
+    public func githubActivity(since: String? = nil, limit: Int? = nil, cursor: String? = nil) async throws -> MachineGitHubActivityPage {
+        try await send("GET", GitHubPaths.activity, query: ["since": since, "limit": limit.map(String.init), "cursor": cursor].compactMapValues { $0 })
+    }
+
+    /// `POST /github/seen`: the person looked at the activity up to `at`. It has no idempotency key: the mark never moves back.
+    public func githubSeen(at: Date) async throws {
+        // The fraction keeps two marks in one second apart.
+        let time = at.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        try await perform("POST", GitHubPaths.seen, body: ["at": time], wait: Self.writeTimeout)
+    }
+
+    public func prTimeline(repo: String, number: Int) async throws -> PrTimeline { try await send("GET", GitHubPaths.timeline(repo, number)) }
+
+    public func prChecks(repo: String, number: Int) async throws -> PrChecksView { try await send("GET", GitHubPaths.checks(repo, number)) }
 
     /// Runs the failed jobs of these workflow runs again, or of every run that failed; the runs started again.
     public func rerunChecks(repo: String, number: Int, runs: [String]? = nil, key: String) async throws -> [String] {

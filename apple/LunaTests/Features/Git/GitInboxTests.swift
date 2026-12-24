@@ -115,7 +115,7 @@ struct GitInboxTests {
     }
 
     @Test func theGroupsThatNeedYouAreLunaTuis() {
-        #expect(GitSplit.allCases.filter(\.needsMe) == [.reviewRequested, .updatedSinceReview, .readyToMerge, .ciFailed, .changesRequested])
+        #expect(GitSplit.allCases.filter(\.needsMe) == [.reviewRequested, .updatedSinceReview, .ciFailed, .changesRequested, .readyToMerge])
     }
 
     // MARK: The list
@@ -129,7 +129,7 @@ struct GitInboxTests {
         #expect(GitInbox.items(pulls, in: .ciFailed).map(\.pr.number) == [3])
         #expect(GitInbox.items(pulls, in: .reviewRequested).isEmpty)
         let c = GitInbox.counts(pulls)
-        #expect(GitSplit.allCases.map { c[$0]! } == [0, 0, 2, 1, 0, 0, 1])
+        #expect(GitSplit.allCases.map { c[$0]! } == [0, 0, 1, 0, 2, 0, 1])
         #expect(GitInbox.needsYouCount(pulls) == 3)
     }
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { PrActivity, PrSnapshot } from "@hardness/contracts";
 import { describe, expect, it, vi } from "vitest";
 
+import { whyBlocked, type NewGitHubFact } from "@hardness/domain/github";
 import { fakeGitHub } from "@hardness/testing/github";
 import { PrBusyError } from "../pr-tasks.ts";
 import { CloneError, GitHubPulls, NoPullError, NotReadyError, NotYoursError, taskChangeOf } from "../pulls.ts";
@@ -814,5 +815,94 @@ describe("taskChangeOf: the stream messages the inbox follows", () => {
     expect(taskChangeOf({ type: "task.deleted", id: "t1", seq: 2 })).toEqual({ id: "t1" });
     expect(taskChangeOf({ type: "task.updated", task: { id: "t2", source: null }, seq: 3 } as never)).toBeNull();
     expect(taskChangeOf({ type: "github.activity", activity: [] })).toBeNull();
+  });
+});
+
+describe("GitHubPulls: why each PR waits, and what the feed records", () => {
+  const headed = (oid: string, over: Record<string, unknown> = {}) =>
+    node(1, { commits: { totalCount: 1, nodes: [{ commit: { oid, statusCheckRollup: null } }] }, ...over });
+  const them = { author: { login: "them" } };
+  const reviewed = { viewerLatestReview: { state: "APPROVED", submittedAt: "2026-10-27T09:00:00Z" } };
+  /** Polls move `updatedAt`, so each poll reads the PR's facts again. */
+  const moved = (world: World, n: number) => {
+    world.hits = world.hits.map((h) => ({ ...h, updatedAt: `2026-10-27T10:0${n}:00Z` }));
+    if (world.reachable) world.reachable = world.reachable.map((h) => ({ ...h, updatedAt: `2026-10-27T10:0${n}:00Z` }));
+  };
+  /** A clock that moves, so each poll has its own `polledAt`. */
+  const clock = () => {
+    let at = Date.parse("2026-11-27T10:00:00Z");
+    return () => new Date((at += 60_000));
+  };
+  const kinds = (facts: NewGitHubFact[][]) => facts.flat().map((f) => [f.kind, f.number]);
+
+  it("sets `blocker` on every PR of both lists, as `whyBlocked` says", async () => {
+    const world: World = { hits: [hit(1), hit(2)], reachable: [hit(1), hit(4)], nodes: { 1: node(1), 2: node(2, { isDraft: true }), 4: node(4, them) } };
+    const { pulls } = setup(world);
+    const inbox = await pulls.pollOnce();
+    const all = await pulls.pollAllOnce();
+    for (const pr of [...inbox.prs, ...all.prs]) {
+      const { actions: _actions, blocker, ...rest } = pr;
+      expect(blocker).toEqual(whyBlocked(rest));
+    }
+    expect(inbox.prs.find((p) => p.number === 2)?.blocker?.kind).toBe("draft");
+  });
+
+  it("records a push of the inbox on a fresh, successful poll, and nothing on the first or a failed one", async () => {
+    const facts: NewGitHubFact[][] = [];
+    const world: World = { hits: [hit(1)], nodes: { 1: headed("h1") } };
+    const { pulls } = setup(world, { recordChanges: (f) => void facts.push(f), now: clock() });
+    await pulls.pollOnce();
+    expect(facts).toEqual([]);
+    world.nodes[1] = headed("h2", { commits: { totalCount: 2, nodes: [{ commit: { oid: "h2", statusCheckRollup: null } }] } });
+    moved(world, 1);
+    world.searchError = "boom (500)";
+    await pulls.pollOnce();
+    expect(facts).toEqual([]);
+    world.searchError = undefined;
+    await pulls.pollOnce();
+    expect(kinds(facts)).toEqual([["pushed", 1]]);
+    await pulls.pollOnce();
+    expect(facts).toHaveLength(1);
+  });
+
+  it("records nothing when no store is given", async () => {
+    const world: World = { hits: [hit(1)], nodes: { 1: headed("h1") } };
+    const { pulls } = setup(world, { now: clock() });
+    await pulls.pollOnce();
+    world.nodes[1] = headed("h2");
+    moved(world, 1);
+    await expect(pulls.pollOnce()).resolves.toBeDefined();
+  });
+
+  it("records a push of the all-list on a PR you reviewed, and not one the inbox holds", async () => {
+    const facts: NewGitHubFact[][] = [];
+    const world: World = {
+      hits: [hit(1)],
+      reachable: [hit(1), hit(4)],
+      nodes: { 1: headed("a1", reviewed), 4: node(4, { ...them, ...reviewed, commits: { totalCount: 1, nodes: [{ commit: { oid: "b1", statusCheckRollup: null } }] } }) },
+    };
+    const { pulls } = setup(world, { recordChanges: (f) => void facts.push(f), now: clock() });
+    await pulls.pollOnce();
+    await pulls.pollAllOnce();
+    facts.length = 0;
+    world.nodes[1] = headed("a2", reviewed);
+    world.nodes[4] = node(4, { ...them, ...reviewed, commits: { totalCount: 2, nodes: [{ commit: { oid: "b2", statusCheckRollup: null } }] } });
+    moved(world, 2);
+    await pulls.pollAllOnce();
+    expect(kinds(facts)).toEqual([["pushed", 4]]);
+  });
+
+  it("gives `publishActivity` what it gave before", async () => {
+    const activity: PrActivity[][] = [];
+    const facts: NewGitHubFact[][] = [];
+    const world: World = { hits: [hit(1)], nodes: { 1: node(1, { reviewDecision: "REVIEW_REQUIRED" }) } };
+    const { pulls } = setup(world, { publishActivity: (a) => void activity.push(a), recordChanges: (f) => void facts.push(f), now: clock() });
+    await pulls.pollOnce();
+    const red = { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: null }] } } } }] };
+    world.nodes[1] = node(1, { reviewDecision: "REVIEW_REQUIRED", commits: red });
+    moved(world, 1);
+    await pulls.pollOnce();
+    expect(activity.flat().map((a) => a.kind)).toEqual(["checks_failed"]);
+    expect(kinds(facts)).toEqual([["checks_failed", 1]]);
   });
 });

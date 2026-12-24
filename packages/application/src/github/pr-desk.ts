@@ -105,11 +105,12 @@ export class PrDesk implements PrDeskPort {
     const [node, me] = await Promise.all([github.prFacts(repo, number).catch(gone), github.viewer(repo)]);
     if (!node) throw new NoPullError(repo, number);
     const account = await this.options.accountOf?.(repo).catch(() => null);
-    const [merged, threads, reviews, files] = await Promise.all([
+    const [merged, threads, reviews, files, comments] = await Promise.all([
       github.prMerged(repo, number),
       github.prThreads(repo, number, { includeResolved: true }),
       github.prReviews(repo, number),
       github.prFiles(repo, number),
+      github.listPrComments(repo, number),
     ]);
     return {
       repo,
@@ -126,6 +127,11 @@ export class PrDesk implements PrDeskPort {
       })),
       reviews: reviews.map((r) => ({ author: r.author, state: r.state, at: r.at })),
       files: files.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions, ...(f.previousPath ? { previousPath: f.previousPath } : {}) })),
+      // A long conversation keeps its newest 100: the latest words are what the person needs. Sorted here so the cut never depends on GitHub's order.
+      comments: comments
+        .map((c) => ({ id: String(c.id), author: c.author, body: c.body, at: c.at ?? null, url: c.url }))
+        .sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""))
+        .slice(-100),
     };
   }
 

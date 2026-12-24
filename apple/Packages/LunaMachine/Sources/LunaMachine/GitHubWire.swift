@@ -20,6 +20,8 @@ public struct PrCheck: Codable, Equatable, Sendable {
     public let name: String
     public let state: String
     public let url: String?
+    /// GitHub needs it green to merge. Nil where the read cannot ask, and when GitHub does not say.
+    public let required: Bool?
 }
 
 public struct PrChecks: Codable, Equatable, Sendable {
@@ -95,11 +97,80 @@ public struct MachinePullRequest: Codable, Equatable, Sendable, Identifiable {
     public let updatedSinceMyReview: Bool?
     /// `mine` and `reviewRequested` are this account's.
     public let account: PrAccountRef
+    /// What a row shows without a read of the PR. Each is nil from a machine older than it.
+    public let headCommittedAt: String?
+    public let additions: Int?
+    public let deletions: Int?
+    public let changedFiles: Int?
+    /// The conversation's comments; review comments are not counted.
+    public let commentCount: Int?
+    public let commitCount: Int?
+    /// Nil when GitHub links no account to the head commit.
+    public let headAuthor: String?
+    public let labels: [PrLabel]?
+    public let requestedReviewers: [PrRequestedReviewer]?
+    /// Your review is asked only through this team ("org/slug").
+    public let requestedTeam: String?
+    public let reviewRequestedBy: String?
+    public let latestReviews: [PrLatestReview]?
+    public let lastComment: PrLastComment?
+    /// The first thing that stands in the way of a merge; nil when nothing does.
+    public let blocker: PrBlocker?
 
     /// "owner/name#42", the same id Luna's poll gives a PR.
     public var id: String { "\(repo)#\(number)" }
 
     public func action(_ which: PrMenuAction) -> PrActionState? { actions?.first { $0.action == which } }
+}
+
+/// A label on a PR.
+public struct PrLabel: Codable, Equatable, Sendable {
+    public let name: String
+    /// Six hex digits, without `#`.
+    public let color: String
+}
+
+/// One person or one team asked to review.
+public struct PrRequestedReviewer: Codable, Equatable, Sendable {
+    public let login: String?
+    /// "org/slug".
+    public let team: String?
+}
+
+/// A person's latest review that approved or asked for changes.
+public struct PrLatestReview: Codable, Equatable, Sendable {
+    public enum State: String, LenientEnum { case approved = "APPROVED", changesRequested = "CHANGES_REQUESTED", unknown }
+    public let author: String
+    public let state: State
+    public let at: String?
+}
+
+/// The newest comment of the conversation.
+public struct PrLastComment: Codable, Equatable, Sendable {
+    public let author: String
+    public let at: String
+    public let excerpt: String
+}
+
+/// The first thing that stands in the way of a merge, worded by the machine.
+public struct PrBlocker: Codable, Equatable, Sendable {
+    public enum Kind: String, LenientEnum {
+        case draft, reviewAsked = "review_asked", checkFailed = "check_failed", changesRequested = "changes_requested", threadsOpen = "threads_open",
+             conflicts, behind, checksRunning = "checks_running", reviewMissing = "review_missing", blocked, unknown
+    }
+    public let kind: Kind
+    public let reason: String
+    public let checks: [String]
+    public let who: [String]
+
+    enum CodingKeys: String, CodingKey { case kind, reason, checks, who }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.lenient(.kind) ?? .unknown
+        reason = c.lenient(.reason) ?? ""
+        checks = c.lenient(.checks) ?? []
+        who = c.lenient(.who) ?? []
+    }
 }
 
 /// One `git clone` the machine runs or ran lately.
@@ -179,6 +250,15 @@ public struct PrDetail: Codable, Equatable, Sendable {
         public let state: String
         public let at: String
     }
+    /// One comment of the conversation.
+    public struct Conversation: Codable, Equatable, Sendable {
+        public let id: String
+        /// Nil for a deleted account.
+        public let author: String?
+        public let body: String
+        public let at: String?
+        public let url: String
+    }
     public struct File: Codable, Equatable, Sendable {
         public let path: String
         public let additions: Int
@@ -217,6 +297,8 @@ public struct PrDetail: Codable, Equatable, Sendable {
     public let threads: [Thread]
     public let reviews: [Review]
     public let files: [File]
+    /// Oldest first; nil from a machine older than it.
+    public let comments: [Conversation]?
 }
 
 /// A PR by its link.
