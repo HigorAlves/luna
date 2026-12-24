@@ -11,7 +11,7 @@ The window's key registry and routing (KeyRouter, key surfaces) and the key view
 
 ### Logic/
 - `BoardKeySurface.swift`
-- `InboxMachineKeys.swift`
+- `InboxListKeys.swift` — the window's Inbox's keys (a, r, e, s, A, x, 1–9, f, F, /, h, l), and `InboxTarget`
 - `KeyBinding.swift`
 - `KeyChord.swift` — g and z, the strip after 400 ms
 - `KeyPrompt.swift` — a question with its body and its target: y alone or ↩ too, answered only while the target holds
@@ -51,8 +51,7 @@ Each block is the old Map entry that described this area; a name in it may now s
 ```
 
 ```
-    Models/Keys/InboxMachineKeys the machine's Inbox's keys (InboxKeySurface over TicketGateKeys: A approve all, 1–7 and h/l splits, s, m) and its
-                                digest's (DigestKeySurface); the local Inbox keeps InboxKeys
+    Models/Keys/InboxListKeys   the window's Inbox's keys (InboxListKeys); the digest's surface is gone
 ```
 
 ```
