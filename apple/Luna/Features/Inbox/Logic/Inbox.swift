@@ -13,25 +13,11 @@ enum Inbox {
         /// A harness that says it waits on you, or is blocked.
         case waiting
 
-        var split: Split { .answer }
-
         /// An SF Symbol.
         var symbol: String {
             switch self {
             case .question: "questionmark.circle"
             case .approval, .waiting: "hand.raised"
-            }
-        }
-    }
-
-    /// The board's own tabs, in the study's order.
-    enum Split: String, CaseIterable, Sendable {
-        case approve, answer
-
-        var label: String {
-            switch self {
-            case .approve: "Approve"
-            case .answer: "Answer"
             }
         }
     }
@@ -67,21 +53,7 @@ enum Inbox {
         var question: PendingQuestion? = nil
 
         var id: String { "\(kind.rawValue)-\(taskId.uuidString)" }
-        var split: Split { kind.split }
     }
-
-    /// A chip: a source of the stream, and All.
-    struct Tab: Identifiable, Equatable, Sendable {
-        enum Tone: Equatable, Sendable { case plain, alarm }
-        let id: String
-        let label: String
-        var symbol: String? = nil
-        let count: Int
-        var tone: Tone = .plain
-    }
-
-    /// All's id.
-    nonisolated static let allTab = "all"
 
     /// The name the sidebar's old view had: a filter or saved view naming it opens the Inbox.
     nonisolated static let legacyView = "Waiting on you"

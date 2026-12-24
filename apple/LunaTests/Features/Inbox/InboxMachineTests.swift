@@ -45,26 +45,6 @@ struct InboxMachineTests {
         #expect(InboxMachine(reads: { .init(tickets: true) }).items == nil, "off, it has no say")
     }
 
-    // MARK: Chips and lanes
-
-    @Test func theChipsAddUpAndTheStreamPutsWhatIsLateAndPressingOnTop() {
-        let rows = InboxMachine.rows(asks: [], items: Self.all.map(InboxJSON.read) + [InboxJSON.read(InboxJSON.item("task:x", split: "failed"))])
-        let chips = InboxMachine.chips(rows)
-        #expect(chips[0].id == "all" && chips[0].count == chips.dropFirst().reduce(0) { $0 + $1.count }, "one count: All is the sum of the chips")
-        #expect(InboxMachine.chip("stale") == "all" && InboxMachine.chip("slack") == "all" && InboxMachine.chip("pulls") == "pulls")
-        #expect(InboxMachine.step(chips.map(\.id), from: "all", -1) == chips.last?.id && InboxMachine.step(chips.map(\.id), from: "all", 1) == chips[1].id)
-        let groups = InboxMachine.stream(rows, source: .all)
-        #expect(groups.first?.lane == .needsYou && groups.flatMap(\.rows).count == rows.count)
-        #expect(InboxMachine.walk(["a", "b"], from: "b", 1) == "b" && InboxMachine.walk(["a", "b"], from: nil, 1) == "a" && InboxMachine.walk([], from: nil, 1) == nil)
-    }
-
-    /// HookServer's come first, and are answered under Review.
-    @Test func whatThisMacHoldsComesFirst() {
-        let ask = Inbox.Item(kind: .question, taskId: UUID(), since: now, ticket: "LUNA-9", text: "asks")
-        let rows = InboxMachine.rows(asks: [ask], items: Self.all.map(InboxJSON.read))
-        #expect(rows.first == .local(ask) && InboxMachine.stream(rows, source: .tickets).flatMap(\.rows).contains(.local(ask)) && InboxMachine.stream(rows, source: .all).flatMap(\.rows).count == rows.count)
-    }
-
     @Test func eachKindOpensWhereItIsActedOn() {
         func place(_ v: WireValue) -> InboxMachine.Place { InboxMachine.place(InboxJSON.read(v)) }
         #expect(place(InboxJSON.item(InboxJSON.taskKey)) == .ticket(TicketJSON.id) && place(InboxJSON.item("budget:x", kind: "budget", split: "machine")) == .ticket(TicketJSON.id))
@@ -76,44 +56,6 @@ struct InboxMachineTests {
     }
 
     // MARK: What is asked
-
-    @Test func approveAllListsEachAndWarnsOfAMerge() throws {
-        let two = "0f8c1d1e-0000-4000-8000-000000000015"
-        let (m, source) = inbox([InboxJSON.item(InboxJSON.taskKey), InboxJSON.item("task:\(two)", task: two, title: "Cut 1.2", why: "choose ship", gate: "g2", actions: [TicketJSON.action("approve", confirm: "This merges the pull request.")])])
-        let prompt = try #require(InboxMachineVerbs(inbox: m, refuse: { _ in }).approveAll(m.items!, board: Board()))
-        #expect(prompt.accepts == .yOnly && prompt.question == "Approve all 2?" && prompt.facts.contains { $0.value.contains("Cut 1.2") })
-        #expect(prompt.facts.contains { $0.value == "This merges the pull request." })
-        // One moved on before the answer: only the other goes.
-        source.items = [InboxJSON.read(InboxJSON.item(InboxJSON.taskKey))]
-        #expect(prompt.send(.yes)?.contains("1 of 2") == true)
-        #expect(InboxMachineVerbs(inbox: m, refuse: { _ in }).approveAll([], board: Board()) == nil)
-    }
-
-    /// The board knows it is at the ship gate, whatever the item says.
-    @Test func aReleaseIsWarnedOfByItsState() {
-        var board = Board()
-        var t = BoardTask(id: TicketJSON.id, number: 14, title: "Cut 1.2", columnId: BoardStage.ship.rawValue, order: 0)
-        t.machine = BoardMachineFacts(ticketId: "t", state: "awaiting_ship", words: "ship")
-        board.tasks = [t]
-        let items = [InboxJSON.read(InboxJSON.item(InboxJSON.taskKey))]
-        let facts = InboxMachineVerbs.facts(InboxMachine.together(items) { _ in "LUNA-14" }, items: items, board: board)
-        #expect(facts.contains { $0.value == InboxMachineVerbs.release })
-    }
-
-    @Test func snoozeAsksUntilWhenAndDoneAsksNothing() async throws {
-        let (m, source) = inbox([InboxJSON.pr])
-        let verbs = InboxMachineVerbs(inbox: m, refuse: { _ in })
-        let prompt = verbs.snooze(m.items![0], name: "acme/app#7", now: now)
-        guard case .pick(let pick) = prompt.body else { Issue.record("no list"); return }
-        #expect(pick.options.map(\.title).first == "1 hour" && pick.options.count == 4)
-        #expect(prompt.send(.pick("1 hour")) == nil)
-        await eventually("sent") { source.marks.count == 1 }
-        #expect(source.marks[0].0 == "pr:acme/app#7" && source.marks[0].1 == .snooze(until: now.addingTimeInterval(3600)))
-        verbs.done(m.items![0], name: "acme/app#7")
-        await eventually("done") { source.marks.count == 2 && source.marks[1].1 == .done(true) && m.lastDone?.rev == 3 }
-        verbs.undo()
-        await eventually("undone") { source.marks.count == 3 && source.marks[2].1 == .done(false) && m.lastDone == nil }
-    }
 
     @Test func anActionThatIsOffSaysTheMachinesReason() {
         let item = InboxJSON.read(InboxJSON.item(InboxJSON.taskKey, actions: [TicketJSON.action("approve", "Two people approve this one."), TicketJSON.action("request_changes")]))

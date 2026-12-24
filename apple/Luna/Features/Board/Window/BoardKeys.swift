@@ -72,13 +72,3 @@ enum BoardKeys {
          ("O", "open session"), ("P", "open PR"), ("⌫", "delete"),
     ]
 }
-
-/// The Inbox's row walk, for the chat tabs: the item the arrows land on.
-enum InboxKeys {
-    /// The item the arrows land on: the next or previous shown, the first when none is.
-    nonisolated static func step(_ ids: [String], from current: String?, down: Bool) -> String? {
-        guard !ids.isEmpty else { return nil }
-        guard let current, let i = ids.firstIndex(of: current) else { return down ? ids.first : ids.last }
-        return ids[down ? min(ids.count - 1, i + 1) : max(0, i - 1)]
-    }
-}

@@ -5,8 +5,8 @@ import BuddyEngine
 // The priority badge the Inbox's rows and inspector share.
 
 /// P0 solid red, P1 red tint, P2 grey, P3 fainter.
-struct ChatPriorityBadge: View {
-    let badge: InboxChat.Badge
+struct InboxPriorityBadge: View {
+    let badge: InboxBadge
 
     var body: some View {
         let red = Color(hex: BotState.error.hex)

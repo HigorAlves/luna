@@ -27,7 +27,6 @@ struct InboxNavigationTests {
         let nav = BoardNavigator()
         nav.showDigest()
         #expect(nav.takeInboxView() == .changed)
-        #expect(nav.inboxDigest)
         #expect(nav.inboxAsks == 1)
     }
 

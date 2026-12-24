@@ -32,7 +32,7 @@ struct InboxRow: View {
     /// What VoiceOver reads: both lines and the age.
     nonisolated static func accessibilityLabel(_ item: InboxItem, _ story: InboxRowStory, now: Date) -> String {
         var parts = [story.label, story.title]
-        if let badge = InboxChat.badge(item.priority.flatMap(InboxSay.priority)) { parts.append(badge.label) }
+        if let badge = InboxBadge.of(item.priority.flatMap(InboxSay.priority)) { parts.append(badge.label) }
         parts.append(story.line.text)
         if let timer = InboxStory.timer(item, now: now) { parts.append(timer.text) }
         if let project = item.project { parts.append(project.name) }
@@ -88,7 +88,7 @@ struct InboxRow: View {
             }
             Text(story.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let badge = InboxChat.badge(item.priority.flatMap(InboxSay.priority)) { ChatPriorityBadge(badge: badge) }
+            if let badge = InboxBadge.of(item.priority.flatMap(InboxSay.priority)) { InboxPriorityBadge(badge: badge) }
             Group {
                 if let who = story.who { InboxWhoMark(who: who, size: Self.whoSize) } else { Color.clear }
             }

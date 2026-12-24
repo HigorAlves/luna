@@ -119,8 +119,8 @@ struct InboxInspector: View {
                     Text(project.name).lineLimit(1)
                 }
             }
-            if let badge = item.priority.flatMap(InboxSay.priority).flatMap({ InboxChat.badge($0) }) {
-                chip { ChatPriorityBadge(badge: badge) }
+            if let badge = item.priority.flatMap(InboxSay.priority).flatMap({ InboxBadge.of($0) }) {
+                chip { InboxPriorityBadge(badge: badge) }
             }
             if let who = store.stories[item.id]?.who {
                 chip {

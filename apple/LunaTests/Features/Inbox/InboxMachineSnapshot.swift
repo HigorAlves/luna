@@ -78,8 +78,8 @@ struct InboxMachineSnapshot {
     }
 
     private func with(_ body: (MachineBoardRig, FakeInboxSource) async throws -> Void) async throws {
-        let nav = BoardNavigator.shared, inbox = InboxMachine.shared, was = (nav.band, nav.inboxTab, nav.ritual, inbox.readsNow)
-        defer { nav.band = was.0; nav.inboxTab = was.1; nav.ritual = was.2; inbox.take(nil); inbox.readsNow = was.3 }
+        let nav = BoardNavigator.shared, inbox = InboxMachine.shared, was = (nav.band, nav.ritual, inbox.readsNow)
+        defer { nav.band = was.0; nav.ritual = was.1; inbox.take(nil); inbox.readsNow = was.2 }
         let rig = MachineBoardRig(tickets: tickets)
         try await rig.live()
         inbox.readsNow = { .init(tickets: true, github: true) }
@@ -88,7 +88,6 @@ struct InboxMachineSnapshot {
         source.digest = digest
         inbox.take(source)
         nav.ritual = nil
-        nav.inboxTab = "all"
         await eventually("needs") { InboxNeeds.shared.snapshot.machine?.count == source.items.count }
         try await body(rig, source)
     }

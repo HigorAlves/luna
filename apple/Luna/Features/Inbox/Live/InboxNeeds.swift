@@ -31,13 +31,12 @@ final class InboxNeeds {
 
         /// The band's badge, the header's count, Up next's.
         var count: Int { items.count + (machine?.count ?? 0) }
-        var upNext: (count: Int, title: String, detail: String, tab: String)? {
+        var upNext: (count: Int, title: String, detail: String)? {
             guard items.isEmpty, let first = machine?.first else {
-                return Inbox.upNext(items: items, board: board).map { (count, $0.title, $0.detail, tab(of: $0.tab)) }
+                return Inbox.upNext(items: items, board: board).map { (count, $0.title, $0.detail) }
             }
-            return (count, first.title, first.why, Inbox.allTab)
+            return (count, first.title, first.why)
         }
-        private func tab(of kept: String) -> String { machine != nil ? Inbox.allTab : kept }
     }
 
     /// Bumped a turn after something it depends on changed, once that change
@@ -82,7 +81,7 @@ final class InboxNeeds {
     }
 
     var count: Int { snapshot.count }
-    var upNext: (count: Int, title: String, detail: String, tab: String)? { snapshot.upNext }
+    var upNext: (count: Int, title: String, detail: String)? { snapshot.upNext }
 
     /// The inputs, read once so a change of any of them reaches `changed()`.
     /// Only these: the sessions' streamed words are not among them.
