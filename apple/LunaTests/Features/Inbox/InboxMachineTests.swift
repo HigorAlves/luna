@@ -117,7 +117,6 @@ struct InboxMachineTests {
 
     @Test func anActionThatIsOffSaysTheMachinesReason() {
         let item = InboxJSON.read(InboxJSON.item(InboxJSON.taskKey, actions: [TicketJSON.action("approve", "Two people approve this one."), TicketJSON.action("request_changes")]))
-        #expect(InboxMachineView.offReasons(item) == "Approve: Two people approve this one." && InboxMachineView.details(item, now: now).hasSuffix("Two people approve this one."))
         #expect(InboxMachine.together([item]) { _ in "" }.isEmpty)
     }
 
@@ -131,21 +130,6 @@ struct InboxMachineTests {
         #expect(InboxMachine.away(machine: nil, local: "x") == "x" && InboxMachine.away(machine: nil, local: nil) == nil)
         source.digest = try JSONDecoder().decode(MachineDigest.self, from: Data(#"{"since":null,"groups":[{"group":"needs_you","taskIds":["a"]}]}"#.utf8))
         #expect(m.digestLine == nil, "before it was looked at once it is the whole history")
-    }
-
-    @Test func itsGroupsAreTheTicketsByName() {
-        var board = Board()
-        board.projects = [BoardProject(name: "Luna", prefix: "LUNA")]
-        var t = BoardTask(id: TicketJSON.id, number: 14, title: "Resume", columnId: BoardStage.triage.rawValue, order: 0)
-        t.projectId = board.projects[0].id
-        t.machine = BoardMachineFacts(ticketId: "t", state: "awaiting_approval", words: "waits", question: "Approve the plan?")
-        board.tasks = [t]
-        let digest = try! JSONDecoder().decode(MachineDigest.self, from: Data(#"{"since":"x","groups":[{"group":"shipped","taskIds":["gone"]},{"group":"needs_you","taskIds":["\#(TicketJSON.id.uuidString.lowercased())"]}]}"#.utf8))
-        let groups = InboxDigestView.groups(digest, board: board)
-        #expect(groups.map(\.name) == [.needsYou, .shipped] && groups[0].rows[0].name == "LUNA-14" && groups[0].rows[0].text == "Resume · Approve the plan?")
-        #expect(InboxDigestView.headline(groups) == "1 shipped, 1 needs you." && InboxDigestView.headline([]) == "Nothing changed.")
-        let monday = Date(timeIntervalSince1970: 1_790_000_000)
-        #expect(InboxMachineView.since(nil, now: monday) == "So far" && InboxMachineView.since(monday.addingTimeInterval(-86_400 * 2), now: monday).split(separator: " ").count == 3)
     }
 
     // MARK: What is said

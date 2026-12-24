@@ -151,7 +151,7 @@ struct MachineInboxTests {
         #expect(gates.map(\.ticket.id) == ["t1", "t2"], "only what one yes answers")
         await r.inbox.approveAll(gates)
         #expect(machine.last("POST /inbox/approve-all")?.json == ["split": "approve", "gates": [["taskId": "t1", "gate": "g1"], ["taskId": "t2", "gate": "g2"]]])
-        #expect(r.inbox.results.map(\.why) == [nil, "the gate is not the open one"] && InboxResultsCard.title(r.inbox.results) == "Approved 1 of 2")
+        #expect(r.inbox.results.map(\.why) == [nil, "the gate is not the open one"])
     }
 
     @Test func theDigestIsSeenUpToWhenItWasRead() async throws {

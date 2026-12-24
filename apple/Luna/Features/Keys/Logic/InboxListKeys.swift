@@ -117,3 +117,11 @@ enum InboxListKeys: KeySurface {
 
     static func keys(_ action: Action) -> String { bindings.first { $0.action == action }.map { KeySequence.keycap($0.keys) } ?? "" }
 }
+
+/// An item as it was when it was asked about.
+struct InboxTarget: KeyTarget {
+    let key: String
+    let name: String
+    let rev: Int
+    static let many = "items"
+}

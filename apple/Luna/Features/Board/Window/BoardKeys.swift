@@ -66,15 +66,6 @@ enum BoardKeys {
         }
     }
 
-    /// What the board's keys still do in the Inbox, which takes its own
-    /// (↑↓, A, ↩, esc: `InboxKeys`): the bands' keys and the search.
-    nonisolated static func worksInInbox(_ action: Action) -> Bool {
-        switch action {
-        case .newTask, .todayMode, .inboxMode, .search: true
-        default: false
-        }
-    }
-
     /// The shortcut table the footer and the docs show.
     static let legend: [(keys: String, does: String)] = [
         ("/", "find a task"), ("C", "new task"), ("1–4", "priority"), ("N", "quick add"), ("X", "done"), ("T", "to Today"), ("F", "Today mode"), ("I", "Inbox"), ("space", "open"), ("A", "advance"),

@@ -75,8 +75,8 @@ struct MachineBoardSnapshot {
         return rig
     }
 
-    private func board(_ rig: MachineBoardRig, inbox: Bool = false) -> some View {
-        BoardView(selectedTask: .constant(nil), filter: .constant(.init()), onOpenSession: { _ in }, inboxMode: inbox).environment(rig.store).keyRoot(KeyRouter())
+    private func board(_ rig: MachineBoardRig) -> some View {
+        BoardView(selectedTask: .constant(nil), filter: .constant(.init()), onOpenSession: { _ in }).environment(rig.store).keyRoot(KeyRouter())
     }
 
     @Test func renderTheBoard() async throws {
@@ -92,7 +92,6 @@ struct MachineBoardSnapshot {
         try await write("board-asks", width: 1440, height: 820) { asks.store.ask(BoardAsk(title: "Move LUNA-26 to Done?", message: "This merges the pull request.", verb: "Merge", destructive: true) { _ in }); return board(asks) }
         let reason = try await rig()
         try await write("board-asks-why", width: 1440, height: 820) { reason.store.ask(BoardAsk(title: "Send LUNA-21 back?", message: "What is to change", verb: "Send back", wantsReason: true) { _ in }); return board(reason) }
-        try await write("inbox", width: 1440, height: 420) { board(live, inbox: true) }
         let away = try await rig()
         away.down()
         try await write("board-away", width: 1440, height: 820) { board(away) }

@@ -100,7 +100,6 @@ struct InboxTests {
         #expect(InboxKeys.step(["a", "b", "c"], from: "b", down: true) == "c" && InboxKeys.step(["a", "b", "c"], from: "c", down: true) == "c")
         #expect(InboxKeys.step(["a", "b"], from: nil, down: true) == "a" && InboxKeys.step(["a", "b"], from: "gone", down: false) == "b")
         #expect(InboxKeys.step([], from: nil, down: true) == nil)
-        #expect(BoardKeys.worksInInbox(.todayMode) && BoardKeys.worksInInbox(.inboxMode) && !BoardKeys.worksInInbox(.delete))
     }
 
     @Test func theNotchCountsTheInbox() {
