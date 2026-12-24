@@ -83,6 +83,7 @@ extension View {
             .environment(InboxDeck.shared)
             .environment(InboxMachine.shared)
             .environment(InboxNeeds.shared)
+            .environment(InboxStore.shared)
             .environment(InboxSay.shared)
             .environment(IslandDrafts.shared)
             .environment(IslandHotkey.shared)
