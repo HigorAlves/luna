@@ -325,7 +325,7 @@ struct GitInspector: View {
                 }
                 .frame(width: 10, height: 10)
                 .accessibilityHidden(true)
-                Text("Reading \(pull.repoName) #\(pull.pr.number) from GitHub…").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(verbatim: "Reading \(pull.repoName) #\(pull.pr.number) from GitHub…").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             .padding(.vertical, 6)
         }
