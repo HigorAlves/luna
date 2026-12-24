@@ -4,14 +4,14 @@
 // On purpose:
 // - Stale counts from the last event of the ticket, not from `updated_at`, which any edit moves.
 // - A state that holds a stage or a gate (`awaiting_ship`, `reviewing_memory`) is in a split only while its gate is open, and a ship watch is idle.
-import { GateAuto, type DigestGroup, type InboxAction, type InboxCounts, type InboxItem, InboxSplit, type PrSplit, type PullRequest, RUN_OR_GATE, type Task, isTerminal } from "@hardness/contracts";
+import { GateAuto, type DigestGroup, type InboxAction, type InboxCounts, type InboxItem, type InboxPr, InboxSplit, type PrSplit, type PullRequest, RUN_OR_GATE, type Task, isTerminal } from "@hardness/contracts";
 
 /** A running stage nobody has heard from for this long reads as stale. */
 export const STALE_MS = 20 * 60_000;
 
 /** What the rules read of a ticket and what the machine knows beside it. */
 export interface TicketFacts {
-  task: Pick<Task, "id" | "title" | "state" | "route" | "repoPath" | "waitingOnYou" | "running" | "queued" | "reason" | "sla" | "gate" | "jira" | "record" | "createdAt" | "updatedAt">;
+  task: Pick<Task, "id" | "title" | "state" | "route" | "repoPath" | "waitingOnYou" | "running" | "queued" | "reason" | "sla" | "gate" | "jira" | "record" | "createdAt" | "updatedAt" | "identifier" | "repo" | "projectRef" | "lastRun" | "retries" | "branch">;
   /** When it entered its state; null on rows from before that was kept. */
   stateSince: string | null;
   /** Its last event; null before the first. */
@@ -63,6 +63,16 @@ export const noFacts = (): InboxFacts => ({ tickets: [], prs: [], ticketDrafts: 
 
 /** An item before a person's marks are laid over it. `episode` names what it stands at: a mark made on another one does not hold. */
 export type InboxEntry = Omit<InboxItem, "rev" | "seenAt" | "snoozedUntil" | "doneAt"> & { episode: string };
+
+/** "pandacode" from "acme/pandacode" or "github.com/acme/pandacode". */
+export function shortRepo(repo: string): string {
+  return repo.split("/").at(-1) ?? repo;
+}
+
+/** `owner/name` from `owner/name` or `host/owner/name`. */
+const ownerName = (repo: string): string => repo.split("/").slice(-2).join("/");
+
+const noNames = { state: null, project: null, who: null, lastRun: null, tries: null, pr: null } as const;
 
 // --- Tickets ---------------------------------------------------------------------------------------
 
@@ -149,7 +159,27 @@ function gateOf(task: TicketFacts["task"]): InboxItem["gate"] {
 const priorityOf = ({ record }: TicketFacts["task"]): InboxItem["priority"] => record?.urgencyDetail?.priority ?? null;
 const overdueOf = ({ sla }: TicketFacts["task"]): boolean => [sla?.gate, sla?.stage, sla?.cycle, sla?.jiraDue].some((clock) => clock?.overdue === true);
 
-function ticketEntry(t: TicketFacts, now: Date): InboxEntry | null {
+/** What a ticket's item names: its label, project, last run and tries, and the PR of its branch. */
+function ticketNames({ task }: TicketFacts, prs: readonly PullRequest[]): Pick<InboxItem, "ref" | "state" | "project" | "who" | "lastRun" | "tries" | "pr"> {
+  const repo = task.repo === null ? null : ownerName(task.repo);
+  const found = task.branch === null || repo === null ? undefined : prs.find((p) => p.headRef === task.branch && p.repo === repo);
+  return {
+    ref: { label: task.identifier ?? task.title, repo, number: null, url: task.jira?.url ?? null, host: null },
+    state: task.state,
+    project: task.projectRef === null ? null : { name: task.projectRef.name, hue: task.projectRef.hue },
+    who: null,
+    lastRun: task.lastRun === null ? null : { stage: task.lastRun.stage, outcome: task.lastRun.outcome, summary: task.lastRun.summary, at: task.lastRun.at },
+    tries: task.retries.total,
+    pr: found === undefined ? null : prNamed(found),
+  };
+}
+
+const prNamed = (pr: PullRequest): InboxPr => ({
+  repo: pr.repo, number: pr.number, url: pr.url, host: pr.host ?? null,
+  checks: { state: pr.checks.state, passed: pr.checks.passed, total: pr.checks.total, failed: pr.checks.failed.map((c) => c.name) },
+});
+
+function ticketEntry(t: TicketFacts, now: Date, prs: readonly PullRequest[]): InboxEntry | null {
   const split = ticketSplit(t, now);
   if (split === null) return null;
   const { task } = t;
@@ -159,18 +189,18 @@ function ticketEntry(t: TicketFacts, now: Date): InboxEntry | null {
     key: `task:${task.id}`, kind: "ticket", taskId: task.id, split, title: task.title,
     why: stale ? `${statusLabel(task)}: nothing heard from it` : (task.reason ?? statusLabel(task)),
     since, overdue: overdueOf(task), priority: priorityOf(task), gate: gateOf(task), actions: t.actions,
-    episode: `${split}|${task.gate?.id ?? since}`,
+    episode: `${split}|${task.gate?.id ?? since}`, ...ticketNames(t, prs),
   };
 }
 
 const basename = (path: string): string => path.replace(/\/+$/, "").split("/").at(-1) ?? path;
 
 /** What the machine waits for about a ticket, whatever the ticket itself waits for. */
-function besideTicket(t: TicketFacts): InboxEntry[] {
+function besideTicket(t: TicketFacts, prs: readonly PullRequest[]): InboxEntry[] {
   const { task, hold } = t;
   if (isTerminal(task.state)) return [];
   const found: InboxEntry[] = [];
-  const base = { taskId: task.id, split: "machine" as const, title: task.title, overdue: false, priority: priorityOf(task), gate: null };
+  const base = { taskId: task.id, split: "machine" as const, title: task.title, overdue: false, priority: priorityOf(task), gate: null, ...ticketNames(t, prs) };
   if (hold && task.queued) {
     const why = task.repoPath ? hold.why.replaceAll(task.repoPath, basename(task.repoPath)) : hold.why;
     found.push({ ...base, key: `budget:${task.id}`, kind: "budget", why, since: hold.at, actions: [allowed("raise")], episode: "held" });
@@ -201,6 +231,8 @@ function prEntry(pr: PullRequest): InboxEntry | null {
     since: asked ?? pr.updatedAt, overdue: false, priority: null, gate: null,
     actions: pr.actions.map((a) => action(a.action, a.reason)),
     episode: `${pr.split}|${pr.split === "review_requested" ? (asked ?? "") : (pr.headSha ?? "")}`,
+    ref: { label: `${shortRepo(pr.repo)} #${pr.number}`, repo: pr.repo, number: pr.number, url: pr.url, host: pr.host ?? null },
+    state: null, project: null, who: { login: pr.reviewRequestedBy ?? pr.author, host: pr.host ?? null }, lastRun: null, tries: null, pr: prNamed(pr),
   };
 }
 
@@ -211,18 +243,19 @@ const DRAFT_ACTIONS = [allowed("approve"), allowed("edit"), allowed("ignore")];
 type Timed<T> = Omit<T, "since"> & { since: string | null };
 
 function draftEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
-  const base = { taskId: null, split: "review" as const, overdue: false, priority: null, gate: null, actions: DRAFT_ACTIONS };
+  const base = { taskId: null, split: "review" as const, overdue: false, priority: null, gate: null, actions: DRAFT_ACTIONS, ...noNames };
+  const named = (label: string): Pick<InboxItem, "ref"> => ({ ref: { label, repo: null, number: null, url: null, host: null } });
   return [
-    ...facts.ticketDrafts.filter((d) => OPEN_DRAFT.has(d.status)).map((d) => ({ ...base, key: `ticket_draft:${d.id}`, kind: "ticket_draft" as const, title: `${d.ticket} ${d.title}`, why: `${d.kind.replace(/_/g, " ")} draft`, since: d.since, episode: d.hash })),
-    ...facts.complianceDrafts.filter((d) => OPEN_DRAFT.has(d.status)).map((d) => ({ ...base, key: `compliance_draft:${d.id}`, kind: "compliance_draft" as const, title: d.title, why: d.summary || `${d.kind.replace(/_/g, " ")} draft`, since: d.since, episode: d.hash })),
+    ...facts.ticketDrafts.filter((d) => OPEN_DRAFT.has(d.status)).map((d) => ({ ...base, key: `ticket_draft:${d.id}`, kind: "ticket_draft" as const, ...named(d.ticket), title: `${d.ticket} ${d.title}`, why: `${d.kind.replace(/_/g, " ")} draft`, since: d.since, episode: d.hash })),
+    ...facts.complianceDrafts.filter((d) => OPEN_DRAFT.has(d.status)).map((d) => ({ ...base, key: `compliance_draft:${d.id}`, kind: "compliance_draft" as const, ...named("Compliance"), title: d.title, why: d.summary || `${d.kind.replace(/_/g, " ")} draft`, since: d.since, episode: d.hash })),
   ];
 }
 
 function machineEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
-  const base = { taskId: null, split: "machine" as const, overdue: false, priority: null, gate: null, since: null };
+  const base = { taskId: null, split: "machine" as const, overdue: false, priority: null, gate: null, since: null, ...noNames };
   return [
-    ...facts.bases.map((b) => ({ ...base, key: `base:${b.repo}:${b.kind}`, kind: "base" as const, title: b.repo, why: b.kind === "base" ? `${b.ref} waits for approval` : b.changed ? `${b.path ?? "Dockerfile"} changed since approval` : `${b.path ?? "Dockerfile"} waits for approval`, actions: [allowed("approve")], episode: b.ref })),
-    ...facts.mcp.filter((m) => !m.loggedIn).map((m) => ({ ...base, key: `mcp:${m.server}`, kind: "mcp" as const, title: m.server, why: "not logged in", actions: [allowed("login")], episode: "logged out" })),
+    ...facts.bases.map((b) => ({ ...base, key: `base:${b.repo}:${b.kind}`, kind: "base" as const, ref: { label: shortRepo(b.repo), repo: b.repo, number: null, url: null, host: null }, title: b.repo, why: b.kind === "base" ? `${b.ref} waits for approval` : b.changed ? `${b.path ?? "Dockerfile"} changed since approval` : `${b.path ?? "Dockerfile"} waits for approval`, actions: [allowed("approve")], episode: b.ref })),
+    ...facts.mcp.filter((m) => !m.loggedIn).map((m) => ({ ...base, key: `mcp:${m.server}`, kind: "mcp" as const, ref: { label: m.server, repo: null, number: null, url: null, host: null }, title: m.server, why: "not logged in", actions: [allowed("login")], episode: "logged out" })),
   ];
 }
 
@@ -231,7 +264,7 @@ function machineEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
 /** Every item, oldest first: the one waiting longest is on top. `firstSeen` gives the items with no time of their own theirs, by key. */
 export function inboxItems(facts: InboxFacts, now: Date, firstSeen: ReadonlyMap<string, string> = new Map()): InboxEntry[] {
   const found: Array<Timed<InboxEntry>> = [
-    ...facts.tickets.flatMap((t) => [ticketEntry(t, now), ...besideTicket(t)]),
+    ...facts.tickets.flatMap((t) => [ticketEntry(t, now, facts.prs), ...besideTicket(t, facts.prs)]),
     ...facts.prs.map(prEntry),
     ...draftEntries(facts),
     ...machineEntries(facts),
@@ -266,6 +299,13 @@ export interface InboxMark {
 export function hiddenBy(mark: InboxMark | undefined, episode: string, now: Date): boolean {
   if (!mark || mark.episode !== episode) return false;
   return mark.doneAt !== null || (mark.snoozedUntil !== null && mark.snoozedUntil.getTime() > now.getTime());
+}
+
+/** Which marked list an item is in: `done`, else `snoozed` while the snooze lasts; null for another episode's mark, or none. */
+export function markedBy(mark: InboxMark | undefined, episode: string, now: Date): "snoozed" | "done" | null {
+  if (!mark || mark.episode !== episode) return null;
+  if (mark.doneAt !== null) return "done";
+  return mark.snoozedUntil !== null && mark.snoozedUntil.getTime() > now.getTime() ? "snoozed" : null;
 }
 
 // --- The digest ------------------------------------------------------------------------------------

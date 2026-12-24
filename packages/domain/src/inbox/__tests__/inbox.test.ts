@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { facts, pr, ticket } from "@hardness/testing/inbox-facts";
-import { STALE_MS, digestOf, hiddenBy, inboxCounts, inboxItems, lookOf, ticketSplit } from "../inbox.ts";
+import { STALE_MS, digestOf, hiddenBy, inboxCounts, inboxItems, lookOf, markedBy, shortRepo, ticketSplit } from "../inbox.ts";
 
 const AT = Date.parse("2026-10-22T23:24:22.089Z");
 const at = (ms: number) => new Date(ms);
@@ -257,5 +257,84 @@ describe("the digest (digest.rs)", () => {
     expect(digestOf(tickets, new Date("2026-10-22T21:00:00Z")).map((g) => g.group)).toEqual(["shipped", "needs_you", "closed"]);
     expect(Object.values(groups(tickets, null)).flat(), "a first run shows everything with a group").toHaveLength(5);
     expect(groups(tickets, "2026-10-22T20:30:00Z").closed, "changed at that moment is not after it").toEqual(["new-closed"]);
+  });
+});
+
+describe("shortRepo", () => {
+  it("keeps the name of a repository, with or without its host", () => {
+    expect(shortRepo("acme/pandacode")).toBe("pandacode");
+    expect(shortRepo("github.com/acme/pandacode")).toBe("pandacode");
+    expect(shortRepo("pandacode")).toBe("pandacode");
+  });
+});
+
+describe("markedBy", () => {
+  const mark = { episode: "e1", snoozedUntil: null, doneAt: null, seenAt: null, rev: 1 };
+  it("names the list a mark puts an item in", () => {
+    expect(markedBy({ ...mark, doneAt: now }, "e1", now)).toBe("done");
+    expect(markedBy({ ...mark, snoozedUntil: at(now.getTime() + 1) }, "e1", now)).toBe("snoozed");
+    expect(markedBy({ ...mark, doneAt: now, snoozedUntil: at(now.getTime() + 1) }, "e1", now), "done wins").toBe("done");
+    expect(markedBy({ ...mark, snoozedUntil: at(now.getTime()) }, "e1", now), "the snooze ended").toBeNull();
+    expect(markedBy({ ...mark, doneAt: now }, "e2", now), "another episode").toBeNull();
+    expect(markedBy(undefined, "e1", now)).toBeNull();
+    expect(markedBy({ ...mark, seenAt: now }, "e1", now), "seen is not a list").toBeNull();
+  });
+});
+
+describe("what an item names", () => {
+  const one = (f: Parameters<typeof facts>[0]) => inboxItems(facts(f), now)[0]!;
+  const run = { stage: "implementing", engine: null, outcome: "fail", summary: "Two tests failed", at: "2026-10-22T23:00:00.000Z" } as never;
+  const planned = ticket("a", "awaiting_ship", {
+    waiting: true, identifier: "LUNA-41", repo: "github.com/acme/app", branch: "luna-41",
+    jira: { key: "LUNA-41", url: "https://jira.example/browse/LUNA-41" } as never,
+    projectRef: { id: "p1", name: "Checkout", prefix: "CO", hue: 210 }, lastRun: run, retries: { verify: 1, e2e: 0, ci: 1, total: 2 },
+  });
+
+  it("a ticket carries its label, repository, Jira url, state, project, last run and tries", () => {
+    const item = one({ tickets: [ticket("a", "escalated", { identifier: "LUNA-41", repo: "github.com/acme/app", jira: planned.task.jira, projectRef: planned.task.projectRef, lastRun: run, retries: planned.task.retries })] });
+    expect(item).toMatchObject({
+      ref: { label: "LUNA-41", repo: "acme/app", number: null, url: "https://jira.example/browse/LUNA-41", host: null },
+      state: "escalated", project: { name: "Checkout", hue: 210 }, who: null, tries: 2, pr: null,
+      lastRun: { stage: "implementing", outcome: "fail", summary: "Two tests failed", at: "2026-10-22T23:00:00.000Z" },
+    });
+  });
+
+  it("a ticket with no identifier is labelled by its title, and with no repository or Jira link names neither", () => {
+    expect(one({ tickets: [ticket("a", "escalated", { title: "Fix login" })] })).toMatchObject({ ref: { label: "Fix login", repo: null, url: null }, project: null, lastRun: null, tries: 0 });
+  });
+
+  it("a ticket carries the pull request of its branch, and none when no pull request has that branch in its repository", () => {
+    const theirs = pr("ci_failed", { repo: "acme/app", number: 7, headRef: "luna-41", url: "https://github.com/acme/app/pull/7", host: "github.com", checks: { state: "failure", passed: 3, total: 5, failed: [{ name: "build" }], all: [] } as never });
+    expect(one({ tickets: [planned], prs: [theirs] }).pr).toEqual({ repo: "acme/app", number: 7, url: "https://github.com/acme/app/pull/7", host: "github.com", checks: { state: "failure", passed: 3, total: 5, failed: ["build"] } });
+    expect(one({ tickets: [planned], prs: [pr("ci_failed", { headRef: "other" })] }).pr, "another branch").toBeNull();
+    expect(one({ tickets: [planned], prs: [pr("ci_failed", { repo: "acme/other", headRef: "luna-41" })] }).pr, "another repository").toBeNull();
+    expect(one({ tickets: [planned] }).pr).toBeNull();
+  });
+
+  it("a pull request names itself, its host and who asked, else its author", () => {
+    const asked = inboxItems(facts({ prs: [pr("review_requested", { host: "ghe.example", reviewRequestedBy: "ana" })] }), now)[0]!;
+    expect(asked).toMatchObject({
+      ref: { label: "app #12", repo: "acme/app", number: 12, url: "u", host: "ghe.example" }, state: null, project: null, who: { login: "ana", host: "ghe.example" }, lastRun: null, tries: null,
+      pr: { repo: "acme/app", number: 12, url: "u", host: "ghe.example", checks: { state: "none", passed: 0, total: 0, failed: [] } },
+    });
+    expect(one({ prs: [pr("ci_failed")] })).toMatchObject({ ref: { host: null }, who: { login: "them", host: null }, pr: { host: null } });
+  });
+
+  it("a draft, a base and an MCP login carry their labels", () => {
+    const draft = { ticket: "LUNA-9", id: "d1", kind: "split", status: "waiting", title: "Split it", since: null, hash: "h1" };
+    const compliance = { id: "c1", kind: "policy", status: "waiting", title: "Rule", summary: "", since: "2026-10-22T00:00:00.000Z", hash: "h2" };
+    const items = inboxItems(facts({ ticketDrafts: [draft], complianceDrafts: [compliance], bases: [{ repo: "acme/pandacode", kind: "base", ref: "node:22" }], mcp: [{ server: "files", loggedIn: false }] }), now);
+    const label = (key: string) => items.find((i) => i.key === key)!.ref;
+    expect(label("ticket_draft:d1")).toEqual({ label: "LUNA-9", repo: null, number: null, url: null, host: null });
+    expect(label("compliance_draft:c1")?.label).toBe("Compliance");
+    expect(label("base:acme/pandacode:base")).toEqual({ label: "pandacode", repo: "acme/pandacode", number: null, url: null, host: null });
+    expect(label("mcp:files")?.label).toBe("files");
+    for (const item of items) expect(item).toMatchObject({ state: null, project: null, who: null, lastRun: null, tries: null, pr: null });
+  });
+
+  it("every item carries its episode", () => {
+    const items = inboxItems(facts({ tickets: [planned], prs: [pr("review_requested")], mcp: [{ server: "files", loggedIn: false }] }), now);
+    expect(items.length).toBeGreaterThan(1);
+    for (const item of items) expect(item.episode).toEqual(expect.any(String));
   });
 });
