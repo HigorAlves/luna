@@ -100,7 +100,7 @@ struct InboxVerbsTests {
 
     @Test func theLinesComeInOrderWithTheFirstPrimary() {
         let lines = InboxVerbs.lines(local(.approval), InboxVerbFacts(agent: "Codex"))
-        #expect(lines.map(\.verb) == [.allowOnce, .allowSession, .deny, .openSession])
+        #expect(lines.map(\.verb) == [.allowOnce, .alwaysAllow, .deny, .openSession])
         #expect(lines.map(\.primary) == [true, false, false, false])
         #expect(lines.map(\.key) == ["a", nil, "r", "f"])
         #expect(lines[0].does == "it runs; Codex asks again next time" && lines[2].does == "Codex gets your note and tries another way")

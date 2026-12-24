@@ -9,7 +9,7 @@ import LunaMachine
 /// What can be done to an item.
 enum InboxVerb: String, CaseIterable, Sendable {
     // A request of this Mac, through `InboxDeck`.
-    case answer, allowOnce, allowSession, deny, openSession, reply, stepDone, notNow, askWhere, stopTurn, keepWaiting
+    case answer, allowOnce, alwaysAllow, deny, openSession, reply, stepDone, notNow, askWhere, stopTurn, keepWaiting
     // A ticket's, through `TicketVerbs`.
     case approve, ship, retry, resume, answerQuestions, sendBack, reject, archive, openRun, abort, raise, hold, openTicket
     // A pull request.
@@ -24,7 +24,7 @@ enum InboxVerb: String, CaseIterable, Sendable {
         switch self {
         case .answer, .answerQuestions: "Answer"
         case .allowOnce: "Allow once"
-        case .allowSession: "Allow for this session"
+        case .alwaysAllow: "Always allow"
         case .deny: "Deny…"
         case .openSession: "Open the session"
         case .reply: "Reply…"
@@ -201,7 +201,7 @@ enum InboxVerbs {
         switch item.kind {
         case .question:
             return item.entry?.question?.answerable == true ? [.answer, .openSession] : [.openSession]
-        case .approval: return [.allowOnce, .allowSession, .deny, .openSession]
+        case .approval: return [.allowOnce, .alwaysAllow, .deny, .openSession]
         case .waiting: return [.reply, .openSession]
         case .step: return [.stepDone, .notNow, .openSession]
         case .plan, .check, .design, .setup, .memory:
@@ -255,7 +255,7 @@ enum InboxVerbs {
     /// Whether the verb is sent to the Harness; a request of this Mac never is.
     private nonisolated static func reachesHarness(_ verb: InboxVerb, _ item: InboxItem) -> Bool {
         switch verb {
-        case .answer, .allowOnce, .allowSession, .deny, .openSession, .reply, .stepDone, .notNow, .askWhere, .stopTurn, .keepWaiting,
+        case .answer, .allowOnce, .alwaysAllow, .deny, .openSession, .reply, .stepDone, .notNow, .askWhere, .stopTurn, .keepWaiting,
              .readProposal, .createProposal, .ignoreProposal, .openRun, .openTicket, .reviewInGit, .open:
             false
         case .snooze, .done, .wake, .undo:
@@ -278,7 +278,7 @@ enum InboxVerbs {
         case .answer: return "sends your pick to the session; it goes on at once"
         case .openSession: return facts.runByLuna ? "the session, in Sessions" : "the terminal, to answer there"
         case .allowOnce: return "it runs; \(agent) asks again next time"
-        case .allowSession: return "it runs without asking until the session ends"
+        case .alwaysAllow: return "it runs, and the agent can stop asking for it"
         case .deny: return "\(agent) gets your note and tries another way"
         case .reply: return "the session gets your words and goes on"
         case .stepDone: return "the session is told the step is done"
