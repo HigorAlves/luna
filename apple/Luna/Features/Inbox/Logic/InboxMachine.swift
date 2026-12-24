@@ -27,6 +27,37 @@ protocol InboxMachineSource: AnyObject {
     func approveAll(_ gates: InboxApproveAll) async throws -> [InboxApproved.Result]
     func digestSeen() async -> String?
     func refresh()
+
+    /// The Harness can't be reached: nothing of it is shown or counted.
+    var isDown: Bool { get }
+    /// What a person snoozed that still stands (`GET /inbox?state=snoozed`), soonest to wake first.
+    var snoozed: [MachineInbox.Item] { get }
+    /// What a person marked done that still stands (`GET /inbox?state=done`), newest first.
+    var done: [MachineInbox.Item] { get }
+    /// The machine answered `?state=`.
+    var keepsMarks: Bool { get }
+    /// The notices of the last 7 days, newest first, 200 at most, with their words.
+    var feed: [MachineNotice] { get }
+    /// The machine answered `GET /notices?since=`.
+    var keepsFeed: Bool { get }
+    /// Where the person last looked: the digest's `since`.
+    var feedSeenAt: Date? { get }
+    /// Moves the seen mark to `at` (`POST /digest/seen`), then reads the digest; nil when it went through.
+    func seenUpTo(_ at: Date) async -> String?
+    /// `POST /inbox/{key}/act`: the page a login opens, or why not.
+    func act(_ key: String, _ hint: InboxHint, episode: String) async -> (url: URL?, why: String?)
+}
+
+extension InboxMachineSource {
+    var isDown: Bool { false }
+    var snoozed: [MachineInbox.Item] { [] }
+    var done: [MachineInbox.Item] { [] }
+    var keepsMarks: Bool { false }
+    var feed: [MachineNotice] { [] }
+    var keepsFeed: Bool { false }
+    var feedSeenAt: Date? { nil }
+    func seenUpTo(_ at: Date) async -> String? { InboxMachine.notTheHarness }
+    func act(_ key: String, _ hint: InboxHint, episode: String) async -> (url: URL?, why: String?) { (nil, InboxMachine.notTheHarness) }
 }
 
 @MainActor
@@ -72,12 +103,45 @@ final class InboxMachine {
         if self.source !== source { self.source = source; results = []; lastDone = nil }
     }
 
-    /// What waits, of what the machine reads; nil while the machine has no say here.
+    nonisolated static let notTheHarness = "The Inbox isn't the Harness's."
+
+    /// What waits, of what the machine reads; nil while the machine has no say here. Empty while the Harness is down.
     var items: [MachineInbox.Item]? {
         guard let source else { return nil }
+        if source.isDown { return [] }
         let reads = self.reads
         return source.items.filter { reads.has($0.kind) }
     }
+
+    /// The Harness is on and can't be reached.
+    var isDown: Bool { source?.isDown == true }
+
+    /// What a person snoozed, of what the machine reads, soonest to wake first.
+    var snoozed: [MachineInbox.Item] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.snoozed.filter { reads.has($0.kind) }
+    }
+
+    /// What a person marked done, of what the machine reads, newest first.
+    var done: [MachineInbox.Item] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.done.filter { reads.has($0.kind) }
+    }
+
+    /// False from an older machine: Snoozed and Done are then empty for want of a list, not because nothing is marked.
+    var keepsMarks: Bool { source?.keepsMarks == true }
+
+    /// What changed in the last 7 days, newest first, of what the machine reads.
+    var feed: [MachineNotice] {
+        guard let source, !source.isDown else { return [] }
+        let reads = self.reads
+        return source.feed.filter { reads.has($0) }
+    }
+
+    var keepsFeed: Bool { source?.keepsFeed == true }
+    var feedSeenAt: Date? { source?.feedSeenAt }
 
     /// Whether the machine has told it makes no notices: what Luna reads of it is then said as before.
     var makesNoNotices: Bool { source?.makesNotices == false }
@@ -100,6 +164,12 @@ final class InboxMachine {
     @discardableResult
     func digestSeen() async -> String? { await source?.digestSeen() }
 
+    /// Everything up to `at` was looked at; nil when it went through, else why not.
+    func seenUpTo(_ at: Date) async -> String? {
+        guard let source else { return Self.notTheHarness }
+        return await source.seenUpTo(at)
+    }
+
     nonisolated static let awayHead = "While you were away: "
     /// Home's card has half the room: the line without its head.
     nonisolated static func short(_ line: String) -> String { line.hasPrefix(awayHead) ? String(line.dropFirst(awayHead.count)) : line }
@@ -108,9 +178,23 @@ final class InboxMachine {
 
     /// Nil when it went through, else why not.
     func mark(_ key: String, _ mark: InboxMark) async -> String? {
-        guard let source else { return "The Inbox isn't the Harness's." }
+        guard let source else { return Self.notTheHarness }
         if let why = source.refusal { return why }
         return await source.mark(key, mark, rev: nil)
+    }
+
+    /// A mark on an item that is not listed now (a snoozed or a done one): made on its own rev.
+    func mark(_ item: MachineInbox.Item, _ mark: InboxMark) async -> String? {
+        guard let source else { return Self.notTheHarness }
+        if let why = source.refusal { return why }
+        return await source.mark(item.key, mark, rev: item.rev)
+    }
+
+    /// Runs the item's hint; the page a login opens, or why not.
+    func act(_ item: MachineInbox.Item, _ hint: InboxHint) async -> (url: URL?, why: String?) {
+        guard let source else { return (nil, Self.notTheHarness) }
+        if let why = source.refusal { return (nil, why) }
+        return await source.act(item.key, hint, episode: item.episode ?? "")
     }
 
     struct Done: Identifiable, Equatable {
@@ -368,7 +452,10 @@ extension InboxMachine {
 
     nonisolated static func place(_ item: MachineInbox.Item) -> Place {
         switch item.kind {
-        case .pr: return pullURL(item.key).map(Place.pull) ?? .nowhere
+        case .pr:
+            // GitHub Enterprise opens on its own host.
+            if let url = item.ref?.url.flatMap(URL.init(string:)), url.scheme == "https", url.host() != nil { return .pull(url) }
+            return pullURL(item.key).map(Place.pull) ?? .nowhere
         case .ticketDraft: return .machine(.tickets)
         case .complianceDraft: return .machine(.compliance)
         case .base: return .machine(.repos)
