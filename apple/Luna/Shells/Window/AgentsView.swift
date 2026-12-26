@@ -117,8 +117,9 @@ struct AgentsView: View {
     static let sidebarWidth: (min: CGFloat, ideal: CGFloat, max: CGFloat) = (220, 260, 380)
 
     /// Luna's window as `openAgents` shows it: a hosting controller (the split view bridges its toolbar through
-    /// it), a hidden toolbar, the minimum and opening sizes.
-    static func makeWindow() -> NSWindow {
+    /// it), a hidden toolbar, the minimum and opening sizes. `make` builds the window around the controller: a test's
+    /// keeps its frame on a screen smaller than the window, where AppKit would shrink it.
+    static func makeWindow(_ make: (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }) -> NSWindow {
         // A hosting controller, not a bare hosting view: the split view
         // bridges its toolbar through the controller. A toolbar must already
         // exist, else installing one mid-layout throws; it is kept hidden.
@@ -126,7 +127,7 @@ struct AgentsView: View {
         // SwiftUI must not push the split view's min and max sizes into the
         // window's constraints: it does so mid-layout and AppKit throws.
         hosting.sizingOptions = []
-        let win = NSWindow(contentViewController: hosting)
+        let win = make(hosting)
         win.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
         win.contentMinSize = AgentsView.minSize
         // Named for the Window menu and accessibility, never drawn: the top of

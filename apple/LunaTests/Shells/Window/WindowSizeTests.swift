@@ -16,6 +16,12 @@ struct WindowSizeTests {
 
     private let nav = BoardNavigator.shared
 
+    /// Luna's window, kept from fitting itself to the screen: a CI Mac's screen is smaller than the window's
+    /// minimum, and what AppKit does to fit it there is no mode's doing.
+    private final class Unfitted: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
     func seed(_ jira: Jira) {
         switch jira {
         case .noMachine:
@@ -68,7 +74,7 @@ struct WindowSizeTests {
     func switchingModesNeverResizesTheWindow(jira: Jira, atMinimum: Bool) async {
         seed(jira)
         let size = atMinimum ? AgentsView.minSize : AgentsView.openSize
-        let window = AgentsView.makeWindow()
+        let window = AgentsView.makeWindow { Unfitted(contentViewController: $0) }
         window.setContentSize(size)
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentViewController = nil; reset(); nav.pageTask = nil; BoardStore.shared.update { $0 = Board() } }
@@ -90,7 +96,7 @@ extension WindowSizeTests {
     func choosingJiraFromSessionsNeverGrowsTheWindow(jira: Jira) async {
         seed(jira)
         BoardNavigator.shared.show(session: "none")
-        let window = AgentsView.makeWindow()
+        let window = AgentsView.makeWindow { Unfitted(contentViewController: $0) }
         window.setContentSize(AgentsView.minSize)
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentViewController = nil; reset() }
