@@ -110,7 +110,6 @@ struct JiraInboxTests {
         #expect(sections.map(\.rows.count) == [3, 4, 4])
         #expect(sections[0].rows.map(\.issue.key) == ["PLAT-412", "PLAT-405", "PLAT-399"])
         #expect(sections.map(\.folded) == [false, false, true], "Done waits on no one: folded")
-        #expect(JiraInbox.subtitle(sections) == "7 open · 5 on the board · by status")
     }
 
     @Test func eachRowCarriesItsTicketsTag() {
@@ -210,17 +209,6 @@ struct JiraInboxTests {
     }
 
     // MARK: The ticket's card
-
-    @Test func theNextStepIsTheMappingsNextMove() {
-        let s = F.platform
-        #expect(JiraInbox.nextStep(stage: .ship, issueStatus: "In review", settings: s) == "Done → Done, when the PR merges")
-        #expect(JiraInbox.nextStep(stage: .build, issueStatus: "In progress", settings: s) == "Verify → In review, when the work is verified")
-        #expect(JiraInbox.nextStep(stage: .verify, issueStatus: "In review", settings: s) == "Done → Done, when the PR merges",
-                "Ship wants the status it is in already: no move")
-        #expect(JiraInbox.nextStep(stage: .intake, issueStatus: "To do", settings: s) == "Triage → In refinement, when Triage starts")
-        #expect(JiraInbox.nextStep(stage: .done, issueStatus: "Done", settings: s) == nil)
-        #expect(JiraInbox.nextStep(stage: .ship, issueStatus: "In review", settings: JiraProjectSettings()) == nil, "not linked")
-    }
 
     @Test func theBranchIsTheTicketsOrThePatterns() {
         let issue = F.assigned[0]

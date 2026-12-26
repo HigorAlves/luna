@@ -48,7 +48,7 @@ const AREA_OF: Record<string, StreamArea> = {
   "task.metrics": "metrics", "budget.alert": "budgets", "budgets.changed": "budgets",
   "entity.updated": "planner", "entity.deleted": "planner",
   "github.prs": "github", "github.prs.all": "github", "github.activity": "github",
-  "jira.changed": "jira",
+  "jira.changed": "jira", "jira.activity": "jira",
   "inbox.changed": "inbox", "notices.changed": "notices", "floor.changed": "floor", "backlog.changed": "backlog", "tickets.changed": "tickets",
   "compliance.changed": "compliance", "economy.changed": "economy", "repos.changed": "repos",
   "settings.changed": "settings", "credentials.changed": "credentials", "job.changed": "jobs", "project.changed": "projects",

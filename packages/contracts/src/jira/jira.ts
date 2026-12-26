@@ -2,6 +2,7 @@
 // status each task state moves it to. The machine syncs; the board shows the link and the SLA.
 import { z } from "zod";
 
+import type { Column } from "../card/columns.ts";
 import type { TaskState } from "../index.ts";
 
 /** The linked issue as the machine last saw it (JiraWatch refreshes it every few minutes). */
@@ -131,6 +132,13 @@ export interface JiraIssueRow {
   /** The open ticket linked to it. */
   taskId: string | null;
   actions: JiraItemAction[];
+  /** The open ticket that carries it, with its state; null when none. */
+  ticket?: JiraRowTicket | null;
+  /** The newest of its ticket's `jira.*` events and its outcomes; null when none. */
+  lastEvent?: JiraRowEvent | null;
+  /** How many comments it has. Not `comments`: `JiraIssueDetail.comments` is the list. */
+  commentCount?: number | null;
+  lastComment?: JiraRowComment | null;
 }
 
 export interface JiraCommentView {
@@ -148,6 +156,10 @@ export interface JiraIssueDetail extends JiraIssueRow {
   components: string[];
   /** Oldest first. */
   comments: JiraCommentView[];
+  /** Jira's own history of it, newest first, 100 at most. */
+  history?: JiraHistoryEntry[];
+  /** What the machine recorded of it (its tickets' events and its outcomes), newest first, 50 at most. */
+  activity?: JiraActivityItem[];
 }
 
 /** The lists `GET /jira/issues` knows: yours open, yours done this week, those you reported or watch, those changed this week, and what the intakes match. */
@@ -239,9 +251,128 @@ export interface JiraRepoView {
   /** Whether the settings map it. */
   mapped: boolean;
   project: string | null;
-  intake: { jql: string; everySecs: number } | null;
+  intake: { jql: string; everySecs: number; lastPolledAt?: string | null; error?: string | null } | null;
   on: Record<string, string>;
   comments: "none" | "milestones" | "gates";
   fields: Record<string, Record<string, string>>;
   branch: string;
+}
+
+/** Who did what an activity item says: Luna (the machine), the person who uses Luna, Jira itself, an intake, a site. */
+export const JiraActivityBy = z.enum(["machine", "person", "jira", "intake", "site"]);
+export type JiraActivityBy = z.infer<typeof JiraActivityBy>;
+
+/** What happened, one word each. */
+export const JiraActivityKind = z.enum([
+  "moved", "move_refused", "reached", "commented", "linked", "unlinked", "imported",
+  "intake_took", "intake_brief", "intake_declined", "intake_held", "intake_compliance", "intake_drafted",
+  "site_failed", "site_back",
+]);
+export type JiraActivityKind = z.infer<typeof JiraActivityKind>;
+
+export const JiraActivityTone = z.enum(["plain", "warn", "bad"]);
+export type JiraActivityTone = z.infer<typeof JiraActivityTone>;
+
+/** One thing that happened to a Jira issue or to a site, in the machine's words (`jiraActivityOf`). */
+export interface JiraActivityItem {
+  /** `e<event id>` for a ticket's `jira.*` event, `o<outcome id>` for an intake's or a site's outcome. */
+  id: string;
+  at: string;
+  site: string | null;
+  /** Null for a site's own item. */
+  key: string | null;
+  /** The ticket it happened on; null for an outcome. */
+  taskId: string | null;
+  kind: JiraActivityKind;
+  by: JiraActivityBy;
+  /** The sentence, with the key: "Luna moved PLAT-412 from In progress to In review". */
+  text: string;
+  /** The same sentence about "it", for the issue's own row and inspector: "Luna moved it from In progress to In review". */
+  short: string;
+  /** A part of `text` and `short` that a client may show in bold: a status, a name. */
+  strong: string | null;
+  /** A second line: why, or what comes next. One line, 200 characters at most. */
+  detail: string | null;
+  /** Words quoted from a comment or a brief. One line, 200 characters at most. */
+  quote: string | null;
+  tone: JiraActivityTone;
+}
+
+/** `GET /jira/activity`: newest first. */
+export interface JiraActivityPage {
+  items: JiraActivityItem[];
+  /** For the older items; null at the end. */
+  cursor: string | null;
+  /** Where the person last looked (`POST /jira/seen`); null before the first time. */
+  seenAt: string | null;
+}
+
+/** `GET /jira/activity?since=&site=&limit=&cursor=`. */
+export const JiraActivityQuery = z.object({
+  since: z.iso.datetime({ offset: true }).optional(),
+  site: z.string().min(1).max(255).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().min(1).max(2000).optional(),
+});
+export type JiraActivityQuery = z.infer<typeof JiraActivityQuery>;
+
+/** `POST /jira/seen`: the person looked at the activity up to `at`. */
+export const JiraSeenInput = z.object({ at: z.iso.datetime({ offset: true }) }).strict();
+export type JiraSeenInput = z.infer<typeof JiraSeenInput>;
+
+/** What an intake or a site did that no ticket can record. */
+export const JiraOutcomeKind = z.enum(["intake.brief", "intake.declined", "intake.held", "intake.compliance", "intake.drafted", "site.failed", "site.back"]);
+export type JiraOutcomeKind = z.infer<typeof JiraOutcomeKind>;
+export interface NewJiraOutcome {
+  site: string;
+  /** Null for a site's own outcome. */
+  key: string | null;
+  kind: JiraOutcomeKind;
+  payload: Record<string, unknown>;
+}
+
+/** The open ticket that carries an issue, on the issue's row. */
+export interface JiraRowTicket {
+  id: string;
+  state: TaskState;
+  /** The board column it shows in (`columnOf`). */
+  stage: Column;
+  /** The last declared move that Jira refused, until the next move goes (`JiraLink.blocked`). */
+  blocked: { wanted: string; current: string | null; why: string; at: string } | null;
+  syncedAt: string | null;
+}
+
+/** The newest thing that happened to an issue, as its row says it (`rowEventOf`). */
+export interface JiraRowEvent {
+  kind: JiraActivityKind;
+  by: JiraActivityBy;
+  /** The item's `short`. */
+  text: string;
+  strong: string | null;
+  at: string;
+  tone: JiraActivityTone;
+}
+
+/** The newest comment on an issue: who, when, whether the site's own account wrote it, and its first line. */
+export interface JiraRowComment {
+  author: string;
+  authorId: string | null;
+  at: string;
+  mine: boolean;
+  /** The first line with words in it, 140 characters at most. */
+  excerpt: string;
+}
+
+/** One field that changed in Jira's own history of an issue (`expand=changelog`), in the machine's words (`historyOf`). */
+export interface JiraHistoryEntry {
+  at: string;
+  author: string;
+  authorId: string | null;
+  field: string;
+  from: string | null;
+  to: string | null;
+  /** "Marta Kato set the priority to High". */
+  text: string;
+  /** The author's name. */
+  strong: string | null;
 }

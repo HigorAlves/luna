@@ -41,4 +41,30 @@ struct JiraSurfaceTests {
         #expect(why("c", JiraSurface.Facts(commentOff: "acme refused its token")) == "acme refused its token")
         #expect(why("o", JiraSurface.Facts(hasPick: false)) == "no issue selected" && why("n", JiraSurface.Facts(newOff: "none")) == "none")
     }
+
+    @Test func mMovesAndSaysWhyItCant() {
+        var f = JiraSurface.Facts()
+        #expect(action("m", f) == .move)
+        #expect(why("m", JiraSurface.Facts(offline: "The Harness is offline.")) == "The Harness is offline.")
+        f.moveOff = "acme refused its token"
+        #expect(why("m", f) == "acme refused its token")
+        #expect(why("m", JiraSurface.Facts(hasPick: false)) == "no issue selected")
+        #expect(JiraSurface.rows(JiraSurface.Facts(inFeed: true)).first { $0.label == "move in Jira…" }?.availability == .hidden, "no move in the feed")
+    }
+
+    @Test func eMarksSeenOnlyInTheFeed() {
+        #expect(action("e", JiraSurface.Facts()) == nil, "no key in a list")
+        let quiet = JiraSurface.Facts(inFeed: true)
+        #expect(action("e", quiet) == nil && why("e", quiet) == "nothing new")
+        #expect(action("e", JiraSurface.Facts(inFeed: true, hasUnseen: true)) == .markSeen)
+    }
+
+    @Test func enterOpensTheIssueInTheFeedAndImportsInAList() {
+        #expect(action("enter", JiraSurface.Facts()) == .importIssue)
+        #expect(action("enter", JiraSurface.Facts(hasTicket: true)) == .ticket)
+        let feed = JiraSurface.Facts(hasTicket: true, inFeed: true)
+        #expect(action("enter", feed) == .openIssue && action("t", feed) == .ticket, "t alone opens the ticket there")
+        #expect(action("enter", JiraSurface.Facts(inFeed: true)) == .openIssue && why("t", JiraSurface.Facts(inFeed: true)) == "no ticket carries it")
+        #expect(why("enter", JiraSurface.Facts(hasPick: false, inFeed: true)) == "no issue selected")
+    }
 }

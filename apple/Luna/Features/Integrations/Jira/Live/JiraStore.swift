@@ -84,6 +84,29 @@ final class JiraStore {
         if state != reads.state { state = reads.state }
     }
 
+    /// A write of the person's left the issue so: the rows show it until the next read.
+    func took(_ issue: JiraIssue) {
+        // The move's answer has no ticket, event or comment facts of its own: the row's stay.
+        let put: ([JiraIssue]) -> [JiraIssue] = { rows in
+            rows.map { old in
+                guard old.id == issue.id else { return old }
+                var new = issue
+                new.ticketFacts = new.ticketFacts ?? old.ticketFacts
+                new.lastEvent = new.lastEvent ?? old.lastEvent
+                new.commentFacts = new.commentFacts ?? old.commentFacts
+                return new
+            }
+        }
+        let a = put(assigned), d = put(doneThisWeek)
+        if assigned != a { assigned = a }
+        if doneThisWeek != d { doneThisWeek = d }
+        guard var reads = machineReads else { return }
+        reads.assigned = put(reads.assigned)
+        reads.doneThisWeek = put(reads.doneThisWeek)
+        reads.intake = put(reads.intake)
+        if machineReads != reads { machineReads = reads }
+    }
+
     /// The machine is another one, or is gone: what it said goes.
     func forget() {
         machineReads = nil

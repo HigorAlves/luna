@@ -191,6 +191,8 @@ export interface Jira {
   attachments(key: string): Promise<JiraAttachment[]>;
   /** A text attachment (md, txt, csv; 1 MB at most) as text; any other file is refused. */
   downloadAttachment(id: string): Promise<{ name: string; mimetype: string; text: string }>;
+  /** A person's photo; null when the person has none or the site does not know them. */
+  avatar(accountId: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
 }
 
 export interface JiraAttachment {
@@ -233,6 +235,7 @@ export function noTokenJira(): Jira {
     fields: refuse,
     attachments: refuse,
     downloadAttachment: refuse,
+    avatar: refuse,
   };
 }
 

@@ -16,11 +16,17 @@ extension MachineClient {
         public static func transitions(_ ref: JiraRef) -> MachinePath { issue(ref).appending("transitions") }
         public static let `import` = MachinePath("jira", "import")
         public static func issueTypes(site: String, project: String) -> MachinePath { MachinePath("jira", "sites", site, "projects", project, "issue-types") }
+        /// The person's photo, as image bytes.
+        public static func avatar(site: String, accountId: String) -> MachinePath { MachinePath("jira", "sites", site, "people", accountId, "avatar") }
         /// `?site=`, or every site's.
         public static let projects = MachinePath("jira", "projects")
         public static func statuses(site: String, project: String) -> MachinePath { MachinePath("jira", "sites", site, "projects", project, "statuses") }
         /// Each repo's Jira site and project, as its settings say.
         public static let mapping = MachinePath("jira", "mapping")
+        /// `?site=&since=&limit=&cursor=`.
+        public static let activity = MachinePath("jira", "activity")
+        /// `POST` says where the person last looked.
+        public static let seen = MachinePath("jira", "seen")
         /// `POST` links, `DELETE` unlinks.
         public static func link(_ ticket: String) -> MachinePath { MachinePath("tasks", ticket, "jira") }
         public static func create(_ ticket: String) -> MachinePath { MachinePath("tasks", ticket, "jira", "create") }
@@ -35,12 +41,26 @@ extension MachineClient {
         try await send("GET", JiraPaths.issues, query: Self.query(["view": view.rawValue, "site": site, "q": query]))
     }
 
+    /// `GET /jira/activity`, newest first. An older machine answers 404 (`MachineError.isUnsupported`).
+    public func jiraActivity(site: String? = nil, since: String? = nil, limit: Int? = nil, cursor: String? = nil) async throws -> MachineJiraActivityPage {
+        try await send("GET", JiraPaths.activity, query: Self.query(["site": site, "since": since, "limit": limit.map(String.init), "cursor": cursor]))
+    }
+
     public func jiraIssue(_ ref: JiraRef) async throws -> MachineJiraIssue { try await send("GET", JiraPaths.issue(ref)) }
 
     /// A key, or words; on every site unless one is named.
     public func jiraSearch(_ text: String, site: String? = nil) async throws -> [MachineJiraHit] {
         let hits: Lossy<MachineJiraHit> = try await send("GET", JiraPaths.search, query: Self.query(["q": text, "site": site]))
         return hits.elements
+    }
+
+    /// The person's photo. Nil when the person has none or the site is unknown (404).
+    public func jiraAvatar(site: String, accountId: String) async throws -> Data? {
+        do {
+            return try await bytes(JiraPaths.avatar(site: site, accountId: accountId)).0
+        } catch let error as MachineError where error.isUnsupported {
+            return nil
+        }
     }
 
     public func jiraTransitions(_ ref: JiraRef) async throws -> [MachineJiraTransition] {
@@ -75,6 +95,13 @@ extension MachineClient {
 
     public func jiraComment(_ markdown: String, on ref: JiraRef, key: String) async throws {
         let _: MachineJiraPosted = try await send("POST", JiraPaths.comments(ref), body: ["body": markdown], .key(key), accept: [200, 201], wait: Self.writeTimeout)
+    }
+
+    /// `POST /jira/seen`: the person looked at the activity up to `at`. It has no idempotency key: the mark never moves back.
+    public func jiraSeen(at: Date) async throws {
+        // The fraction keeps two marks in one second apart.
+        let time = at.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        try await perform("POST", JiraPaths.seen, body: ["at": time], wait: Self.writeTimeout)
     }
 
     /// The issue after the move.
@@ -247,9 +274,10 @@ public struct MachineJiraSite: Decodable, Equatable, Sendable, Identifiable {
     public let problem: MachineCredential.Problem?
     /// Asked again then, after a rate limit or a refused token.
     public let backoffUntil: String?
+    public let url: String?
     public var id: String { site }
 
-    enum CodingKeys: String, CodingKey { case site, credential, identity, tokenExpiresAt, polledAt, error, problem, backoffUntil }
+    enum CodingKeys: String, CodingKey { case site, credential, identity, tokenExpiresAt, polledAt, error, problem, backoffUntil, url }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         site = try c.decode(String.self, forKey: .site)
@@ -260,6 +288,7 @@ public struct MachineJiraSite: Decodable, Equatable, Sendable, Identifiable {
         error = c.lenient(.error)
         problem = c.lenient(.problem)
         backoffUntil = c.lenient(.backoffUntil)
+        url = c.lenient(.url)
     }
 }
 
@@ -269,14 +298,17 @@ public struct MachineJiraRead: Decodable, Equatable, Sendable {
     public let error: String?
     public let readAt: String?
     public let stale: Bool
+    /// Why it failed, in a code the app can word.
+    public let problem: MachineCredential.Problem?
 
-    enum CodingKeys: String, CodingKey { case site, error, readAt, stale }
+    enum CodingKeys: String, CodingKey { case site, error, readAt, stale, problem }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         site = try c.decode(String.self, forKey: .site)
         error = c.lenient(.error)
         readAt = c.lenient(.readAt)
         stale = c.lenient(.stale) ?? false
+        problem = c.lenient(.problem)
     }
 }
 
@@ -319,9 +351,19 @@ public struct MachineJiraRow: Decodable, Equatable, Sendable, Identifiable {
     /// The open ticket linked to it.
     public let taskId: String?
     public let actions: [MachineAction]
+    public let assignee: MachineJiraPerson?
+    public let reporter: MachineJiraPerson?
+    /// The open ticket that carries it, with its state.
+    public let ticket: MachineJiraRowTicket?
+    public let lastEvent: MachineJiraRowEvent?
+    public let commentCount: Int?
+    public let lastComment: MachineJiraRowComment?
     public var id: String { ref.id }
 
-    enum CodingKeys: String, CodingKey { case site, key, url, project, summary, status, statusCategory, issueType, priority, dueAt, labels, updated, taskId, actions }
+    enum CodingKeys: String, CodingKey {
+        case site, key, url, project, summary, status, statusCategory, issueType, priority, dueAt, labels, updated, taskId, actions
+        case assignee, reporter, ticket, lastEvent, commentCount, lastComment
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ref = JiraRef(site: try c.decode(String.self, forKey: .site), key: try c.decode(String.self, forKey: .key))
@@ -337,6 +379,12 @@ public struct MachineJiraRow: Decodable, Equatable, Sendable, Identifiable {
         updated = c.lenient(.updated)
         taskId = c.lenient(.taskId)
         actions = c.list(.actions)
+        assignee = c.lenient(.assignee)
+        reporter = c.lenient(.reporter)
+        ticket = c.lenient(.ticket)
+        lastEvent = c.lenient(.lastEvent)
+        commentCount = c.lenient(.commentCount)
+        lastComment = c.lenient(.lastComment)
     }
 
     /// Why it can't be done now, in the machine's words; nil when it can, or when the machine says nothing of it.
@@ -350,13 +398,21 @@ public struct MachineJiraIssue: Decodable, Equatable, Sendable {
     public let description: String
     /// Oldest first.
     public let comments: [MachineJiraComment]
+    public let components: [String]
+    /// Jira's own history of it, newest first.
+    public let history: [MachineJiraHistory]
+    /// What the machine recorded of it, newest first.
+    public let activity: [MachineJiraActivity]
 
-    enum CodingKeys: String, CodingKey { case description, comments }
+    enum CodingKeys: String, CodingKey { case description, comments, components, history, activity }
     public init(from decoder: Decoder) throws {
         row = try MachineJiraRow(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         description = c.lenient(.description) ?? ""
         comments = c.list(.comments)
+        components = c.list(.components)
+        history = c.list(.history)
+        activity = c.list(.activity)
     }
 }
 
@@ -476,13 +532,46 @@ public struct MachineJiraRepoMap: Decodable, Equatable, Sendable {
     public let repo: String
     public let site: String?
     public let project: String?
-    enum CodingKeys: String, CodingKey { case repo, site, project }
-    public init(repo: String, site: String?, project: String?) { (self.repo, self.site, self.project) = (repo, site, project) }
+    /// False: the repo has no site and project yet.
+    public let mapped: Bool
+    public let problem: String?
+    public let intake: Intake?
+    /// A stage's name to the Jira status an issue moves to there.
+    public let on: [String: String]
+    public let comments: String?
+
+    public struct Intake: Decodable, Equatable, Sendable {
+        public let jql: String
+        public let everySecs: Int
+        public let lastPolledAt: String?
+        public let error: String?
+        public init(jql: String, everySecs: Int, lastPolledAt: String? = nil, error: String? = nil) {
+            (self.jql, self.everySecs, self.lastPolledAt, self.error) = (jql, everySecs, lastPolledAt, error)
+        }
+        enum CodingKeys: String, CodingKey { case jql, everySecs, lastPolledAt, error }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            jql = try c.decode(String.self, forKey: .jql)
+            everySecs = try c.decode(Int.self, forKey: .everySecs)
+            lastPolledAt = c.lenient(.lastPolledAt)
+            error = c.lenient(.error)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case repo, site, project, mapped, problem, intake, on, comments }
+    public init(repo: String, site: String?, project: String?, mapped: Bool = false, problem: String? = nil, intake: Intake? = nil, on: [String: String] = [:], comments: String? = nil) {
+        (self.repo, self.site, self.project, self.mapped, self.problem, self.intake, self.on, self.comments) = (repo, site, project, mapped, problem, intake, on, comments)
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         repo = try c.decode(String.self, forKey: .repo)
         site = c.lenient(.site)
         project = c.lenient(.project)
+        mapped = c.lenient(.mapped) ?? false
+        problem = c.lenient(.problem)
+        intake = c.lenient(.intake)
+        on = c.lenient(.on) ?? [:]
+        comments = c.lenient(.comments)
     }
 }
 

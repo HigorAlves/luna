@@ -40,7 +40,7 @@ export const AREAS: readonly AreaFactory[] = [
     }),
   (m) => ({
     id: "jira",
-    routes: jiraIssuesRoutes({ issues: m.jira.issues, sends: keptSends(m.idempotency) }),
+    routes: jiraIssuesRoutes({ issues: m.jira.issues, sends: keptSends(m.idempotency), ...(m.jira.activity ? { activity: m.jira.activity } : {}) }),
     // The watch and the intake run with their domain (`domains.ts`), which starts them again for another credential.
     loops: m.jira.loops.filter((loop) => loop.gate === "tickets"),
     capabilities: () => m.jira.capability(),

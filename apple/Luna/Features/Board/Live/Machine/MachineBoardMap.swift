@@ -196,7 +196,8 @@ enum MachineBoardMap {
         t.pullRequest = pullRequest(ticket)
         t.source = self.source(ticket)
         t.jira = ticket.card.jira.map { j in
-            JiraLink(key: j.key, url: j.url ?? j.site.map { "https://\($0)/browse/\(j.key)" } ?? "", issueType: j.issueType, status: j.status, priority: j.priority, dueAt: j.dueAt)
+            JiraLink(key: j.key, url: j.url ?? j.site.map { "https://\($0)/browse/\(j.key)" } ?? "", issueType: j.issueType, status: j.status, priority: j.priority, dueAt: j.dueAt,
+                     site: j.site, blocked: j.blocked.map { JiraLink.Block(wanted: $0.wanted, current: $0.current, why: $0.why, at: $0.at) })
         }
         t.machine = facts(ticket, conflicts: parts.conflicts.map { ($0.id, $0.changes) }, pending: parts.pending || parts.unsent?.isEmpty == false)
         t.machine?.made = parts.made

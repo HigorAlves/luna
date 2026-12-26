@@ -18,6 +18,8 @@ import Observation
 final class MachineJiraDomain: MachineDomain {
     /// How old your issues get before a ping reads them again.
     nonisolated static let stale: TimeInterval = 300
+    /// How many entries of activity it holds.
+    nonisolated static let keptActivity = 200
 
     private(set) var reads = JiraMachineReads()
     /// The planner's projects, for a made ticket's name.
@@ -98,18 +100,32 @@ final class MachineJiraDomain: MachineDomain {
             async let done = client.jiraIssues(.done)
             async let intake = client.jiraIssues(.intake)
             async let projects = client.planner(PlannerProject.self)
+            async let activity = client.jiraActivity(limit: 100)
+            async let mapping = client.jiraRepoMapping()
             // The lists are what is read; the rest adds to them, and one that fails leaves what was held.
-            return (try await mine, try await done, try? await intake, try? await projects)
+            // An older machine answers 404 to the activity and the mapping: they stay nil.
+            return (try await mine, try await done, try? await intake, try? await projects, try? await activity, try? await mapping)
         }) else { return }
         if let read = got.3, projects != read { projects = read }
         next.assigned = got.0.issues.map(Self.issue)
         next.doneThisWeek = got.1.issues.map(Self.issue)
         next.intake = got.2?.issues.map(Self.issue) ?? reads.intake
-        next.projects = await settings(of: projects, keeping: reads.projects)
+        next.projects = await settings(of: projects, keeping: reads.projects, mapping: got.5)
+        if let page = got.4 {
+            next.activity = Array(page.items.compactMap(Self.activity).prefix(Self.keptActivity))
+            next.keepsActivity = true
+        } else {
+            // A failed read keeps what was held.
+            next.activity = reads.activity
+        }
+        next.seenAt = [got.4?.seenAt.flatMap(JiraLink.date), reads.seenAt].compactMap { $0 }.max()
         for read in got.0.sites {
             guard let i = next.sites.firstIndex(where: { $0.site == read.site }) else { continue }
             next.sites[i].readAt = read.readAt.flatMap(JiraLink.date)
-            if read.stale { next.sites[i].problem = read.error ?? next.sites[i].problem }
+            if read.stale {
+                next.sites[i].problem = read.error ?? next.sites[i].problem
+                next.sites[i].problemCode = Self.code(read.problem) ?? next.sites[i].problemCode
+            }
         }
         next.readAt = now()
         next.isReading = true
@@ -129,10 +145,28 @@ final class MachineJiraDomain: MachineDomain {
                 readAgain()
             default: break
             }
+        case .jiraActivity(let items): took(items)
         case .entityUpdated(let entity) where entity.kind == .project: readAgain()
         case .entityDeleted(.project, _, _): readAgain()
         default: break
         }
+    }
+
+    /// New entries come first, one per id; a row shows the newest of them as its last event.
+    private func took(_ items: [MachineJiraActivity]) {
+        var seen = Set<String>()
+        let fresh = items.compactMap(Self.activity).filter { seen.insert($0.id).inserted }
+        reads.activity = Array((fresh + reads.activity.filter { !seen.contains($0.id) }).prefix(Self.keptActivity))
+        reads.keepsActivity = true
+        for entry in fresh {
+            guard let id = entry.issueId else { continue }
+            let event = JiraEventFact(kind: entry.kind, by: entry.by, text: entry.short, strong: entry.strong, at: entry.at, tone: entry.tone)
+            for path in [\JiraMachineReads.assigned, \.doneThisWeek, \.intake] {
+                guard let i = reads[keyPath: path].firstIndex(where: { $0.id == id }) else { continue }
+                if reads[keyPath: path][i].lastEvent.map({ $0.at < entry.at }) ?? true { reads[keyPath: path][i].lastEvent = event }
+            }
+        }
+        tell()
     }
 
     func pinged() async {
@@ -209,7 +243,76 @@ final class MachineJiraDomain: MachineDomain {
         JiraIssue(key: row.ref.key, url: row.url, summary: row.summary, description: "", status: row.status,
                   statusCategory: row.statusCategory.flatMap(JiraStatusCategory.init), issueType: row.issueType, priority: row.priority,
                   dueAt: row.dueAt, labels: row.labels, updated: row.updated, site: row.ref.site, isWhole: false, ticketId: row.taskId.flatMap(UUID.init),
-                  off: row.actions.reduce(into: [:]) { if let why = $1.reason { $0[$1.id] = why } })
+                  off: row.actions.reduce(into: [:]) { if let why = $1.reason { $0[$1.id] = why } },
+                  assignee: row.assignee?.name, assigneeId: row.assignee?.id, ticketFacts: row.ticket.map(ticketFacts), lastEvent: row.lastEvent.flatMap(event),
+                  commentFacts: row.commentCount.map { count in
+                      JiraCommentFacts(count: count, last: row.lastComment.flatMap { c in
+                          JiraLink.date(c.at).map { JiraCommentFacts.Last(author: c.author, authorId: c.authorId, at: $0, mine: c.mine, excerpt: c.excerpt) }
+                      })
+                  })
+    }
+
+    private nonisolated static func ticketFacts(_ t: MachineJiraRowTicket) -> JiraTicketFacts {
+        JiraTicketFacts(taskId: UUID(uuidString: t.id), state: t.state, stage: t.stage.flatMap { BoardStage(rawValue: $0.lowercased()) },
+                        blocked: t.blocked.map { JiraLink.Block(wanted: $0.wanted, current: $0.current, why: $0.why, at: $0.at) },
+                        syncedAt: t.syncedAt.flatMap(JiraLink.date))
+    }
+
+    private nonisolated static func event(_ e: MachineJiraRowEvent) -> JiraEventFact? {
+        JiraLink.date(e.at).map { JiraEventFact(kind: kind(e.kind), by: by(e.by), text: e.text, strong: e.strong, at: $0, tone: tone(e.tone)) }
+    }
+
+    /// Nil when its time can't be read.
+    nonisolated static func activity(_ a: MachineJiraActivity) -> JiraActivityEntry? {
+        guard let at = JiraLink.date(a.at) else { return nil }
+        return JiraActivityEntry(id: a.id, at: at, site: a.site, key: a.key, taskId: a.taskId.flatMap { UUID(uuidString: $0) }, kind: kind(a.kind), by: by(a.by),
+                                 text: a.text, short: a.short, strong: a.strong, detail: a.detail, quote: a.quote, tone: tone(a.tone))
+    }
+
+    private nonisolated static func kind(_ k: MachineJiraActivity.Kind) -> JiraActivityKind {
+        switch k {
+        case .moved: .moved
+        case .moveRefused: .moveRefused
+        case .reached: .reached
+        case .commented: .commented
+        case .linked: .linked
+        case .unlinked: .unlinked
+        case .imported: .imported
+        case .intakeTook: .intakeTook
+        case .intakeBrief: .intakeBrief
+        case .intakeDeclined: .intakeDeclined
+        case .intakeHeld: .intakeHeld
+        case .intakeCompliance: .intakeCompliance
+        case .intakeDrafted: .intakeDrafted
+        case .siteFailed: .siteFailed
+        case .siteBack: .siteBack
+        case .unknown: .unknown
+        }
+    }
+
+    private nonisolated static func by(_ b: MachineJiraActivity.By) -> JiraActivityBy {
+        switch b {
+        case .machine: .machine
+        case .person: .person
+        case .jira: .jira
+        case .intake: .intake
+        case .site: .site
+        case .unknown: .unknown
+        }
+    }
+
+    private nonisolated static func tone(_ t: MachineJiraActivity.Tone) -> JiraTone {
+        switch t {
+        case .warn: .warn
+        case .bad: .bad
+        case .plain, .unknown: .plain
+        }
+    }
+
+    /// A code this build does not know says nothing.
+    private nonisolated static func code(_ problem: MachineCredential.Problem?) -> String? {
+        guard let code = problem?.code, code != .unknown else { return nil }
+        return code.rawValue
     }
 
     nonisolated static func issue(_ whole: MachineJiraIssue) -> JiraIssue {
@@ -217,6 +320,10 @@ final class MachineJiraDomain: MachineDomain {
         issue.isWhole = true
         issue.description = whole.description
         issue.comments = whole.comments.map { JiraComment(author: $0.author, authorId: $0.authorId, text: $0.body, created: $0.created) }
+        issue.history = whole.history.compactMap { h in
+            JiraLink.date(h.at).map { JiraChange(at: $0, author: h.author, authorId: h.authorId, field: h.field, text: h.text, strong: h.strong) }
+        }
+        issue.activity = whole.activity.compactMap(activity)
         return issue
     }
 
@@ -230,24 +337,35 @@ final class MachineJiraDomain: MachineDomain {
                       account: site.identity.map { JiraAccount(accountId: $0.accountId, displayName: $0.displayName, email: nil, timeZone: $0.timeZone) },
                       tokenExpires: site.tokenExpiresAt.flatMap { JiraLink.endOfDay($0, timeZone: site.identity?.timeZone) }, readAt: site.polledAt.flatMap(JiraLink.date),
                       problem: site.problem?.message ?? site.error,
-                      isRefused: site.problem?.code == .unauthorized || site.problem?.code == .expired)
+                      isRefused: site.problem?.code == .unauthorized || site.problem?.code == .expired,
+                      url: site.url, problemCode: code(site.problem), backoffUntil: site.backoffUntil.flatMap(JiraLink.date))
     }
 
     /// Each project's Jira as the machine has it in force (`GET /projects/{id}/settings`, `jira.*`), by the
-    /// project's id. One that can't be read keeps what was held for it.
-    private func settings(of projects: [PlannerProject], keeping held: [UUID: JiraProjectSettings]) async -> [UUID: JiraProjectSettings] {
-        let open = projects.filter { !$0.archived && $0.repo != nil }.compactMap { p in UUID(uuidString: p.id).map { ($0, p.id) } }
+    /// project's id. One that can't be read keeps what was held for it. The repo's mapping adds its intake's facts.
+    private func settings(of projects: [PlannerProject], keeping held: [UUID: JiraProjectSettings], mapping: [MachineJiraRepoMap]?) async -> [UUID: JiraProjectSettings] {
+        let open = projects.filter { !$0.archived && $0.repo != nil }.compactMap { p in UUID(uuidString: p.id).map { ($0, p.id, p.repo) } }
         let read: [UUID: ProjectSettings] = (try? await ask { client in
             await withTaskGroup(of: (UUID, ProjectSettings)?.self) { group in
-                for (id, wire) in open { group.addTask { (try? await client.projectSettings(wire).effective).map { (id, $0) } } }
+                for (id, wire, _) in open { group.addTask { (try? await client.projectSettings(wire).effective).map { (id, $0) } } }
                 var got: [UUID: ProjectSettings] = [:]
                 for await one in group { if let one { got[one.0] = one.1 } }
                 return got
             }
         }) ?? [:]
         return open.reduce(into: [:]) { out, project in
-            guard let settings = read[project.0] else { out[project.0] = held[project.0]; return }
-            out[project.0] = Self.settings(settings)
+            var one: JiraProjectSettings?
+            if let settings = read[project.0] { one = Self.settings(settings) } else { one = held[project.0] }
+            if var s = one, let map = mapping?.first(where: { $0.repo == project.2 }) {
+                if let intake = map.intake {
+                    s.intakeEverySecs = intake.everySecs
+                    s.intakePolledAt = intake.lastPolledAt.flatMap(JiraLink.date)
+                    s.intakeError = intake.error
+                }
+                if s.comments == nil { s.comments = map.comments }
+                one = s
+            }
+            out[project.0] = one
         }
     }
 
@@ -258,6 +376,7 @@ final class MachineJiraDomain: MachineDomain {
         s.site = project.string("jira", "site")
         s.intakeJQL = project.string("jira", "intake", "jql") ?? ""
         s.branch = project.string("jira", "branch") ?? JiraProjectSettings.defaultBranch
+        s.comments = project.string("jira", "comments")
         for stage in JiraStage.allCases {
             if let state = JiraMachineStage.state(stage), let status = project.string("jira", "on", state) { s.setStatus(status, for: stage) }
         }
@@ -274,6 +393,29 @@ extension MachineJiraDomain: JiraMachine {
         case .down(let why): why
         case .off, .connecting: down ?? JiraMachineWords.unreachable
         }
+    }
+
+    var gated: Bool {
+        switch status {
+        case .down: true
+        case .connecting: down != nil
+        case .live, .off: false
+        }
+    }
+
+    func markSeen(_ at: Date) async throws {
+        try await request { try await $0.jiraSeen(at: at) }
+        // A mark never moves back.
+        guard reads.seenAt.map({ at > $0 }) ?? true else { return }
+        reads.seenAt = at
+        tell()
+    }
+
+    func avatar(site: String, accountId: String) async throws -> Data? {
+        guard !gated else { throw CancellationError() }
+        // `ask` gives nil for an answer that came after the machine changed: not "no photo", so it throws.
+        guard let answer = try await ask({ try await $0.jiraAvatar(site: site, accountId: accountId) }) else { throw CancellationError() }
+        return answer
     }
 
     /// A question of the user's: refused in words while the machine can't be reached.

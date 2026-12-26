@@ -1,8 +1,8 @@
 // The Jira area as main.ts wires it: credentials and settings swapped under it, the loops held by the settings, and no secret in anything it says.
-import { JiraSettings, type JiraLink, type TaskState } from "@hardness/contracts";
+import { type JiraActivityItem, JiraSettings, type JiraLink, type TaskState } from "@hardness/contracts";
 import { describe, expect, it, vi } from "vitest";
 
-import { NoJiraTokenError, SiteRequiredError } from "@hardness/application/jira";
+import { JiraAuthError, NoJiraTokenError, SiteRequiredError } from "@hardness/application/jira";
 import { memorySends } from "@hardness/application/jira";
 import type { JiraCredential } from "@hardness/application/jira";
 import type { NewTask } from "@hardness/application/pipeline";
@@ -11,16 +11,21 @@ import { siteOfLink, siteOfSource } from "@hardness/domain/shared";
 import { DEFAULT_POLICY, type JiraPolicy } from "@hardness/domain/projects";
 import type { EventRow, TaskRow } from "@hardness/domain/tasks";
 import { ACME, BETA, type FakeJira, WORKFLOW, fakeJira } from "@hardness/testing/jira";
+import { memoryJiraActivityStore } from "@hardness/testing/memory-jira-activity-store";
 import { jiraArea } from "../jira.ts";
 
 const SECRET = ["tok", "en-", "9f8e7d6c5b4a"].join("");
 
-function wire() {
+function wire({ withActivity = false } = {}) {
   let credentials: JiraCredential[] = [ACME].map((site) => ({ id: `c-${site}`, site, email: "me@acme.com", token: SECRET, cloudId: null, tokenExpiresAt: null }));
   const settings = { jira: { enabled: true, values: JiraSettings.parse({}) }, tickets: true };
   // The project's own settings' jira block, as `PATCH /projects/{id}/settings` sets it.
   const project: { jira: Partial<JiraPolicy> } = { jira: {} };
-  const fakes: Record<string, FakeJira> = Object.fromEntries([ACME, BETA].map((site) => [site, fakeJira({ site: `https://${site}`, issues: [{ key: "PLAT-1" }], transitions: WORKFLOW })]));
+  // Kept by the fakes, so that a test can take a site down and bring it back.
+  const failing: NonNullable<Parameters<typeof fakeJira>[0]>["failing"] = {};
+  const fakes: Record<string, FakeJira> = Object.fromEntries([ACME, BETA].map((site) => [site, fakeJira({ site: `https://${site}`, issues: [{ key: "PLAT-1" }], transitions: WORKFLOW, failing })]));
+  const store = memoryJiraActivityStore();
+  const published: JiraActivityItem[][] = [];
   const connected: string[] = [];
   const rows = new Map<string, TaskRow>();
   let seq = 0;
@@ -53,7 +58,8 @@ function wire() {
     pipeline,
     policies: { for: async () => ({ ...DEFAULT_POLICY, jira: { project: "PLAT", intake: { jql: "project = PLAT", everySecs: 60 }, on: { implementing: "In Progress" }, comments: "none" as const, fields: {}, branch: "{type}/{key}", ...project.jira } }) },
     repos: { checkouts: async () => ["/r/app"], repoOf: async () => "github.com/acme/app", resolve: async () => "/r/app" },
-    publish: { task: () => {}, changed: (site) => void changed.push(site) },
+    publish: { task: () => {}, changed: (site) => void changed.push(site), activity: (items) => void published.push(items) },
+    ...(withActivity ? { activity: store } : {}),
     intake: { triager: null },
     connect: (c) => (connected.push(c.site), fakes[c.site]!),
     noted: (id, what) => void noted.push([id, what]),
@@ -70,7 +76,7 @@ function wire() {
       loop.stop();
     }
   };
-  return { area, settings, project, fakes, connected, rows, changed, noted, run, setCredentials: (sites: string[]) => (credentials = sites.map((site) => ({ id: `c-${site}`, site, email: "me@acme.com", token: SECRET, cloudId: null, tokenExpiresAt: null }))) };
+  return { area, settings, project, fakes, failing, store, published, connected, rows, changed, noted, run, setCredentials: (sites: string[]) => (credentials = sites.map((site) => ({ id: `c-${site}`, site, email: "me@acme.com", token: SECRET, cloudId: null, tokenExpiresAt: null }))) };
 }
 
 describe("the Jira area", () => {
@@ -140,5 +146,39 @@ describe("the Jira area", () => {
     const answers = await Promise.all(["/jira/issues", "/jira/projects", "/jira/mapping", `/jira/issues/${ACME}/PLAT-1`].map(async (path) => (await area.routes[0]!.request(path)).text()));
     expect(JSON.stringify([status, noted, changed, answers, area.capability()])).not.toContain(SECRET);
     expect(noted).toEqual([[`c-${ACME}`, { identity: { site: ACME, accountId: "A-ME", displayName: "Higor", timeZone: "America/Sao_Paulo" } }]]);
+  });
+
+  it("has no activity without its store", () => {
+    expect(wire().area.activity).toBeNull();
+  });
+
+  it("notes a site that refuses its token, and says so on the stream", async () => {
+    const { area, failing, published, noted, store } = wire({ withActivity: true });
+    failing.search = new JiraAuthError("no");
+    await area.sites.resolve(ACME).jira.search("x").catch(() => {});
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+    expect(published[0]![0]).toMatchObject({ by: "site", kind: "site_failed" });
+    expect((await store.facts({ since: null, site: ACME, key: null, limit: 10, before: null })).outcomes.map((f) => [f.kind, f.key])).toEqual([["site.failed", null]]);
+    expect(noted).toContainEqual([`c-${ACME}`, { problem: { code: "unauthorized", message: `${ACME} refused the token` } }]);
+  });
+
+  it("notes a site that answers again", async () => {
+    const { area, failing, published } = wire({ withActivity: true });
+    failing.search = new JiraAuthError("no");
+    await area.sites.resolve(ACME).jira.search("x").catch(() => {});
+    delete failing.search;
+    // The refusal holds the site off until its backoff ends; a new secret ends it at once.
+    area.credentialsChanged();
+    await area.sites.resolve(ACME).jira.search("x");
+    await vi.waitFor(() => expect(published.flat().map((i) => i.kind)).toEqual(["site_failed", "site_back"]));
+  });
+
+  it("announces a jira.* event, and no other", async () => {
+    const { area, store, published } = wire({ withActivity: true });
+    const fact = store.addEvent({ at: new Date("2026-12-01T11:00:00Z"), kind: "jira.transitioned", payload: { from: "To Do", to: "In Progress" }, site: ACME, key: "PLAT-1", taskId: "task-1", ticket: "LUNA-1" });
+    area.onEvent({ id: fact.seq, taskId: "task-1", stageRunId: null, kind: "jira.transitioned", payload: {}, at: new Date() });
+    area.onEvent({ id: "99", taskId: "task-1", stageRunId: null, kind: "note", payload: {}, at: new Date() });
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+    expect(published[0]![0]).toMatchObject({ kind: "moved" });
   });
 });

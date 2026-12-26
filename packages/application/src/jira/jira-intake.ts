@@ -12,7 +12,7 @@
 // nothing more; the pass after it does the work. A site that refuses its token or limits the rate is left alone for a while, the
 // others are read. It runs only while `settings/jira` is on. Like GitHubIntake, never throws, and
 // no log line holds a word of an issue.
-import { type IssueContext, type JiraIntakeAnswer, type TaskClassification, classificationLine } from "@hardness/contracts";
+import { type IssueContext, type JiraIntakeAnswer, type NewJiraOutcome, type TaskClassification, classificationLine } from "@hardness/contracts";
 
 import type { Policy } from "@hardness/domain/projects";
 import { issueId } from "@hardness/domain/shared";
@@ -58,6 +58,8 @@ export interface JiraIntakeOptions {
   tickMs?: number;
   now?: () => Date;
   log?: (line: string) => void;
+  /** Where an outcome with no ticket is recorded (`JiraActivity.note`). Absent: nothing is recorded. A failure never stops a pass. */
+  outcomes?: { note(outcome: NewJiraOutcome): Promise<void> } | null;
 }
 
 /** The ticket machine's scope for one repo's pass, set when `tickets.assignees` or `tickets.teams` is configured. */
@@ -108,6 +110,8 @@ export class JiraIntake {
   private readonly taken = new Set<string>();
   /** Each repo's last poll by its site: when, and whether it ran to its end. One whose pass was stopped counts for nothing. */
   private readonly lastPoll = new Map<string, { at: number; pass: Pass; ran: boolean }>();
+  /** Why each repo's last poll failed, by the same key as `lastPoll`; a poll that runs to its end clears it. */
+  private readonly lastError = new Map<string, string>();
   /** What polls a repository on its site now: no other pass takes it up beside one that has not ended. */
   private readonly polling = new Map<string, Pass>();
   /** Issues answered with a brief or a refusal, by their id (site and key), with the `updated` stamp they had; a changed issue is read again. */
@@ -132,6 +136,7 @@ export class JiraIntake {
     this.fence.renew();
     // A repository that waits for its turn is asked at once.
     this.lastPoll.clear();
+    this.lastError.clear();
     // Each its own pass: a repository that hangs is skipped by the next one, and the others are read.
     const tick = () => void this.tracked(this.pollDue(this.pass())).catch((error: unknown) => console.warn(`jira intake: poll failed: ${jiraWhy(error)}`));
     tick();
@@ -165,6 +170,16 @@ export class JiraIntake {
     this.running.add(done);
     done.catch(() => {});
     return done;
+  }
+
+  /** A repository's last poll on its site and why it failed; null before the first one since the loop started. */
+  polled(repoPath: string): { lastPolledAt: string; error: string | null } | null {
+    let found: { key: string; at: number } | null = null;
+    for (const [key, poll] of this.lastPoll) {
+      if (!key.endsWith(` ${repoPath}`) || !poll.ran) continue;
+      if (!found || poll.at > found.at) found = { key, at: poll.at };
+    }
+    return found ? { lastPolledAt: new Date(found.at).toISOString(), error: this.lastError.get(found.key) ?? null } : null;
   }
 
   /** One pass: every repo whose `every` has elapsed since its last poll. One under way is shared, unless it has ended. */
@@ -224,6 +239,7 @@ export class JiraIntake {
       try {
         await this.pollOn(run, repoPath, intake.jql, comments, scope, route);
         poll.ran = true;
+        this.lastError.delete(pollKey);
         // An issue that a stopped pass still has is looked at again at the next tick.
         if (run.left && this.lastPoll.get(pollKey) === poll) this.lastPoll.delete(pollKey);
       } catch (error) {
@@ -231,6 +247,7 @@ export class JiraIntake {
         if (isFenced(error)) continue;
         pass.check();
         poll.ran = true;
+        this.lastError.set(pollKey, jiraWhy(error));
         if (error instanceof JiraAuthError) {
           if (!this.warnedAuth.has(site.site)) console.warn(`jira intake: ${site.site}: ${jiraWhy(error)}`);
           this.warnedAuth.add(site.site);
@@ -333,12 +350,14 @@ export class JiraIntake {
       // A questionnaire is not a ticket: it lives in the Compliance view.
       this.answered.set(id, issue.updated);
       this.log(`jira intake: ${issue.key} is a compliance request: went to the Compliance view, no ticket`);
+      await this.note(run, issue.key, "intake.compliance", {});
       return;
     }
     const overrides = (await this.options.mapping.for(repoPath)).decisions.triage_signals ?? {};
     await run.tickets!.ingest(canonicalTicketOf({ tool: "jira", issue: fetched }), { repoPath, question: confidentQuestion(classification, overrides), ...(screen.hash ? { screened: { hash: screen.hash } } : {}), pass });
     pass.check();
     this.answered.set(id, issue.updated);
+    await this.note(run, issue.key, "intake.drafted", {});
   }
 
   /**
@@ -354,6 +373,7 @@ export class JiraIntake {
     if (!out?.held) return { held: false, ...(out?.hash ? { hash: out.hash } : {}) };
     if (!out.failed) this.answered.set(issueId(run.site.site, issue.key), issue.updated);
     this.log(`jira intake: ${issue.key} held by the safety screen`);
+    if (!out.failed) await this.note(run, issue.key, "intake.held", {});
     return { held: true };
   }
 
@@ -369,6 +389,7 @@ export class JiraIntake {
       // A questionnaire is not agent work: it lives in the Compliance view, not on the board.
       this.answered.set(id, issue.updated);
       this.log(`jira intake: ${issue.key} is a compliance request: went to the Compliance view, no card`);
+      await this.note(run, issue.key, "intake.compliance", {});
       return;
     }
     const overrides = (await this.options.mapping.for(repoPath)).decisions.triage_signals ?? {};
@@ -376,6 +397,7 @@ export class JiraIntake {
     if (confidentQuestion(classification, overrides)) {
       this.answered.set(id, issue.updated);
       await this.comment(run, issue, `Not for an agent: it reads as a question, not a change (${classificationLine(classification)}).`);
+      await this.note(run, issue.key, "intake.declined", { reason: `reads as a question, not a change (${classificationLine(classification)})` });
       this.log(`jira intake: ${issue.key} not for an agent: classified as a question (${classificationLine(classification)})`);
       return;
     }
@@ -405,11 +427,22 @@ export class JiraIntake {
     this.answered.set(id, issue.updated);
     if (answer.verdict === "needs_brief") {
       await this.comment(run, issue, briefComment(answer));
+      await this.note(run, issue.key, "intake.brief", { reason: answer.reason, questions: (answer.questions ?? []).slice(0, 3).map((q) => q.question.slice(0, 200)) });
       this.log(`jira intake: ${issue.key} needs a brief`);
       return;
     }
     await this.comment(run, issue, `Not for an agent: ${answer.reason}`);
+    await this.note(run, issue.key, "intake.declined", { reason: answer.reason });
     this.log(`jira intake: ${issue.key} not for an agent`);
+  }
+
+  /** Records an outcome that has no ticket. A failure of the record never stops a pass. */
+  private async note(run: Run, key: string, kind: NewJiraOutcome["kind"], payload: Record<string, unknown>): Promise<void> {
+    try {
+      await this.options.outcomes?.note({ site: run.site.site, key, kind, payload });
+    } catch {
+      // The record is a convenience; the pass goes on.
+    }
   }
 
   /** A compliance request goes through the questionnaire job. True only when the job has a draft for it; a failure is a log line and false. */

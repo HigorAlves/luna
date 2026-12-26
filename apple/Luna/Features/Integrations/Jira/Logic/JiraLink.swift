@@ -11,10 +11,26 @@ struct JiraLink: Codable, Equatable, Sendable {
     var priority: String? = nil
     /// `YYYY-MM-DD`: the day ends at 23:59:59 UTC.
     var dueAt: String? = nil
+    /// The site, as the machine says it; else the host of `url`.
+    var site: String?
+    var blocked: Block? = nil
 
-    init(key: String, url: String, issueType: String? = nil, status: String? = nil, priority: String? = nil, dueAt: String? = nil) {
+    /// The last declared move Jira refused, as the ticket's link keeps it.
+    struct Block: Codable, Equatable, Sendable {
+        var wanted: String
+        var current: String?
+        var why: String
+        /// ISO 8601, as the machine wrote it.
+        var at: String?
+        var date: Date? { at.flatMap(JiraLink.date) }
+    }
+
+    init(key: String, url: String, issueType: String? = nil, status: String? = nil, priority: String? = nil, dueAt: String? = nil,
+         site: String? = nil, blocked: Block? = nil) {
         self.key = key; self.url = url; self.issueType = issueType; self.status = status
         self.priority = priority; self.dueAt = dueAt
+        self.site = site ?? JiraLink.host(of: url)
+        self.blocked = blocked
     }
 
     init(from decoder: Decoder) throws {
@@ -25,10 +41,14 @@ struct JiraLink: Codable, Equatable, Sendable {
         status = try c.decodeIfPresent(String.self, forKey: .status)
         priority = try c.decodeIfPresent(String.self, forKey: .priority)
         dueAt = try c.decodeIfPresent(String.self, forKey: .dueAt)
+        // A link from before keeps no site: its page says it.
+        site = try c.decodeIfPresent(String.self, forKey: .site) ?? JiraLink.host(of: url)
+        // An older Luna wrote another `blocked` here (its `at` a number): that one is left unread, never a failed link.
+        blocked = (try? c.decodeIfPresent(Block.self, forKey: .blocked)) ?? nil
     }
 
-    /// The site the issue is on, from its page: "acme.atlassian.net".
-    var site: String? { URL(string: url)?.host()?.lowercased() }
+    /// The site an issue's page is on: "acme.atlassian.net".
+    nonisolated static func host(of url: String) -> String? { URL(string: url)?.host()?.lowercased() }
 
     /// Whether the link is to that issue: its key, and its site when the issue names one.
     func isTo(_ issue: JiraIssue) -> Bool { key == issue.key && (issue.site == nil || issue.site == site) }

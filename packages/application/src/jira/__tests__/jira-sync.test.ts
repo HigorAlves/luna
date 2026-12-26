@@ -80,10 +80,12 @@ describe("JiraSync", () => {
     expect(closing).toContain("Criteria:\n- bad password shows an error");
     const events = await kinds(pipeline, task.id);
     expect(events).toEqual([
-      ["jira.transitioned", { from: "To Do", to: "In Progress" }],
+      ["jira.commented", { kind: "picked_up" }],
+      ["jira.transitioned", { from: "To Do", to: "In Progress", by: "machine" }],
       ["jira.commented", { url: "https://github.com/o/a/pull/7" }],
-      ["jira.transitioned", { from: "In Progress", to: "In Review" }],
-      ["jira.transitioned", { from: "In Review", to: "Done" }],
+      ["jira.transitioned", { from: "In Progress", to: "In Review", by: "machine" }],
+      ["jira.commented", { kind: "closed" }],
+      ["jira.transitioned", { from: "In Review", to: "Done", by: "machine" }],
     ]);
     const after = await pipeline.get(task.id);
     expect(after.jira).toMatchObject({ key: "PLAT-123", status: "Done", blocked: null, syncedAt: "2026-10-28T12:00:00.000Z" });
@@ -101,7 +103,7 @@ describe("JiraSync", () => {
     // implementing wanted In Progress: already there, no write. awaiting_ship wanted Done: In Progress cannot reach Done.
     expect(jira.writes.filter((w) => w[0] === "transition")).toEqual([]);
     const events = await kinds(pipeline, task.id);
-    expect(events).toEqual([["jira.blocked", { wanted: "Done", current: "In Progress", why: 'no transition to "Done" from "In Progress"' }]]);
+    expect(events).toEqual([["jira.commented", { kind: "picked_up" }], ["jira.blocked", { wanted: "Done", current: "In Progress", why: 'no transition to "Done" from "In Progress"' }]]);
     const after = await pipeline.get(task.id);
     expect(after.jira?.blocked).toEqual({ wanted: "Done", current: "In Progress", why: 'no transition to "Done" from "In Progress"', at: "2026-10-28T12:00:00.000Z" });
     expect(after.jira?.status).toBe("In Progress");
@@ -127,7 +129,7 @@ describe("JiraSync", () => {
     await pipeline.decide(task.id, "approved");
     await sync.idle();
     expect((await pipeline.get(task.id)).jira).toMatchObject({ status: "Done", blocked: null });
-    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.blocked", "jira.transitioned"]);
+    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.commented", "jira.blocked", "jira.commented", "jira.transitioned"]);
   });
 
   it("renders the declared fields ({pr_url}, {task_id}, {branch}, {board_url}) into the transition", async () => {
@@ -141,8 +143,9 @@ describe("JiraSync", () => {
     const write = jira.writes.find((w) => w[0] === "transition")!;
     expect(write[3]).toEqual({ customfield_10045: "https://github.com/o/a/pull/9", customfield_10046: `task ${task.id} on  via http://board.local` });
     expect(await kinds(pipeline, task.id)).toEqual([
+      ["jira.commented", { kind: "picked_up" }],
       ["jira.commented", { url: "https://github.com/o/a/pull/9" }],
-      ["jira.transitioned", { from: "In Progress", to: "In Review", fields: ["customfield_10045", "customfield_10046"] }],
+      ["jira.transitioned", { from: "In Progress", to: "In Review", by: "machine", fields: ["customfield_10045", "customfield_10046"] }],
     ]);
   });
 
@@ -220,7 +223,7 @@ describe("JiraSync", () => {
     await sync.idle();
     const statuses = jira.writes.filter((w) => w[0] === "transition").map((w) => w[2]);
     expect(statuses).toEqual(["11", "22", "31", "21"]);
-    expect((await kinds(pipeline, task.id)).map((e) => (e[1] as { to: string }).to)).toEqual(["In Progress", "Blocked", "In Progress", "In Review"]);
+    expect((await kinds(pipeline, task.id)).filter((e) => e[0] === "jira.transitioned").map((e) => (e[1] as { to: string }).to)).toEqual(["In Progress", "Blocked", "In Progress", "In Review"]);
   });
 
   it("serializes reactions per task, so two quick transitions land in order and the later status wins", async () => {
@@ -241,7 +244,7 @@ describe("JiraSync", () => {
     await sync.idle();
     expect(jira.issues.get("PLAT-123")!.status).toBe("In Review");
     expect(jira.writes.filter((w) => w[0] === "transition").map((w) => w[2])).toEqual(["11", "21"]);
-    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.transitioned", "jira.transitioned"]);
+    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.commented", "jira.transitioned", "jira.transitioned"]);
   });
 
   it("skips a stepping stone when the task has already moved on and the later status is reachable directly", async () => {
@@ -302,13 +305,13 @@ describe("JiraSync", () => {
     expect((await pipeline.get(task.id)).jira?.blocked).toMatchObject({ wanted: "Done", current: "In Progress" });
     // Still no way from In Progress to Done: nothing happens, and no second jira.blocked.
     await sync.retry(await pipeline.get(task.id));
-    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.blocked"]);
+    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.commented", "jira.blocked"]);
     // Someone moved the issue along in Jira: the retry finds the route and clears the mark.
     jira.issues.get("PLAT-123")!.status = "In Review";
     await sync.retry(await pipeline.get(task.id));
     expect(jira.issues.get("PLAT-123")!.status).toBe("Done");
     expect((await pipeline.get(task.id)).jira).toMatchObject({ status: "Done", blocked: null });
-    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.blocked", "jira.transitioned"]);
+    expect((await kinds(pipeline, task.id)).map((e) => e[0])).toEqual(["jira.commented", "jira.blocked", "jira.transitioned"]);
     // A mark for a state the task has since left is stale: it goes without a move.
     const stale = await pipeline.setJira(task.id, { ...(await pipeline.get(task.id)).jira!, blocked: { wanted: "Nowhere", current: "Done", why: "x", at: "2026-10-28T12:00:00.000Z" } });
     await pipeline.decide(task.id, "approved"); // → reviewing_memory, which maps to nothing
@@ -446,5 +449,50 @@ describe("JiraSync for a ticket split across repositories", () => {
     await t.sync.handle({ ...finished, id: "99" });
     await t.sync.idle();
     expect(t.jira.comments["PLAT-123"]).toEqual(["PR opened in /r/backend: https://github.com/acme/backend/pull/4"]);
+  });
+});
+
+describe("JiraSync records each comment it sent", () => {
+  const commented = async (pipeline: Pipeline, id: string) => (await kinds(pipeline, id)).filter(([k]) => k === "jira.commented").map(([, p]) => p);
+
+  it("records a gate's ask, a reminder's gate and an archive's reason, each once its comment went out", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy({ comments: "gates", on: {} }));
+    const task = await pipeline.createTask({ title: "PLAT-123 a", repoPath: "/r/a" });
+    await pipeline.start(task.id);
+    await pipeline.record(task.id, "sla.reminder", { gate: "awaiting_approval", dueAt: "2026-10-28T13:00:00.000Z" });
+    await pipeline.archive(task.id, "duplicate");
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]).toHaveLength(4);
+    expect(await commented(pipeline, task.id)).toEqual([{ kind: "picked_up" }, { kind: "needs_you", ask: "approve the plan" }, { kind: "reminder", gate: "awaiting_approval" }, { kind: "archived", reason: "duplicate" }]);
+  });
+
+  it("records an escalation with its reason", async () => {
+    const { pipeline, sync } = wire(jiraPolicy({ comments: "gates", on: {} }));
+    const task = await pipeline.createTask({ title: "PLAT-123 a", repoPath: "/r/a" });
+    await pipeline.record(task.id, "transition", { from: "shipping", to: "escalated", event: "stage_done", reason: "tests keep failing" });
+    await sync.idle();
+    expect(await commented(pipeline, task.id)).toEqual([{ kind: "escalated", reason: "tests keep failing" }]);
+  });
+
+  it("records a mirrored reply", async () => {
+    const { pipeline, jira, sync } = wire();
+    const task = await pipeline.createTask({ title: "x", repoPath: "/r/a", source: { kind: "jira", key: "PLAT-123", url: `${SITE}/browse/PLAT-123`, issueType: "Bug" } });
+    await pipeline.record(task.id, "task.reply", { body: "It is fixed.", by: "person" });
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]).toEqual(["It is fixed."]);
+    expect(await commented(pipeline, task.id)).toEqual([{ kind: "reply" }]);
+  });
+
+  it("records nothing for a comment that Jira refused", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy({ comments: "gates", on: {} }));
+    jira.comment = async () => {
+      throw new Error("403");
+    };
+    const task = await pipeline.createTask({ title: "PLAT-123 a", repoPath: "/r/a" });
+    await pipeline.start(task.id);
+    await pipeline.record(task.id, "sla.reminder", { gate: "awaiting_approval" });
+    await pipeline.record(task.id, "task.reply", { body: "hi", by: "person" });
+    await sync.idle();
+    expect(await commented(pipeline, task.id)).toEqual([]);
   });
 });

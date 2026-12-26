@@ -137,18 +137,20 @@ export class JiraSite {
       get: (target, name) => {
         const call = Reflect.get(target, name);
         if (typeof call !== "function" || typeof name !== "string") return call;
+        // A person's photo says nothing of the site: its answer clears no problem, and its failure is never the site's.
+        const quiet = name === "avatar";
         return async (...args: unknown[]) => {
           if (!this.deps.current()) throw new FencedError();
           if (this.until?.limited && !this.ready()) throw new JiraRateLimitError(`${this.site} asked to wait until ${this.until.at.toISOString()}`, this.until.at.getTime() - this.deps.now().getTime());
           try {
             const answer = await calls[name]!(...args);
             // What an old secret is told says nothing about the one that came after it.
-            if (!this.deps.current()) return answer;
+            if (!this.deps.current() || quiet) return answer;
             this.answered();
             if (name === "me") this.known(answer as JiraMe);
             return answer;
           } catch (error) {
-            if (this.deps.current()) this.failed(error, name);
+            if (this.deps.current() && !quiet) this.failed(error, name);
             throw error;
           }
         };

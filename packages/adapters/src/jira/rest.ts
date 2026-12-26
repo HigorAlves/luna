@@ -24,6 +24,7 @@ import {
   type JiraTransition,
   issueUrl,
 } from "@hardness/application/jira";
+import type { JiraChange } from "@hardness/domain/jira";
 import { TEXT_FILE_LIMIT, textFileRefusal } from "@hardness/domain/shared";
 import { boundFetch } from "@adapters/settings/bound-fetch.ts";
 import { JIRA_MEDIA_HOSTS } from "@adapters/settings/identify.ts";
@@ -74,11 +75,22 @@ const Fields = z
     reporter: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
     assignee: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
     components: z.array(z.object({ name: z.string() })).optional().nullable(),
-    comment: z.object({ comments: z.array(Comment) }).optional().nullable(),
+    comment: z.object({ comments: z.array(Comment), total: z.number().optional() }).optional().nullable(),
   })
   .passthrough();
-// `names` comes with `expand=names`: each field's name on the site, custom fields included.
-const Issue = z.object({ key: z.string(), fields: Fields, names: z.record(z.string(), z.string()).optional() });
+// An item is a loose record: a zod key named `toString` would shadow `Object.prototype.toString`.
+const History = z.object({
+  created: z.string().optional(),
+  author: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).optional().nullable(),
+  items: z.array(z.record(z.string(), z.unknown())).default([]),
+});
+// `names` comes with `expand=names`: each field's name on the site, custom fields included. `changelog` comes with `expand=changelog`.
+const Issue = z.object({
+  key: z.string(),
+  fields: Fields,
+  names: z.record(z.string(), z.string()).optional(),
+  changelog: z.object({ histories: z.array(History).default([]) }).optional().nullable(),
+});
 const FieldSchema = z.object({ type: z.string().optional(), items: z.string().optional(), custom: z.string().optional() });
 const FieldMeta = z
   .object({
@@ -100,11 +112,44 @@ const Posted = z.object({ id: z.string() });
 const SearchResults = z.object({ issues: z.array(Issue).default([]), nextPageToken: z.string().optional().nullable() });
 const Attachment = z.object({ id: z.string(), filename: z.string().default(""), mimeType: z.string().default(""), size: z.number().default(0) });
 const AttachmentList = z.object({ key: z.string(), fields: z.object({ attachment: z.array(Attachment).optional().nullable() }) });
+const PhotoUser = z.object({ avatarUrls: z.record(z.string(), z.string()).optional().nullable() });
 const Count = z.object({ count: z.number() });
 const Created = z.object({ key: z.string() });
 const Me = z.object({ accountId: z.string(), displayName: z.string().default(""), emailAddress: z.string().optional().nullable(), timeZone: z.string().optional().nullable() });
 const ProjectStatuses = z.array(z.object({ statuses: z.array(Status).default([]) }));
 const ErrorBody = z.object({ errorMessages: z.array(z.string()).optional(), errors: z.record(z.string(), z.string()).optional() }).partial();
+
+/** The most a photo may weigh, the types it may have (never SVG: it can carry script), how long its fetch may take, and how many redirects it follows. */
+const PHOTO_MAX_BYTES = 256 * 1024;
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const PHOTO_TIMEOUT_MS = 10_000;
+const PHOTO_HOPS = 3;
+
+/** A host a photo may come from: a public name, never an address or a name of this machine's network, so a photo's link or its redirect cannot reach inside. */
+export function photoHostAllowed(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "" || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false;
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return false;
+  return host.includes(".");
+}
+
+/** The photo's bytes, or null when they pass the limit. The read stops at the limit, so a huge body is never held. */
+async function boundedBody(response: Response): Promise<Uint8Array | null> {
+  if (Number(response.headers.get("content-length") ?? 0) > PHOTO_MAX_BYTES) return null;
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    size += part.value.byteLength;
+    if (size > PHOTO_MAX_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(part.value);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
 
 const ISO_DATE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})/;
 
@@ -167,6 +212,20 @@ function descriptionOf(fields: Record<string, unknown>, names: Record<string, st
   return [adfToMarkdown(fields.description), ...sections].filter((part) => part !== "").join("\n\n");
 }
 
+const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** Jira lists a changelog in any order; the machine keeps it oldest first. */
+function toChanges(histories: z.infer<typeof History>[]): JiraChange[] {
+  return histories
+    .map((h) => ({
+      at: h.created ?? "",
+      author: h.author?.displayName ?? "someone",
+      authorId: h.author?.accountId ?? null,
+      items: h.items.map((item) => ({ field: textOrNull(item["field"]) ?? "", from: textOrNull(item["fromString"]), to: textOrNull(item["toString"]) })),
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
 function toIssue(site: string, raw: z.infer<typeof Issue>): JiraIssue {
   const f = raw.fields;
   return {
@@ -191,6 +250,8 @@ function toIssue(site: string, raw: z.infer<typeof Issue>): JiraIssue {
       text: adfToMarkdown(c.body),
       created: c.created ?? "",
     })),
+    ...(f.comment?.total !== undefined ? { commentCount: f.comment.total } : {}),
+    ...(raw.changelog ? { changes: toChanges(raw.changelog.histories) } : {}),
   };
 }
 
@@ -276,9 +337,58 @@ export function createJira(options: JiraRestOptions): Jira {
       return { accountId: a.accountId, displayName: a.displayName, email: a.emailAddress ?? null, timeZone: a.timeZone ?? null };
     },
 
+    async avatar(accountId) {
+      const user = await call("GET", "user", PhotoUser, undefined, { accountId }).catch((error: unknown) => {
+        if (error instanceof JiraError && error.status === 404) return null;
+        throw error;
+      });
+      let url: URL;
+      try {
+        url = new URL(user?.avatarUrls?.["48x48"] ?? "");
+      } catch {
+        return null;
+      }
+      const plain = options.fetch ?? fetch;
+      const signal = AbortSignal.timeout(PHOTO_TIMEOUT_MS);
+      // The token goes to the site's own host on the first request only. A photo is often on a CDN: no token there, and none after a redirect.
+      let own = url.host === new URL(base).host;
+      for (let hop = 0; ; hop++) {
+        if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return null;
+        if (!own && !photoHostAllowed(url.hostname)) return null;
+        let response: Response;
+        try {
+          response = await (own ? doFetch : plain)(url.toString(), { method: "GET", headers: { Accept: "image/*", ...(own ? { Authorization: auth } : {}) }, redirect: "manual", signal });
+        } catch (error) {
+          // A read that failed is not "no photo": it throws, so it is not remembered as one. The site's health takes no
+          // note of a photo (JiraSites).
+          throw new JiraError(`GET avatar: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (response.status >= 300 && response.status < 400 && response.status !== 304) {
+          const location = response.headers.get("location");
+          if (!location || hop === PHOTO_HOPS) return null;
+          try {
+            url = new URL(location, url);
+          } catch {
+            return null;
+          }
+          own = false;
+          continue;
+        }
+        if (own && response.status === 401) throw new JiraAuthError(`Jira rejected the token on GET avatar (expired or revoked)`, null);
+        if (own && response.status === 429) throw new JiraRateLimitError("Jira rate limit on GET avatar", null);
+        // A busy or broken host is a failed read, asked again later; any other refusal means there is no photo to show.
+        if (response.status === 429 || response.status >= 500) throw new JiraError(`GET avatar: ${url.host} answered ${response.status}`, response.status);
+        if (!response.ok) return null;
+        const contentType = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+        if (!PHOTO_TYPES.has(contentType)) return null;
+        const bytes = await boundedBody(response);
+        return bytes ? { bytes, contentType } : null;
+      }
+    },
+
     async issue(key) {
       // Every field, not only ISSUE_FIELDS: a rich-text custom field may hold the issue's text (descriptionOf).
-      const a = await call("GET", `issue/${encodeURIComponent(key)}`, Issue, undefined, { fields: "*all", expand: "names" }).catch(notFound(key));
+      const a = await call("GET", `issue/${encodeURIComponent(key)}`, Issue, undefined, { fields: "*all", expand: "names,changelog" }).catch(notFound(key));
       return toIssue(site, a);
     },
 

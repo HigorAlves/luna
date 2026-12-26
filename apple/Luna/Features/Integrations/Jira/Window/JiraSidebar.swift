@@ -3,9 +3,8 @@ import LunaDesign
 import BuddyEngine
 
 /// Jira's sidebar, as the study draws it: "Key or text" (a key jumps to its
-/// issue), the Views with their counts (New from intake's in the accent),
-/// each set-up project by its Jira key, the token's last days, and each site
-/// with when the machine last read it at the foot.
+/// issue), the six views with their counts, then each site with its health
+/// and its projects.
 struct JiraSidebar: View {
     @Environment(IslandState.self) private var island
     /// Bumped by `/` in the list: the search takes the cursor.
@@ -16,14 +15,8 @@ struct JiraSidebar: View {
 
     var body: some View {
         @Bindable var window = window
-        let board = boardStore.board
-        let counts = JiraInbox.counts(window.inputs(board: board), now: Date(), timeZone: window.timeZone)
-        let takesIn = board.projects.contains { p in
-            let s = jira.settings(for: p.id)
-            return !p.archived && s.isLinked && s.takesIn
-        }
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 // With no machine the list beside says "Connect a Harness"; this column only says what a machine without a site lacks.
                 if !jira.hasMachine() {
                     EmptyView()
@@ -33,21 +26,11 @@ struct JiraSidebar: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 10).padding(.top, 10)
                 } else {
-                header("Views")
-                ForEach(JiraView.sidebar, id: \.self) { v in
-                    // New from intake shows once an intake is set up and read.
-                    if v != .intake || (takesIn && window.intakeRead) {
-                        row(v, count: counts[v] ?? 0)
-                    }
-                }
-                let projects = window.projects(board: board)
-                if !projects.isEmpty {
-                    if !(jira.machineReads?.mixes ?? false) { header("Projects") }
-                    machineProjects(projects)
-                }
+                    views
+                    sites
                 }
             }
-            .padding(.horizontal, 10).padding(.bottom, 6)
+            .padding(.horizontal, 10).padding(.bottom, 12)
         }
         .scrollIndicators(.never)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -64,138 +47,132 @@ struct JiraSidebar: View {
             }
             .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                if jira.hasMachine(), jira.isSetUp { machineFoot }
-            }
-            .padding(.bottom, 12)
+    }
+
+    // MARK: Views
+
+    private var views: some View {
+        let board = boardStore.board
+        let counts = window.counts(board: board, now: Date())
+        let takesIn = board.projects.contains { p in
+            let s = jira.settings(for: p.id)
+            return !p.archived && s.isLinked && s.takesIn
         }
+        // Counts of a Harness that is down or has read nothing would mislead.
+        let live = !window.gated && jira.machineReads?.readAt != nil
+        let shown = JiraView.shown.filter { $0 != .intake || (takesIn && window.intakeRead) }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(shown, id: \.self) { v in
+                row(v, count: live ? counts[v] ?? 0 : 0)
+                if v == .changed { Color.clear.frame(height: 8) }
+            }
+        }
+        .padding(.top, 6)
     }
 
     private func row(_ v: JiraView, count: Int) -> some View {
         let on = window.view == v
-        let accent = v == .intake
-        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { pick(v) }) {
+        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { window.view = v }) {
             HStack(spacing: 8) {
                 Image(systemName: v.symbol).font(.system(size: 13)).frame(width: 16)
                     .foregroundStyle(on ? SettingsTheme.onAccent : Color.primary)
                 Text(v.label).font(.system(size: 13, weight: on ? .semibold : .regular))
                 Spacer(minLength: 4)
-                if count > 0 {
-                    Text("\(count)").font(.system(size: 11, weight: accent && !on ? .semibold : .regular)).monospacedDigit()
-                        .foregroundStyle(on ? SidebarRowStyle.subtitle(selected: true)
-                                         : accent ? SettingsTheme.accent : SidebarRowStyle.subtitle(selected: false))
-                }
+                if count > 0 { countView(v, count, on: on) }
             }
         }
     }
 
-    /// Each site's projects under its address, where sites meet.
-    @ViewBuilder private func machineProjects(_ projects: [JiraWindowProject]) -> some View {
-        let sites = jira.machineReads?.sites.map(\.site) ?? []
-        if sites.count > 1 {
-            ForEach(sites, id: \.self) { site in
-                let here = projects.filter { $0.site == site }
-                if !here.isEmpty {
-                    HStack(spacing: 6) {
-                        header(JiraMachineWords.tag(site, among: sites))
-                        Spacer(minLength: 4)
-                        Text(site).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            .padding(.trailing, 10).padding(.top, 10)
+    @ViewBuilder private func countView(_ v: JiraView, _ count: Int, on: Bool) -> some View {
+        let quiet = SidebarRowStyle.subtitle(selected: on)
+        HStack(spacing: 5) {
+            if v == .changed {
+                Circle().fill(on ? SidebarRowStyle.subtitle(selected: true) : SettingsTheme.accent).frame(width: 6, height: 6)
+            }
+            Text("\(count)").font(.system(size: 11, weight: v == .needs ? .semibold : .regular)).monospacedDigit()
+                .foregroundStyle(v == .needs && !on ? InspectorInk.approval : quiet)
+        }
+    }
+
+    // MARK: Sites
+
+    private var sites: some View {
+        // The words under a site count up ("Read 3 m ago"): only this part redraws each 30 s.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let reads = jira.machineReads
+            let open = jira.assigned.filter { $0.statusCategory != .done }
+            let only = reads?.sites.count == 1 ? reads?.sites.first?.site : nil
+            let counts = Dictionary(grouping: open) { $0.site ?? only ?? "" }.mapValues(\.count)
+            let lines = JiraHealth.sites(reads, gated: window.gated, counts: counts, now: context.date, started: window.readStarted)
+            let projects = window.projects(board: boardStore.board)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 0) {
+                    Text("Sites").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    Button { island.openSettings(at: .machineJira) } label: {
+                        Text("Settings").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    ForEach(here) { p in projectRow(key: p.key, name: p.name, boardProject: p.project, site: site) }
+                    .buttonStyle(.plain)
+                    .help("Settings → Integrations → Jira")
                 }
-            }
-        } else {
-            ForEach(projects) { p in projectRow(key: p.key, name: p.name, boardProject: p.project, site: p.site) }
-        }
-    }
-
-    /// Each site and when it was read; a token's last days, and what can't be read, in amber.
-    @ViewBuilder private var machineFoot: some View {
-        let reads = jira.machineReads
-        let sites = reads?.sites ?? [], names = sites.map(\.site)
-        ForEach(sites) { site in
-            if let warning = JiraWords.expiryWarning(site.tokenExpires, now: Date()) {
-                tokenCard(sites.count > 1 ? warning.replacingOccurrences(of: "The API token", with: "\(JiraMachineWords.tag(site.site, among: names))'s token") : warning)
-            }
-        }
-        Button { Task { await window.refresh() } } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(sites) { site in
-                    HStack(spacing: 6) {
-                        Circle().fill(site.problem == nil && window.offline == nil ? Color(hex: BotState.finished.hex) : Color(hex: BotState.approval.hex)).frame(width: 7, height: 7)
-                        Text(JiraMachineWords.tag(site.site, among: names) + " · "
-                             + (jira.reading ? "reading…" : window.offline != nil ? "not reached" : site.problem == nil ? JiraWords.readAgo(site.readAt ?? jira.lastRead, now: Date()) : "can't be read"))
-                            .lineLimit(1)
+                .padding(.horizontal, 10).padding(.bottom, 4)
+                ForEach(lines) { line in
+                    siteRow(line)
+                    ForEach(projects.filter { $0.site == line.site || ($0.site == nil && lines.count == 1) }) { p in
+                        projectRow(p, count: open.filter { $0.projectKey == p.key && (p.site == nil || $0.site == p.site) }.count)
                     }
                 }
-                if sites.isEmpty { Text(window.offline == nil ? "Harness · no Jira site" : "The Harness can't be reached").lineLimit(1) }
             }
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-            .contentShape(.rect)
+            .padding(.top, 14)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help("Read by the Harness; click to read them again")
-        .disabled(jira.reading || window.refreshing)
     }
 
-    private func projectRow(key: String, name: String, boardProject: String, site: String? = nil) -> some View {
-        let on = window.view == .project(key, site: site)
-        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { pick(.project(key, site: site)) }) {
-            HStack(spacing: 8) {
-                Text(key).font(.system(size: 11, weight: .bold, design: .monospaced)).lineLimit(1)
+    private func siteRow(_ line: JiraSiteLine) -> some View {
+        let on = window.site == line.site
+        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 6, action: { window.site = on ? nil : line.site }) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    JiraHealthDot(tone: line.tone)
+                    Text(line.tag).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if line.count > 0 {
+                        Text("\(line.count)").font(.system(size: 11)).monospacedDigit()
+                            .foregroundStyle(SidebarRowStyle.subtitle(selected: on))
+                    }
+                }
+                Text(line.words).font(.system(size: 11)).lineLimit(1).foregroundStyle(Self.ink(line.tone, on: on))
+                    .padding(.leading, 15)
+            }
+        }
+        .help(line.site)
+    }
+
+    private func projectRow(_ p: JiraWindowProject, count: Int) -> some View {
+        let view = JiraView.project(p.key, site: p.site)
+        let on = window.view == view
+        return ThemedSidebarRow(selected: on, horizontal: 10, vertical: 3, action: { window.view = view }) {
+            HStack(spacing: 6) {
+                Text(p.key).font(.system(size: 10.5, weight: .bold, design: .monospaced)).lineLimit(1)
                     .foregroundStyle(on ? SettingsTheme.onAccent : GitInk.strong)
-                    .frame(minWidth: 34, alignment: .leading).fixedSize()
-                Text(name).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
+                Text("→").foregroundStyle(SidebarRowStyle.subtitle(selected: on))
+                Circle().fill(p.hue.map { Color(hex: BoardPalette.hex($0)) } ?? Color.secondary).frame(width: 6, height: 6)
+                Text(p.project).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(boardProject).font(.system(size: 11)).lineLimit(1).foregroundStyle(SidebarRowStyle.subtitle(selected: on))
+                if count > 0 { Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(SidebarRowStyle.subtitle(selected: on)) }
             }
+            .font(.system(size: 11.5))
         }
-        .help("\(key) in Jira, set up for the board's \(boardProject)")
+        .padding(.leading, 13)
+        .help(JiraHealth.projectTitle(key: p.key, boardProject: p.project))
     }
 
-    /// "The API token expires in 11 days. Renew": one paragraph, Renew a
-    /// link in it that opens Settings → Integrations → Jira.
-    private func tokenCard(_ warning: String) -> some View {
-        Text(Self.tokenLine(warning))
-            .foregroundStyle(JiraInk.amberText)
-            .tint(SettingsTheme.accent)
-            .environment(\.openURL, OpenURLAction { url in
-                guard url == Self.renew else { return .systemAction }
-                island.openSettings(at: .machineJira)
-                return .handled
-            })
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help("Settings → Integrations → Jira: replace the token")
-        .font(.system(size: 11.5))
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(JiraInk.amberWash, in: .rect(cornerRadius: 9, style: .continuous))
-        .padding(.horizontal, 12)
-    }
-
-    /// Where Renew points: handled in the window, never opened.
-    nonisolated static let renew = URL(string: "luna-jira:renew")!
-
-    /// "The API token expires in 11 days. Renew", Renew the link.
-    nonisolated static func tokenLine(_ warning: String) -> AttributedString {
-        var text = AttributedString(warning + ". ")
-        var link = AttributedString("Renew")
-        link.link = renew
-        text += link
-        return text
-    }
-
-    private func pick(_ v: JiraView) {
-        window.view = v
-    }
-
-    private func header(_ title: String) -> some View {
-        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
+    /// A problem tints the words under a site; the rest stay quiet.
+    private static func ink(_ tone: JiraHealthTone, on: Bool) -> Color {
+        switch tone {
+        case .warn: InspectorInk.approval
+        case .bad: InspectorInk.removed
+        default: SidebarRowStyle.subtitle(selected: on)
+        }
     }
 }
