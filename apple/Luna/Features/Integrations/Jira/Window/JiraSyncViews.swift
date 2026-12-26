@@ -100,6 +100,8 @@ struct JiraSyncPopover: View {
     var onReadAgain: () -> Void
     var onRenew: () -> Void
     var onTryAgain: () -> Void
+    /// Whose reads these are, in the help.
+    var service = "Jira"
 
     static let width: CGFloat = 392
 
@@ -186,7 +188,7 @@ struct JiraSyncPopover: View {
             }
             .buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11.5))
             .disabled(reading || gated)
-            .help(gated ? "The Harness is offline" : reading ? "Luna is reading Jira" : "Read Jira now")
+            .help(gated ? "The Harness is offline" : reading ? "Luna is reading \(service)" : "Read \(service) now")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(maxWidth: .infinity)

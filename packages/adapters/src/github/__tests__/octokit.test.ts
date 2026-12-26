@@ -25,6 +25,7 @@ function stub(answers: Record<string, unknown>, now?: () => Date) {
         create: endpoint("pulls.create"),
         merge: endpoint("pulls.merge"),
         createReview: endpoint("pulls.createReview"),
+        createReviewComment: endpoint("pulls.createReviewComment"),
         listFiles: "pulls.listFiles",
         listReviewComments: "pulls.listReviewComments",
         listReviews: "pulls.listReviews",
@@ -272,6 +273,8 @@ describe("OctokitGitHub", () => {
       expect(nodes[0]!.query).toContain("reviewDecision mergeable mergeStateStatus");
       expect(nodes[0]!.query).toContain("statusCheckRollup{state contexts(first:50)");
       expect(nodes[0]!.query).toContain("reviewThreads(first:50)");
+      expect(nodes[0]!.query).toContain("labels(first:5)");
+      expect(nodes[0]!.query).not.toContain("isRequired");
       expect(nodes[0]!.query).toContain("commits(last:1)");
       const counts = new Map<string, number>();
       for (const p of listed.prs) counts.set(p.repo, (counts.get(p.repo) ?? 0) + 1);
@@ -629,10 +632,24 @@ describe("OctokitGitHub: shipping", () => {
       ["review:6", "review", null, false, "COMMENTED"],
     ]);
     expect(out[0]).toMatchObject({ body: "deployed", at: "2026-11-04T10:01:00Z", url: "u2", association: null });
+    expect(out[0]).not.toHaveProperty("path");
     expect(out.map((a) => [a.id, a.association])).toEqual([["comment:2", null], ["review_comment:3", "NONE"], ["review:4", "COLLABORATOR"], ["comment:1", "MEMBER"], ["review:6", null]]);
     expect(calls.filter((c) => String(c[0]).startsWith("paginate")).map((c) => (c[1] as { since?: string }).since)).toEqual(["2026-11-04T10:00:00Z", "2026-11-04T10:00:00Z", undefined]);
     const all = await stub({ "issues.listComments": [], "pulls.listReviewComments": [], "pulls.listReviews": [{ id: 5, user: user("old"), body: "ok", state: "COMMENTED", submitted_at: "2026-11-04T09:00:00Z", html_url: null }] }).github.prActivity("o/a", 7, null);
     expect(all).toHaveLength(1);
+  });
+
+  it("gives a review comment its file and line, the original line when the line is gone", async () => {
+    const { github } = stub({
+      "issues.listComments": [],
+      "pulls.listReviewComments": [
+        { id: 1, user: { login: "bo" }, body: "a", created_at: "2026-11-04T10:01:00Z", path: "a.ts", line: 12, original_line: 9 },
+        { id: 2, user: { login: "bo" }, body: "b", created_at: "2026-11-04T10:02:00Z", path: "b.ts", line: null, original_line: 4 },
+      ],
+      "pulls.listReviews": [],
+    });
+    const out = await github.prActivity("o/a", 7, null);
+    expect(out.map((a) => [a.id, a.path, a.line])).toEqual([["review_comment:1", "a.ts", 12], ["review_comment:2", "b.ts", 4]]);
   });
 
   it("keeps a review given at the moment `since` names (its summary is read), and ties each review comment to its review", async () => {
@@ -747,8 +764,8 @@ describe("OctokitGitHub: publishing evidence", () => {
   });
 
   it("lists a PR's comments through the issues API, every page, as id, body and url", async () => {
-    const { github, calls } = stub({ "issues.listComments": [{ id: 7, body: "hi", html_url: "u7", user: { login: "luna-bot" } }, { id: 8, body: null, html_url: "u8" }] });
-    expect(await github.listPrComments("o/a", 3)).toEqual([{ id: 7, body: "hi", url: "u7", author: "luna-bot" }, { id: 8, body: "", url: "u8", author: null }]);
+    const { github, calls } = stub({ "issues.listComments": [{ id: 7, body: "hi", html_url: "u7", user: { login: "luna-bot" }, created_at: "2026-11-04T10:00:00Z" }, { id: 8, body: null, html_url: "u8" }] });
+    expect(await github.listPrComments("o/a", 3)).toEqual([{ id: 7, body: "hi", url: "u7", author: "luna-bot", at: "2026-11-04T10:00:00Z" }, { id: 8, body: "", url: "u8", author: null, at: null }]);
     expect(calls[0]).toEqual(["paginate issues.listComments", { owner: "o", repo: "a", issue_number: 3, per_page: 100 }]);
   });
 
@@ -1064,6 +1081,35 @@ describe("OctokitGitHub: the commit a review is on", () => {
     await github.postReview("o/a", 3, { event: "APPROVE", body: "b", comments: [] });
     expect(calls[0]![1]).toEqual({ owner: "o", repo: "a", pull_number: 3, event: "APPROVE", body: "b", comments: [], commit_id: "abc" });
     expect(calls[1]![1]).not.toHaveProperty("commit_id");
+  });
+});
+
+describe("OctokitGitHub: a thread on a line, and a thread opened again", () => {
+  it("opens a review comment at the commit, file, line and side, and answers its id and address", async () => {
+    const { github, calls } = stub({ "pulls.createReviewComment": { id: 91, html_url: "https://github.com/o/a/pull/3#discussion_r91" } });
+    const posted = await github.addReviewComment("o/a", 3, { commitId: "abc", path: "a.ts", line: 12, side: "RIGHT", body: "why?" });
+    expect(posted).toEqual({ id: "91", url: "https://github.com/o/a/pull/3#discussion_r91" });
+    expect(calls).toEqual([["pulls.createReviewComment", { owner: "o", repo: "a", pull_number: 3, commit_id: "abc", path: "a.ts", line: 12, side: "RIGHT", body: "why?" }]]);
+  });
+
+  it("sends the start of a range with the same side", async () => {
+    const { github, calls } = stub({ "pulls.createReviewComment": { id: 1, html_url: "u" } });
+    await github.addReviewComment("o/a", 3, { commitId: "abc", path: "a.ts", line: 12, side: "LEFT", startLine: 10, body: "range" });
+    expect(calls[0]![1]).toMatchObject({ line: 12, side: "LEFT", start_line: 10, start_side: "LEFT" });
+  });
+
+  it("never sends a body that is only /ship", async () => {
+    const { github, calls } = stub({});
+    await expect(github.addReviewComment("o/a", 3, { commitId: "abc", path: "a.ts", line: 1, side: "RIGHT", body: " /SHIP\n" })).rejects.toThrow(/\/ship/);
+    expect(calls).toEqual([]);
+  });
+
+  it("opens a resolved thread again with the unresolve mutation", async () => {
+    const { github, calls } = stub({ graphql: { unresolveReviewThread: { thread: { isResolved: false } } } });
+    await github.unresolveThread("o/a", "T1");
+    const [, sent] = calls[0]! as [string, { query: string; variables: unknown }];
+    expect(sent.query).toContain("unresolveReviewThread(input:{threadId:$threadId})");
+    expect(sent.variables).toEqual({ threadId: "T1" });
   });
 });
 

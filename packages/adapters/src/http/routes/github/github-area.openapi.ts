@@ -1,8 +1,13 @@
 // OpenAPI route definitions of GitHub's accounts and a client's own writes on a PR: each route's request and every response it can give.
-import type { PrFilePatch } from "@hardness/contracts";
+import { GitHubActivityQuery, GitHubSeenInput, PrLineCommentInput, PrResolveInput, PrUpdateBranchInput, type PrFilePatch } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
+import { CONTENT_TYPES } from "../ops/file-response.ts";
 import { errorResponses, expectSame, jsonBody, jsonContent, type Same } from "../../openapi/schemas.ts";
+import { GitHubActivityPageSchema, PrChecksViewSchema, PrTimelineSchema } from "./github.openapi.ts";
+import { HostQuery } from "./host-query.openapi.ts";
+
+export { HostQuery };
 
 const TAGS = ["GitHub"];
 
@@ -64,8 +69,6 @@ export const pickRepoRoute = createRoute({
   responses: { 200: jsonContent(GitHubAccountsSchema, "The accounts and the choices as they are now"), ...errorResponses(400, 404) },
 });
 
-/** `?host=` of a route that names a repository in its path. */
-export const HostQuery = z.object({ host: z.string().optional().openapi({ example: "github.com", description: "github.com when left out; any other is 400 `unsupported_host`" }) });
 const PrParams = z.object({ owner: param("owner", "acme"), name: param("name", "web"), number: param("number", "42", "A positive integer") });
 const ThreadParams = PrParams.extend({ threadId: param("threadId", "PRRT_kwDO", "The review thread's id, as the PR's detail gives it") });
 const KeyHeader = z.object({ "idempotency-key": z.string().optional().openapi({ description: "Required, 1 to 200 characters: a retry answers what the first request answered. Without it 428 `precondition_required`" }) });
@@ -100,10 +103,10 @@ export const resolveRoute = createRoute({
   method: "post",
   path: "/github/prs/{owner}/{name}/{number}/threads/{threadId}/resolve",
   tags: TAGS,
-  summary: "Resolve a review thread",
-  description: "Only from a person's click. 404 `no_thread` for a thread that is not this PR's; 409 `no_account` when no account is chosen for the repository.",
-  request: { params: ThreadParams, query: HostQuery, ...jsonBody(z.object({ resolved: z.literal(true) })) },
-  responses: { 200: jsonContent(z.object({ resolved: z.literal(true) }), "Resolved"), ...errorResponses(400, 404, 409, 429, 502) },
+  summary: "Resolve a review thread, or open it again",
+  description: "Only from a person's click. `resolved: false` opens the thread again. 404 `no_thread` for a thread that is not this PR's; 409 `no_account` when no account is chosen for the repository.",
+  request: { params: ThreadParams, query: HostQuery, ...jsonBody(PrResolveInput) },
+  responses: { 200: jsonContent(z.object({ resolved: z.boolean() }), "The thread as it is now"), ...errorResponses(400, 404, 409, 429, 502) },
 });
 
 export const rerunRoute = createRoute({
@@ -136,4 +139,90 @@ export const patchRoute = createRoute({
   description: "Read from GitHub on each call. 404 `no_file` for a file the PR does not change.",
   request: { params: PrParams, query: HostQuery.extend({ path: z.string().min(1).max(4096).openapi({ example: "src/app.ts" }) }) },
   responses: { 200: jsonContent(PrFilePatchSchema, "The patch"), ...errorResponses(400, 404, 409, 429, 502) },
+});
+
+export const listGitHubActivityRoute = createRoute({
+  operationId: "listGitHubActivity",
+  method: "get",
+  path: "/github/activity",
+  tags: TAGS,
+  summary: "What happened on the pull requests",
+  description: "Newest first, in the machine's words. `limit` is 50 and at most 200. `seenAt` is where the person last looked (`POST /github/seen`). 400 `invalid_request` for a cursor this machine did not write.",
+  request: { query: GitHubActivityQuery },
+  responses: { 200: jsonContent(GitHubActivityPageSchema, "The activity"), ...errorResponses(400) },
+});
+
+const PHOTO_TYPES = CONTENT_TYPES.filter((type) => /^image\/(png|jpeg|gif|webp)$/.test(type));
+const AvatarParams = z.object({ login: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/, "a GitHub login").openapi({ param: { name: "login", in: "path" }, example: "octocat" }) });
+
+export const getGitHubAvatarRoute = createRoute({
+  operationId: "getGitHubAvatar",
+  method: "get",
+  path: "/github/people/{login}/avatar",
+  tags: TAGS,
+  summary: "A GitHub person's photo",
+  description: "The 64 px photo that GitHub holds, read by the machine: the client never sends a URL. 404 `no_avatar` when the person has none, or GitHub knows no such user.",
+  request: { params: AvatarParams, query: HostQuery },
+  responses: {
+    200: {
+      description: "The photo (never SVG)",
+      content: Object.fromEntries(PHOTO_TYPES.map((type) => [type, { schema: z.string().openapi({ format: "binary" }) }])),
+    },
+    ...errorResponses(400, 404, 429, 502),
+  },
+});
+
+export const markGitHubSeenRoute = createRoute({
+  operationId: "markGitHubSeen",
+  method: "post",
+  path: "/github/seen",
+  tags: TAGS,
+  summary: "The activity was looked at",
+  description: "Never moves back, and never past now.",
+  request: jsonBody(GitHubSeenInput),
+  responses: { 204: { description: "The mark moved" }, ...errorResponses(400) },
+});
+
+export const prTimelineRoute = createRoute({
+  operationId: "getPullRequestActivity",
+  method: "get",
+  path: "/github/prs/{owner}/{name}/{number}/activity",
+  tags: TAGS,
+  summary: "One PR's story",
+  description: "Read from GitHub on each call, with what the machine recorded of the PR.",
+  request: { params: PrParams, query: HostQuery },
+  responses: { 200: jsonContent(PrTimelineSchema, "The PR's story, newest first"), ...errorResponses(400, 404, 409, 429, 502) },
+});
+
+export const prChecksRoute = createRoute({
+  operationId: "getPullRequestChecks",
+  method: "get",
+  path: "/github/prs/{owner}/{name}/{number}/checks",
+  tags: TAGS,
+  summary: "A PR's checks with the failing lines",
+  description: "The checks of the head, and the failing lines of each failed workflow run (3 at most). The answer is kept for 60 seconds while the head stays. 404 `no_pull` for a PR with no head.",
+  request: { params: PrParams, query: HostQuery },
+  responses: { 200: jsonContent(PrChecksViewSchema, "The checks"), ...errorResponses(400, 404, 409, 429, 502) },
+});
+
+export const updateBranchRoute = createRoute({
+  operationId: "updatePullRequestBranch",
+  method: "post",
+  path: "/github/prs/{owner}/{name}/{number}/update-branch",
+  tags: TAGS,
+  summary: "Update a PR's branch from its base",
+  description: "GitHub merges the base into the branch, only while the head is `expectedHead`. 409 `head_moved` when it is not. Only from a person's click.",
+  request: { params: PrParams, query: HostQuery, ...jsonBody(PrUpdateBranchInput) },
+  responses: { 202: jsonContent(z.object({ updated: z.literal(true) }), "GitHub took the request"), ...errorResponses(400, 404, 409, 429, 502) },
+});
+
+export const lineCommentRoute = createRoute({
+  operationId: "commentOnPullRequestLine",
+  method: "post",
+  path: "/github/prs/{owner}/{name}/{number}/threads",
+  tags: TAGS,
+  summary: "Comment on a line of a PR",
+  description: `Opens a review thread on one line of the diff. 409 \`head_moved\` when \`commitId\` is not the head. Only from a person's click. 400 for a comment that is only \`/ship\`. ${ONCE}`,
+  request: { params: PrParams, query: HostQuery, headers: KeyHeader, ...jsonBody(PrLineCommentInput) },
+  responses: { 201: jsonContent(PostedSchema, "The comment"), ...errorResponses(400, 404, 409, 428, 429, 502) },
 });

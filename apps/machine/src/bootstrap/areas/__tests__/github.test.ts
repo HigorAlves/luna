@@ -5,29 +5,33 @@ import { ZodError } from "zod";
 import { conformanceOn, responseConformance, violations } from "@hardness/adapters/http";
 import { BadRequest } from "@hardness/adapters/http";
 import { createOpenApiRouter } from "@hardness/adapters/http";
-import { type GitHubAccount, memoryPicks } from "@hardness/application/github";
+import { type GitHubAccount, GitHubActivity, memoryPicks } from "@hardness/application/github";
 import { GitHubError } from "@hardness/application/shared";
 import { RoutedGitHub } from "@hardness/application/github";
 import { memorySendOnce } from "@hardness/application/ops";
 import { type FakeGitHub, fakeGitHub } from "@hardness/testing/github";
+import { memoryGitHubActivityStore } from "@hardness/testing/memory-github-activity-store";
 import { githubArea } from "../github.ts";
 
 const account = (id: string, login: string | null = id): GitHubAccount => ({ id, host: "github.com", login, token: () => `token-${id}` });
 const SECRET = /token-/;
 
 /** The area's routes on an app of their own, as the foundation mounts them. */
-function setup(clients: Record<string, FakeGitHub> = { a: fakeGitHub() }, given: { accounts?: GitHubAccount[]; prs?: PullRequest[]; allPrs?: PullRequest[] } = {}) {
+function setup(clients: Record<string, FakeGitHub> = { a: fakeGitHub() }, given: { accounts?: GitHubAccount[]; prs?: PullRequest[]; allPrs?: PullRequest[]; withActivity?: boolean } = {}) {
   const accounts = given.accounts ?? Object.keys(clients).map((id) => account(id));
   const picks = memoryPicks();
   const routed = new RoutedGitHub({ store: { list: () => accounts }, picks, connect: (token) => clients[token.replace("token-", "")] ?? fakeGitHub() });
   const inbox: PrSnapshot = { prs: given.prs ?? [], polledAt: null, error: null, accounts: [{ id: "a", error: "Bad credentials", polledAt: "2026-12-01T10:00:00.000Z" }] };
   const told: string[] = [];
+  const store = memoryGitHubActivityStore();
+  const activity = new GitHubActivity({ store, now: () => new Date("2026-12-02T12:00:00.000Z") });
   const area = githubArea({
     store: { list: () => accounts },
     picks,
     github: routed.github,
     pulls: { snapshot: inbox, all: { prs: given.allPrs ?? [], polledAt: null, error: null }, loginOf: () => null, accountsChanged: async () => void told.push("changed"), pollOnce: async () => inbox },
     once: memorySendOnce(),
+    ...(given.withActivity === false ? {} : { activity }),
   });
   const app = createOpenApiRouter();
   if (conformanceOn()) app.use(responseConformance(app, (v) => violations.push(v)));
@@ -36,7 +40,7 @@ function setup(clients: Record<string, FakeGitHub> = { a: fakeGitHub() }, given:
   app.route("/", area.routes);
   const send = (method: string, path: string, body?: unknown, key: string | null = "k1") =>
     app.request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }), headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(key === null ? {} : { "idempotency-key": key }) } });
-  return { app, area, send, picks, accounts, told, clients };
+  return { app, area, send, picks, accounts, told, clients, store, activity };
 }
 const json = async (res: Response) => ({ status: res.status, body: (await res.json()) as Record<string, unknown> });
 
@@ -150,9 +154,9 @@ describe("a client's writes on a PR", () => {
     expect(await json(await send("POST", `${PR}/comments?host=ghe.acme.dev`, { body: "Hi" }))).toMatchObject({ status: 400, body: { error: "unsupported_host" } });
   });
 
-  it("refuses an empty body, a lone /ship, an un-resolve, a run id that is no number and a PR that is none", async () => {
+  it("refuses an empty body, a lone /ship, a run id that is no number and a PR that is none", async () => {
     const { send, clients } = setup({ a: hub() });
-    for (const [path, body] of [["comments", { body: "  " }], ["comments", { body: "/ship" }], ["threads/T1/resolve", { resolved: false }], ["checks/rerun", { runIds: ["1; rm"] }]] as const) expect((await send("POST", `${PR}/${path}`, body)).status, path).toBe(400);
+    for (const [path, body] of [["comments", { body: "  " }], ["comments", { body: "/ship" }], ["checks/rerun", { runIds: ["1; rm"] }]] as const) expect((await send("POST", `${PR}/${path}`, body)).status, path).toBe(400);
     expect((await send("POST", "/github/prs/o/a/0/comments", { body: "Hi" })).status).toBe(400);
     expect(clients.a!.calls.filter((c) => c[0] !== "threadPr")).toEqual([]);
   });
@@ -180,5 +184,126 @@ describe("the area", () => {
     const { area } = setup({ a: fakeGitHub() });
     expect(await area.capabilities()).toMatchObject({ id: "github", accounts: expect.any(Array) });
     expect(JSON.stringify(await area.capabilities())).not.toMatch(SECRET);
+  });
+});
+
+const SHA = "a".repeat(40);
+const NEW_SHA = "b".repeat(40);
+const fact = (n: number, at: string) => ({ at: new Date(at), kind: "pushed" as const, repo: "o/a", number: n, title: "T", url: "https://github.com/o/a/pull/1", actor: "mkato", payload: { commits: 2 } });
+
+describe("the feed and the seen mark", () => {
+  it("answers the page, and a seen mark shows on the next read", async () => {
+    const { send, activity } = setup();
+    await activity.record([fact(1, "2026-12-02T10:00:00.000Z")]);
+    const page = await json(await send("GET", "/github/activity", undefined, null));
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ items: [{ repo: "o/a", number: 1 }], cursor: null, seenAt: null });
+    expect((await send("POST", "/github/seen", { at: "2026-12-02T11:00:00.000Z" }, null)).status).toBe(204);
+    expect((await json(await send("GET", "/github/activity", undefined, null))).body.seenAt).toBe("2026-12-02T11:00:00.000Z");
+  });
+
+  it("refuses limit 0, a cursor that is not its own, and another key in the seen body", async () => {
+    const { send } = setup();
+    expect((await send("GET", "/github/activity?limit=0", undefined, null)).status).toBe(400);
+    expect(await json(await send("GET", "/github/activity?cursor=nope", undefined, null))).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    expect((await send("POST", "/github/seen", { at: "2026-12-02T11:00:00.000Z", other: 1 }, null)).status).toBe(400);
+  });
+
+  it("mounts nothing of the feed without the activity, and no story of a PR without reads", async () => {
+    const { send } = setup({ a: fakeGitHub() }, { withActivity: false });
+    expect((await send("GET", "/github/activity", undefined, null)).status).toBe(404);
+    expect((await send("POST", "/github/seen", { at: "2026-12-02T11:00:00.000Z" }, null)).status).toBe(404);
+  });
+});
+
+describe("a PR's story, its checks and the new writes", () => {
+  const PR = "/github/prs/o/a/3";
+  const hub = (more: Parameters<typeof fakeGitHub>[0] = {}) =>
+    fakeGitHub({
+      prFacts: async () => ({ title: "T", url: "https://github.com/o/a/pull/3", createdAt: "2026-12-01T09:00:00.000Z", author: { login: "mkato" } }) as never,
+      prActivity: async () => [],
+      prHeadSha: async () => SHA,
+      prChecks: async () => [{ name: "lint", state: "SUCCESS", link: null }],
+      updatePrBranch: async () => {},
+      addReviewComment: async () => ({ id: "9", url: "https://github.com/o/a/pull/3#9" }),
+      unresolveThread: async () => {},
+      threadPr: async () => ({ repo: "o/a", number: 3 }),
+      ...more,
+    });
+
+  it("answers the timeline and the checks", async () => {
+    const { send } = setup({ a: hub() });
+    expect(await json(await send("GET", `${PR}/activity`, undefined, null))).toMatchObject({ status: 200, body: { items: expect.any(Array) } });
+    expect(await json(await send("GET", `${PR}/checks`, undefined, null))).toMatchObject({ status: 200, body: { head: SHA, checks: [{ name: "lint", verdict: "passed" }], failures: [] } });
+  });
+
+  it("answers 404 no_pull for the checks of a PR with no head", async () => {
+    const { send } = setup({ a: hub({ prHeadSha: async () => null }) });
+    expect(await json(await send("GET", `${PR}/checks`, undefined, null))).toMatchObject({ status: 404, body: { error: "no_pull" } });
+  });
+
+  it("updates the branch with 202, and says a moved head is 409 head_moved", async () => {
+    const { send, clients } = setup({ a: hub() });
+    expect(await json(await send("POST", `${PR}/update-branch`, { expectedHead: SHA }, null))).toEqual({ status: 202, body: { updated: true } });
+    expect(clients.a!.updatePrBranch).toHaveBeenCalledWith("o/a", 3, SHA);
+    const moved = setup({ a: hub({ updatePrBranch: async () => Promise.reject(new GitHubError("expected head sha didn't match", 422)) }) });
+    expect(await json(await moved.send("POST", `${PR}/update-branch`, { expectedHead: SHA }, null))).toMatchObject({ status: 409, body: { error: "head_moved" } });
+    expect((await send("POST", `${PR}/update-branch`, { expectedHead: "abc" }, null)).status).toBe(400);
+  });
+
+  const line = { commitId: SHA, path: "a.ts", line: 4, body: "Why?" };
+  it("needs a key for a line comment, sends once under it, and refuses another commit with head_moved", async () => {
+    const { send, clients } = setup({ a: hub() });
+    expect(await json(await send("POST", `${PR}/threads`, line, null))).toMatchObject({ status: 428, body: { error: "precondition_required" } });
+    const first = await json(await send("POST", `${PR}/threads`, line));
+    expect(first).toEqual({ status: 201, body: { id: "9", url: "https://github.com/o/a/pull/3#9" } });
+    expect(await json(await send("POST", `${PR}/threads`, line))).toEqual(first);
+    expect(clients.a!.addReviewComment).toHaveBeenCalledTimes(1);
+    expect(await json(await send("POST", `${PR}/threads`, { ...line, commitId: NEW_SHA }, "k2"))).toMatchObject({ status: 409, body: { error: "head_moved" } });
+    expect(clients.a!.addReviewComment).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a thread again when resolved is false", async () => {
+    const { send, clients } = setup({ a: hub() });
+    expect(await json(await send("POST", `${PR}/threads/T1/resolve`, { resolved: false }, null))).toEqual({ status: 200, body: { resolved: false } });
+    expect(clients.a!.unresolveThread).toHaveBeenCalledWith("o/a", "T1");
+  });
+});
+
+describe("GET /github/people/{login}/avatar", () => {
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  const photos = () => setup({ a: fakeGitHub({ avatar: async (login) => (login === "octocat" || login === "dependabot[bot]" ? { bytes, contentType: "image/png" } : null) }) });
+
+  it("sends the bytes as an image that the browser never sniffs, kept an hour", async () => {
+    const { send } = photos();
+    for (const login of ["octocat", "dependabot%5Bbot%5D"]) {
+      const response = await send("GET", `/github/people/${login}/avatar`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=3600");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("answers 404 no_avatar for a person with no photo", async () => {
+    expect(await json(await photos().send("GET", "/github/people/nobody/avatar"))).toMatchObject({ status: 404, body: { error: "no_avatar" } });
+    expect(violations).toEqual([]);
+  });
+
+  it("answers 400 for a bad login and for another host", async () => {
+    const { send, clients } = photos();
+    expect((await send("GET", "/github/people/-bad/avatar")).status).toBe(400);
+    expect((await send("GET", `/github/people/${"a".repeat(40)}/avatar`)).status).toBe(400);
+    expect(await json(await send("GET", "/github/people/octocat/avatar?host=ghe.example.com"))).toMatchObject({ status: 400, body: { error: "unsupported_host" } });
+    expect(clients.a!.avatar).not.toHaveBeenCalled();
+  });
+
+  it("answers 429 and 502 as the other GitHub routes do", async () => {
+    const { send } = setup({ a: fakeGitHub({ avatar: async () => Promise.reject(new GitHubError("busy", 429)) }) });
+    expect((await send("GET", "/github/people/octocat/avatar")).status).toBe(429);
+    const down = setup({ a: fakeGitHub({ avatar: async () => Promise.reject(new GitHubError("down", 503)) }) });
+    expect((await down.send("GET", "/github/people/octocat/avatar")).status).toBe(502);
   });
 });

@@ -6,16 +6,9 @@ import LunaCore
 import LunaDesign
 
 /// Git's pieces while the Luna machine reads GitHub: the row's task tag, the
-/// sidebar's foot, the review card's words, All repos and the offline card.
+/// review card's words, All repos and the offline card.
 struct GitMachineViewsTests {
     private func job(_ state: String, _ action: GitAction = .fixCI) -> MachinePullFacts.Job { .init(id: "t", state: state, action: action) }
-
-    @Test func theSidebarsFootSaysWhereTheListComesFrom() {
-        #expect(GitMachineFoot.words(problem: nil, line: "Read 40 s ago") == "Harness · read 40 s ago")
-        #expect(GitMachineFoot.words(problem: nil, line: GitInbox.readLine(Date(timeIntervalSince1970: 0), now: Date(timeIntervalSince1970: 120))) == "Harness · read 2 m ago")
-        #expect(GitMachineFoot.words(problem: "down", line: "Read 2 h ago") == "Harness · not reachable")
-        #expect(GitMachineFoot.words(problem: nil, line: nil) == "Harness · connecting")
-    }
 
     @Test func theReviewCardNamesTheVerdictItWouldPost() {
         let review = ReviewDraft(event: .requestChanges, body: "b", comments: [.init(path: "a", line: 1, body: "x"), .init(path: "b", line: 2, body: "y")])

@@ -75,6 +75,28 @@ final class GitActions {
         #endif
     }
 
+    /// Why a write that names the head can't go.
+    static let noHead = "The head isn't known yet: read GitHub again."
+
+    /// GitHub merges the base into the branch, from the confirmation's button only, and only while the head is the one that was asked at.
+    func updateBranch(_ pull: GitPull) async throws {
+        #if APPSTORE
+        throw Failure(message: Self.needsMachine)
+        #else
+        guard let head = pull.pr.machine?.head, !head.isEmpty else { throw Failure(message: Self.noHead) }
+        try await machine(pull.pr) { try await $0.updateBranch(repo: pull.pr.repository, number: pull.pr.number, expectedHead: head) }
+        #endif
+    }
+
+    /// Takes a draft out of draft, from the confirmation's button only.
+    func ready(_ pull: GitPull) async throws {
+        #if APPSTORE
+        throw Failure(message: Self.needsMachine)
+        #else
+        try await machine(pull.pr) { try await $0.ready(repo: pull.pr.repository, number: pull.pr.number) }
+        #endif
+    }
+
     /// Starts an agent's task on a pull request, on the machine, in its sandbox: no session here.
     func start(_ action: GitAction, _ pull: GitPull) async throws {
         #if APPSTORE

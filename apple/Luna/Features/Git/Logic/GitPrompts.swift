@@ -58,6 +58,37 @@ enum GitPrompts {
                   verb: "Resolve", as: writer.login, accepts: .yOrReturn, stillValid: stillValid) { _, _ in answer() }
     }
 
+    static func unresolve(_ thread: GitThread, on pull: GitPull, as writer: MachineWriter, stillValid: @escaping @MainActor (Target) -> Bool,
+                          answer: @escaping @MainActor () -> Void) -> KeyPrompt {
+        KeyPrompt(target(pull, as: writer), question: "Open this thread again on \(title(pull))?",
+                  facts: [.init(label: "Thread", value: thread.place), .init(label: "By", value: thread.author)],
+                  verb: "Open again", as: writer.login, accepts: .yOrReturn, stillValid: stillValid) { _, _ in answer() }
+    }
+
+    static func lineComment(_ body: String, at anchor: GitLineAnchor, on pull: GitPull, as writer: MachineWriter, again: Bool = false,
+                            stillValid: @escaping @MainActor (Target) -> Bool, answer: @escaping @MainActor () -> Void) -> KeyPrompt {
+        KeyPrompt(target(pull, as: writer), question: "Comment on \(title(pull)) at \(anchor.place)?",
+                  facts: [.init(label: "Line", value: "\(anchor.path):\(anchor.line)"), .init(label: "Says", value: body)] + there(again),
+                  verb: again ? "Comment again" : "Comment", as: writer.login, accepts: .yOnly, stillValid: stillValid) { _, _ in answer() }
+    }
+
+    /// The head is named so that a person sees what GitHub is asked to check.
+    static func updateBranch(_ pull: GitPull, as writer: MachineWriter, stillValid: @escaping @MainActor (Target) -> Bool,
+                             answer: @escaping @MainActor () -> Void) -> KeyPrompt {
+        let head = pull.pr.machine?.head.map { String($0.prefix(7)) }
+        return KeyPrompt(target(pull, as: writer), question: "Update the branch of \(title(pull)) from \(base(pull))?",
+                         facts: (head.map { [KeyPrompt.Fact(label: "Head", value: "\($0): GitHub refuses it if the head moved")] } ?? [])
+                             + [.init(label: "How", value: "GitHub merges \(base(pull)) into it")],
+                         verb: "Update", as: writer.login, accepts: .yOrReturn, stillValid: stillValid) { _, _ in answer() }
+    }
+
+    static func ready(_ pull: GitPull, as writer: MachineWriter, stillValid: @escaping @MainActor (Target) -> Bool,
+                      answer: @escaping @MainActor () -> Void) -> KeyPrompt {
+        KeyPrompt(target(pull, as: writer), question: "Mark \(title(pull)) ready for review?",
+                  facts: [.init(label: "Then", value: "GitHub tells the reviewers asked")],
+                  verb: "Ready for review", as: writer.login, accepts: .yOrReturn, stillValid: stillValid) { _, _ in answer() }
+    }
+
     static func rerun(_ failed: [String], on pull: GitPull, as writer: MachineWriter, stillValid: @escaping @MainActor (Target) -> Bool,
                       answer: @escaping @MainActor () -> Void) -> KeyPrompt {
         KeyPrompt(target(pull, as: writer), question: "Run the failed checks of \(title(pull)) again?",

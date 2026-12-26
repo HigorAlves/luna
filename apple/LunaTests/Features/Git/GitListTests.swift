@@ -22,7 +22,7 @@ struct GitListTests {
         #expect(GitOffline.kind(error: "GitHub rejected the token (401)", read: true) == .failed("GitHub rejected the token (401)"))
         #expect(GitOffline.failed("API error 502").reason == "API error 502." && GitOffline.failed("x").command == nil)
         #expect(GitOffline.failed("x").opensSettings, "a refused account is replaced in Settings → Integrations → GitHub")
-        #expect(GitOffline.machineDown("It isn't running.").command == "pnpm start" && !GitOffline.machineDown("x").opensSettings)
+        #expect(GitOffline.machineDown("It isn't running.").command == "make up" && !GitOffline.machineDown("x").opensSettings)
         #expect(GitOffline.unread.title == "GitHub can't be read" && GitOffline.unread.reason == "GitHub hasn't been read yet.")
         #expect(GitOfflineCard.line(reason: GitOffline.machineDown("The Luna machine isn't running.").reason, readAgo: "2 h")
                 == "The Luna machine isn't running. The list shows what was read 2 h ago.")

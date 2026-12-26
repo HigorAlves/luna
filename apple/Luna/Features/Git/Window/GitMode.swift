@@ -6,11 +6,9 @@ import BuddyEngine
 /// The window's Git mode: its sidebar, list, inspector and confirmations, as `AgentsView` places them.
 extension AgentsView {
     enum GitSheet: Identifiable {
-        case merge(GitPull), close(GitPull), clone(GitPull, GitAction)
+        case clone(GitPull, GitAction)
         var id: String {
             switch self {
-            case .merge(let p): "merge:" + p.id
-            case .close(let p): "close:" + p.id
             case .clone(let p, let a): "clone:\(a.rawValue):" + p.id
             }
         }
@@ -21,31 +19,38 @@ extension AgentsView {
     }
 
     @ViewBuilder var gitDetail: some View {
-        GitListView(onRun: runGit, onSearch: { gitSearchAsks += 1 })
-            .transition(.opacity)
+        Group {
+            #if !APPSTORE
+            if git.review != nil {
+                GitReviewPage(onRun: runGit, inspector: $inspector)
+            } else {
+                GitListView(onRun: runGit, onSearch: { gitSearchAsks += 1 }, inspector: $inspector)
+            }
+            #else
+            GitListView(onRun: runGit, onSearch: { gitSearchAsks += 1 }, inspector: $inspector)
+            #endif
+        }
+        .transition(.opacity)
     }
 
     @ViewBuilder var gitInspector: some View {
-            // Git's inspector is the study's 400 pt, beside the list while a pull request is picked.
-            if let pick = git.pick {
-                GitInspector(pull: pick, now: Date(), onRun: { runGit($0, pick) },
-                             onOpenTicket: { nav.show(task: $0) })
-                    .id(pick.id)
-                    .frame(width: GitInspector.width)
-                    .frame(maxHeight: .infinity)
-                    .background(SettingsTheme.page)
-                    .overlay(alignment: .leading) { Rectangle().fill(WindowChrome.hairline).frame(width: 1) }
-                    // Up under the title bar, beside the list's band, as the study draws it
-                    // (and as the other modes' inspector column runs).
-                    .ignoresSafeArea(edges: .top)
-                    .transition(.move(edge: .trailing))
+        // The board's column, as Jira has it: one panel that takes the next pick in place, with no `.id`.
+        if inspector, let pick = gitPick {
+            InspectorColumn(width: $inspectorWidth, available: detailWidth) {
+                GitInspector(pull: pick, now: Date(), onRun: { runGit($0, pick) }, onOpenTicket: { nav.show(task: $0) })
             }
+            .transition(.move(edge: .trailing))
+        }
+    }
+
+    /// The pull request in the side panel: the pick, while the list shows it.
+    var gitPick: GitPull? {
+        guard mode == .git, !git.gated else { return nil }
+        return git.pick
     }
 
     @ViewBuilder func gitSheetContent(_ sheet: GitSheet) -> some View {
         switch sheet {
-        case .merge(let p): GitMergeSheet(pull: p, onDone: { gitSheet = nil })
-        case .close(let p): GitCloseSheet(pull: p, onDone: { gitSheet = nil })
         case .clone(let p, let a):
             GitCloneSheet(pull: p, action: a, onCloned: { cloned in gitSheet = nil; startGit(a, cloned) }, onCancel: { gitSheet = nil })
         }
@@ -59,8 +64,7 @@ extension AgentsView {
         switch action {
         case .openOnGitHub:
             if !HookServer.isTestHost { NSWorkspace.shared.open(pull.pr.url) }
-        case .merge: gitSheet = .merge(pull)
-        case .close: gitSheet = .close(pull)
+        case .merge, .close: break // the list's and the panel's questions ask first
         case .fixCI, .answerThreads, .review:
             if GitInbox.needsClone(pull, action) { gitSheet = .clone(pull, action) } else { startGit(action, pull) }
         }

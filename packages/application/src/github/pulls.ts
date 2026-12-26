@@ -9,7 +9,8 @@ import type { CloneStatus, PrAction, PrActivity, PrSnapshot, PullRequest, Stream
 
 import { HOST_GIT } from "@hardness/domain/shared";
 import { type ExecResult, type ProcessPort } from "@application/shared/ports/process.ts";
-import { activityOf, digestOf, redAfter } from "@hardness/domain/github";
+import { activityOf, changesOf, digestOf, pushesOf, redAfter, whyBlocked } from "@hardness/domain/github";
+import type { NewGitHubFact } from "@hardness/domain/github";
 import { type PrNode, actionsOf, carriedSplit, fromGraphQl, splitOf, summarizeChecks, updatedSinceReview, worksOnPr } from "@hardness/domain/github";
 import { GITHUB_HOST, type Route } from "@hardness/domain/github";
 import { Fence, type Pass, isFenced } from "@application/ops/fence.ts";
@@ -69,6 +70,8 @@ export interface GitHubPullsOptions {
   publishAll: (snapshot: PrSnapshot) => void;
   /** What changed in the inbox since the poll before (never for the first poll), when anything did. */
   publishActivity?: (activity: PrActivity[]) => void;
+  /** The changes the feed records (`changesOf`, `pushesOf`), when any; absent: nothing is recorded. */
+  recordChanges?: (facts: NewGitHubFact[]) => void;
   github: GitHub;
   /** The accounts whose PRs are listed, each with its own client; absent, `github` is the one account. */
   accounts?: (pass: Pick<Pass, "ended">) => Promise<ConnectedAccount[]>;
@@ -510,7 +513,9 @@ export class GitHubPulls implements PullsPort {
     else this.all = next;
     if (changed) (feed === "inbox" ? this.options.publish : this.options.publishAll)(next);
     // Only a fresh poll that succeeded is told: a republish for a clone carries the same PRs, and a failed poll knows nothing new.
-    if (feed === "inbox" && given.polledAt !== before.polledAt && next.polledAt !== null && next.error === null) this.tell(next, next.polledAt);
+    const fresh = given.polledAt !== before.polledAt && next.polledAt !== null && next.error === null;
+    if (feed === "inbox" && fresh) this.tell(next, next.polledAt!);
+    if (feed === "all" && fresh) this.recordPushes(before, next, next.polledAt!);
     return next;
   }
 
@@ -520,6 +525,7 @@ export class GitHubPulls implements PullsPort {
     if (told) {
       const activity = activityOf(told.snapshot, next, at, told.red, new Set([...told.unread, ...this.arrived]));
       if (activity.length > 0) this.options.publishActivity?.(activity);
+      this.record(() => changesOf(told.snapshot, next, new Date(at), told.red, new Set([...told.unread, ...this.arrived])));
     }
     // Only what has never been read since the first poll stays quiet: a PR that turns up unread later is news once it reads.
     const unread = told ? new Set([...told.unread].filter((k) => this.unread.has(k))) : this.unread;
@@ -528,9 +534,26 @@ export class GitHubPulls implements PullsPort {
 
 
 
+  /** The inbox's PRs hold their own pushes, so the all-list records only the others. */
+  private recordPushes(before: PrSnapshot, next: PrSnapshot, at: string): void {
+    const inbox = new Set(this.snapshot.prs.map((pr) => key(pr.repo, pr.number)));
+    this.record(() => pushesOf(before, next, new Date(at), inbox));
+  }
+
+  /** A failure to work the changes out must never stop a poll. */
+  private record(work: () => NewGitHubFact[]): void {
+    if (!this.options.recordChanges) return;
+    try {
+      const facts = work();
+      if (facts.length > 0) this.options.recordChanges(facts);
+    } catch (error) {
+      console.warn(`github prs: the feed did not record: ${messageOf(error)}`);
+    }
+  }
+
   /** The PR with its menu worked out from what it is now. */
-  private withActions(pr: Omit<PullRequest, "actions">): PullRequest {
-    return { ...pr, actions: actionsOf(pr, this.noAccount.get(pr.repo.toLowerCase()) ?? null) };
+  private withActions(pr: Omit<PullRequest, "actions" | "blocker">): PullRequest {
+    return { ...pr, blocker: whyBlocked(pr), actions: actionsOf(pr, this.noAccount.get(pr.repo.toLowerCase()) ?? null) };
   }
 
   /** The PR's node as one account reads it: the cached one while `updatedAt` stands, else read from GitHub (and kept when it has settled). */

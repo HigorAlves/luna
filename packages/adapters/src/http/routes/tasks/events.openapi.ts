@@ -5,7 +5,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { errorResponses, expectSame, type Same } from "../../openapi/schemas.ts";
 import { TaskSchema } from "../../openapi/task.schema.ts";
 import { JiraActivityItemSchema } from "../jira/jira-issues.openapi.ts";
-import { PrActivitySchema, PrSnapshotSchema } from "../github/github.openapi.ts";
+import { GitHubActivityItemSchema, PrActivitySchema, PrSnapshotSchema } from "../github/github.openapi.ts";
 import { MetricsSchema } from "../ops/machine.openapi.ts";
 import { TaskEventSchema } from "./tasks.openapi.ts";
 
@@ -49,6 +49,7 @@ export const StreamMessageSchema = z
     z.object({ type: z.literal("github.prs"), snapshot: PrSnapshotSchema }),
     z.object({ type: z.literal("github.prs.all"), snapshot: PrSnapshotSchema }),
     z.object({ type: z.literal("github.activity"), activity: z.array(PrActivitySchema) }),
+    z.object({ type: z.literal("github.feed"), items: z.array(GitHubActivityItemSchema) }),
     z.object({ type: z.literal("jira.activity"), items: z.array(JiraActivityItemSchema) }),
     z.object({ type: z.literal("task.shipped"), shipped: TaskShippedSchema }),
     z.object({ type: z.literal("entity.updated"), entity: z.enum(ENTITY_NAMES), id: z.string(), seq: z.number().int(), value: z.record(z.string(), z.unknown()) }),

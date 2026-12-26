@@ -1,9 +1,9 @@
 // What a person does to a PR from a client, beside merging and closing it: a comment, an answer on a review thread and its resolution, a re-run of red checks; and
 // one file's patch. Each names its repository, so each goes as that repository's account or is refused (`NoAccountError`); none runs by itself.
-import type { PrFilePatch } from "@hardness/contracts";
+import type { PrFilePatch, PrLineCommentInput } from "@hardness/contracts";
 
 import { isShipCommand } from "@hardness/domain/shared";
-import { type GitHub, type Posted, repoRef } from "@application/shared/github.ts";
+import { type GitHub, GitHubError, type Posted, repoRef } from "@application/shared/github.ts";
 import { refusedBeforeSending } from "@application/ops/send-once.ts";
 import { NoPullError } from "./pulls.ts";
 import { failedChecks } from "@application/verify/stages/ci.ts";
@@ -14,6 +14,12 @@ class Refused extends Error {
 }
 /** 400: a body the machine never posts. */
 export class RefusedBodyError extends Refused {}
+/** 409 `head_moved`: the head is no longer the one the person looked at. Nothing was sent. */
+export class HeadMovedError extends Refused {
+  constructor(repo: string, number: number) {
+    super(`the head of ${repo}#${number} moved since you looked at it`);
+  }
+}
 /** 404 `no_thread`. */
 export class NoThreadError extends Refused {
   constructor(repo: string, number: number) {
@@ -56,6 +62,32 @@ export class PrWrites {
     await this.onPr(repo, number, threadId);
     await this.options.github.resolveThread(repo, threadId);
     await this.options.repoll?.().catch((error: unknown) => console.warn("github prs: poll after a resolve failed", error));
+  }
+
+  /** Refused before it is sent when `commitId` is not the head: GitHub would anchor the line to a diff the person did not see. */
+  async lineComment(repo: string, number: number, input: PrLineCommentInput): Promise<Posted> {
+    if (isShipCommand(input.body)) throw new RefusedBodyError("a comment that is only /ship is the release approval: write it on GitHub yourself");
+    const head = await this.options.github.prHeadSha(repo, number);
+    if (!head) throw new NoPullError(repo, number);
+    if (head.toLowerCase() !== input.commitId.toLowerCase()) throw new HeadMovedError(repo, number);
+    return this.options.github.addReviewComment(repo, number, input);
+  }
+
+  async unresolve(repo: string, number: number, threadId: string): Promise<void> {
+    await this.onPr(repo, number, threadId);
+    await this.options.github.unresolveThread(repo, threadId);
+    await this.options.repoll?.().catch((error: unknown) => console.warn("github prs: poll after an unresolve failed", error));
+  }
+
+  async updateBranch(repo: string, number: number, expectedHead: string): Promise<void> {
+    try {
+      await this.options.github.updatePrBranch(repo, number, expectedHead);
+    } catch (error) {
+      // GitHub answers 422 when `expected_head_sha` is not the head; its other 422 words (a conflict) stay GitHub's.
+      if (error instanceof GitHubError && error.status === 422 && /\bhead\b/i.test(error.message) && !/conflict/i.test(error.message)) throw new HeadMovedError(repo, number);
+      throw error;
+    }
+    await this.options.repoll?.().catch((error: unknown) => console.warn("github prs: poll after an update of the branch failed", error));
   }
 
   /** A thread's id names no repository: one of another PR would be written to as this repository's account. */

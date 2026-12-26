@@ -31,7 +31,7 @@ struct GitPull: Identifiable, Equatable, Sendable {
 
 /// The one group a pull request lands in. Cases in tab order.
 enum GitSplit: String, CaseIterable, Sendable {
-    case reviewRequested, updatedSinceReview, readyToMerge, ciFailed, ciRunning, changesRequested, mine
+    case reviewRequested, updatedSinceReview, ciFailed, changesRequested, readyToMerge, ciRunning, mine
 
     /// Each group's name.
     var label: String {
@@ -66,8 +66,8 @@ enum GitSplit: String, CaseIterable, Sendable {
         }
     }
 
-    /// The list's order: what needs you most on top, the rest folded below.
-    static let sectionOrder: [GitSplit] = [.reviewRequested, .updatedSinceReview, .ciFailed, .changesRequested, .readyToMerge, .ciRunning, .mine]
+    /// The list's order, the sidebar's too: what needs you most on top, the rest folded below.
+    static let sectionOrder: [GitSplit] = GitSplit.allCases
 }
 
 /// What can be done to a pull request, as the actions menu lists it.
@@ -147,6 +147,10 @@ enum GitAction: String, CaseIterable, Sendable {
 /// What the list shows: the inbox, one group, or one repository.
 enum GitView: Hashable, Sendable {
     case needsYou
+    /// The pull requests whose Harness task waits for you.
+    case harness
+    /// What happened on GitHub since you looked.
+    case changed
     case split(GitSplit)
     case repository(String)
     /// Every open PR in the repos you reach, newest first (the Luna machine's all-list).
@@ -308,7 +312,8 @@ enum GitInbox {
     /// The pull requests a view shows, before it is cut into sections.
     nonisolated static func pulls(_ pulls: [GitPull], in view: GitView) -> [GitPull] {
         switch view {
-        case .needsYou, .allRepos: pulls
+        case .needsYou, .allRepos, .changed: pulls
+        case .harness: pulls.filter { $0.pr.machine?.job?.waits == true && $0.pr.machine?.job?.isWatching != true }
         case .split(let s): pulls.filter { $0.split == s }
         case .repository(let r): pulls.filter { $0.pr.repository.caseInsensitiveCompare(r) == .orderedSame }
         case .account(let id): pulls.filter { $0.pr.machine?.account == .id(id) }
@@ -338,6 +343,8 @@ enum GitInbox {
     nonisolated static func title(_ view: GitView, readers: [MachineReader] = []) -> String {
         switch view {
         case .needsYou: "Needs you"
+        case .harness: "The Harness needs you"
+        case .changed: "What changed"
         case .split(let s): s.sidebarLabel
         case .repository(let r): shortName(r)
         case .allRepos: "All repos"

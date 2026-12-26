@@ -171,4 +171,62 @@ struct GitDeskTests {
         #expect(GitAccountWords.facts(failing) == "2 pull requests")
         #expect(GitAccountWords.facts(MachineReader(id: "c", login: "a", error: nil, readAt: nil)) == "Not read yet")
     }
+
+    // MARK: Update branch and Ready for review
+
+    private func headed(_ pr: GitHubPullRequest, head: String? = "abc1234def") -> GitPull {
+        var read = pr
+        read.machine = MachinePullFacts(split: .mine, account: .id("c1"), mine: true, head: head)
+        return T.pull(read)
+    }
+
+    private func bareDesk() -> GitDesk { GitDesk(store: GitStore(), accounts: .init(writer: { [world] _ in world.writer })) }
+
+    @Test func updateBranchAsksFromTheBaseNamesTheHeadAndTakesYOrReturn() throws {
+        let desk = bareDesk()
+        let behind = headed(T.pr(29, repo: "HigorAlves/luna-notch", mergeState: "BEHIND"))
+        #expect(desk.updateBranchOff(behind) == nil)
+        let prompt = try #require(desk.updateBranchPrompt(behind))
+        #expect(prompt.question == "Update the branch of luna-notch #29 from main?" && prompt.verb == "Update" && prompt.accepts == .yOrReturn)
+        #expect(prompt.facts == [.init(label: "Head", value: "abc1234: GitHub refuses it if the head moved"), .init(label: "How", value: "GitHub merges main into it"), .init(label: "As", value: "me")])
+        #expect(answer(prompt, "enter") == .answered(.yes) && answer(prompt, "y") == .answered(.yes) && answer(prompt, "n") == .cancelled)
+    }
+
+    @Test func updateBranchIsOffForAForkWhenNotBehindWithoutAHeadAndWithoutAnAccount() {
+        let desk = bareDesk()
+        #expect(desk.updateBranchOff(headed(T.pr(29, mergeState: "BEHIND", fork: true))) == "its branch lives in a fork")
+        #expect(desk.updateBranchOff(headed(T.pr(29, mergeState: "CLEAN"))) == "its branch is not behind main")
+        #expect(desk.updateBranchOff(headed(T.pr(29, mergeState: "BEHIND"), head: nil)) == "the head isn't known yet")
+        #expect(desk.updateBranchPrompt(headed(T.pr(29, mergeState: "CLEAN"))) == nil)
+        world.writer = .refused("no GitHub account is chosen for o/a")
+        #expect(desk.updateBranchOff(headed(T.pr(29, mergeState: "BEHIND"))) == "no GitHub account is chosen for o/a")
+        #expect(desk.updateBranchPrompt(headed(T.pr(29, mergeState: "BEHIND"))) == nil)
+    }
+
+    @Test func aRefusedUpdateBranchKeepsItsReasonWhereItsAnswerWouldBe() {
+        let desk = bareDesk()
+        let fork = headed(T.pr(29, mergeState: "BEHIND", fork: true))
+        #expect(!desk.askUpdateBranch(fork))
+        #expect(desk.failure(.init(fork.id, "updateBranch")) == "Its branch lives in a fork.")
+    }
+
+    @Test func readyForReviewAsksAndNamesWhatGitHubDoesNext() throws {
+        let desk = bareDesk()
+        let draft = headed(T.pr(26, repo: "HigorAlves/luna-notch", draft: true))
+        #expect(desk.readyOff(draft) == nil)
+        let prompt = try #require(desk.readyPrompt(draft))
+        #expect(prompt.question == "Mark luna-notch #26 ready for review?" && prompt.verb == "Ready for review" && prompt.accepts == .yOrReturn)
+        #expect(prompt.facts == [.init(label: "Then", value: "GitHub tells the reviewers asked"), .init(label: "As", value: "me")])
+    }
+
+    @Test func readyForReviewIsOffForATeammatesAndForOneThatIsNotADraft() {
+        let desk = bareDesk()
+        let theirs = headed(T.pr(26, author: "ana", draft: true))
+        #expect(desk.readyOff(theirs) == "it is not yours" && desk.readyPrompt(theirs) == nil)
+        let open = headed(T.pr(26))
+        #expect(desk.readyOff(open) == "it is not a draft" && desk.readyPrompt(open) == nil)
+        #expect(!desk.askReady(open) && desk.failure(.init(open.id, "ready")) == "It is not a draft.")
+        world.writer = .refused("why")
+        #expect(desk.readyOff(headed(T.pr(26, draft: true))) == "why")
+    }
 }

@@ -9,12 +9,13 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `CredentialDesk.swift` — the rules
 - `DockerCleanup.swift` — `/docker/usage`, `/docker/cleanup` and `settings/docker`'s values: the wire types, `DockerValues`, and `DockerDesk` (the usage, a cleanup that is a dry run first, its job read until it ends)
 - `GitHubSettingsValues.swift` — `settings/github`'s values, typed: the review bots (`trustedBots`)
-- `GitHubWire.swift` — the PR wire types, with `MyReview` and `updatedSinceMyReview`
+- `GitHubWire.swift` — the PR wire types, with `MyReview`, `updatedSinceMyReview`, the cheap facts and the blocker
 - `InboxBook.swift`
 - `JiraMapping.swift`
 - `JiraMappingDesk.swift`
 - `Lenient.swift`
 - `MachineChange.swift`
+- `MachineGitHubActivity.swift` — GitHub's feed, a PR's story and checks, a line comment: the wire types
 - `MachineDate.swift` — the backend's times, with or without a fraction
 - `MachineDate.swift` — the backend's times, with or without a fraction
 - `MachineClient+GitHub.swift`

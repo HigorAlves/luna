@@ -5,7 +5,8 @@ import { Container } from "../container.ts";
 import { GIT, PROCESS } from "@hardness/application/shared";
 import { originSlugOf } from "@hardness/adapters/git";
 import { exec } from "@hardness/adapters/process";
-import { PrDesk } from "@hardness/application/github";
+import { GitHubActivity, PrDesk } from "@hardness/application/github";
+import { PgGitHubActivityStore } from "@hardness/adapters/persistence";
 import { createPrTask } from "@hardness/application/github";
 import { PrWatch } from "@hardness/application/github";
 import { GitHubPulls, taskChangeOf } from "@hardness/application/github";
@@ -14,8 +15,13 @@ import { firstOnPr } from "@hardness/domain/github";
 import { pushBranch } from "@hardness/application/ship";
 import type { Machine } from "./machine.ts";
 
-export function buildPulls(m: Machine): Pick<Machine, "pulls" | "prDesk" | "prWatch" | "prTasks"> {
+export function buildPulls(m: Machine): Pick<Machine, "pulls" | "prDesk" | "prWatch" | "prTasks" | "githubActivity"> {
   const { config, policies, decisionTruth, github, bus, repoMap } = m;
+  const githubActivity = new GitHubActivity({
+    store: new PgGitHubActivityStore(m.db),
+    publish: (items) => bus.publish({ type: "github.feed", items }),
+    you: () => github.selfLogins(),
+  });
   const pulls = new GitHubPulls({
     github,
     process: Container.get(PROCESS),
@@ -38,6 +44,7 @@ export function buildPulls(m: Machine): Pick<Machine, "pulls" | "prDesk" | "prWa
     publish: (snapshot) => bus.publish({ type: "github.prs", snapshot }),
     publishAll: (snapshot) => bus.publish({ type: "github.prs.all", snapshot }),
     publishActivity: (activity) => bus.publish({ type: "github.activity", activity }),
+    recordChanges: (facts) => void githubActivity.record(facts),
   });
   // A PR task that is created, moves or is deleted shows on its PR at once, not at the next poll.
   bus.subscribe((message) => {
@@ -79,5 +86,5 @@ export function buildPulls(m: Machine): Pick<Machine, "pulls" | "prDesk" | "prWa
     dispatch: (pr: PullRequest, action: PrAction, options?: { release?: boolean }) =>
       createPrTask({ worktreesDir: config.worktreesDir, git: Container.get(GIT), pipeline: m.pipeline, requireAccount: (repo) => m.live.routed.require(repo), github, screen: { screen: (ticket, repoPath) => m.ticketScreen.screen(ticket, repoPath) } }, pr, action, options),
   };
-  return { pulls, prDesk, prWatch, prTasks };
+  return { pulls, prDesk, prWatch, prTasks, githubActivity };
 }
