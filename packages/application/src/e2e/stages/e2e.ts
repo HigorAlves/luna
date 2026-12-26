@@ -239,12 +239,20 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     const scenarios = approved.filter((sc) => !layered || sc.layer === "e2e").map((sc) => ({ id: sc.id ?? "", title: sc.title, criterion_ref: sc.criterion_ref ?? null }));
     const qaDir = deps.stateDir ? join(deps.stateDir, "runs", context.runId, "files", "qa") : null;
     /** The manifest the machine checks by script: one row per approved scenario, artifacts only when they are plain-named regular files in the run's folder; a scenario that is not a pass (not run, failed or partial) fails a passing verdict. */
+    /** With no browser scenario, a run that graded nothing stops for a person, and their approval holds for that head only: the card's head, and whether
+     *  the last answer to a stop approved such a run at it. */
+    const emptyRun = async (): Promise<{ head: string | null; approved: boolean }> => {
+      const head = worktree ? await (deps.headCommit ?? ((path: string) => deps.git.headCommit(path)))(worktree).catch(() => null) : null;
+      const answer = context.approvals.findLast((a) => a.kind === "escalated");
+      return { head, approved: Boolean(head && answer?.decision === "approved" && answer.requested.emptyRunAt === head) };
+    };
     const judged = async (r: StageResult): Promise<StageResult> => {
       const d = r.detail as { criteria?: unknown[]; summary?: unknown; verdict?: string; skipped?: boolean } | undefined;
       if (d?.skipped === true && d.verdict === "skipped" && r.outcome === "pass") {
         // The agent's word is not a fact: the machine holds the approved scenarios and whether an app ran.
         const judgement = skipAccepted({ browserScenarios: scenarios.length, appStarted: Boolean((r.detail as { preview?: unknown } | undefined)?.preview) });
-        if (!judgement.ok) {
+        const run = !judgement.ok && scenarios.length === 0 ? await emptyRun() : null;
+        if (!judgement.ok && !run?.approved) {
           const { skipped: _skipped, note: _note, ...kept } = r.detail ?? {};
           return {
             ...r,
@@ -252,11 +260,29 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
             detail: {
               ...kept,
               escalation: "other",
+              ...(run?.head ? { emptyRunAt: run.head } : {}),
               reason: `the e2e agent answered skipped, but ${judgement.reason}: ${d.summary ?? ""}`.trim(),
               options: ["run the browser scenarios by hand and approve", "retry the task"],
             },
           };
         }
+      }
+      if (scenarios.length === 0 && r.outcome === "fail" && (d?.verdict === "partial" || d?.verdict === "fail") && (d.criteria ?? []).length === 0) {
+        const { head, approved } = await emptyRun();
+        if (head && approved) {
+          return { ...r, outcome: "pass", detail: { ...r.detail, note: `a person approved a browser run that graded nothing at ${head.slice(0, 7)}` } };
+        }
+        return {
+          ...r,
+          outcome: "escalated",
+          detail: {
+            ...r.detail,
+            escalation: "other",
+            ...(head ? { emptyRunAt: head } : {}),
+            reason: `the e2e agent answered ${d.verdict} with no scenario row, and the plan has no browser scenario, so Build has nothing to fix: ${typeof d.summary === "string" ? d.summary : ""}`.trim(),
+            options: ["check the changed page by hand and approve", "retry the task"],
+          },
+        };
       }
       if (scenarios.length === 0 || d?.skipped === true || (r.outcome !== "pass" && r.outcome !== "fail")) return r;
       const rows = manifestRows(scenarios, d?.criteria ?? [], typeof d?.summary === "string" ? d.summary : "");

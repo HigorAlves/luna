@@ -18,13 +18,14 @@ export type Moved = { from: string; to: string; base: string; testsCommit?: stri
 
 /** `moved`: the card now starts at `base`. `stays`: the default branch moved, but the card was left where it is, with why. Null: nothing to do
  *  (the card already holds the tip, or the default branch cannot be read). A card with no commits of its own is a fast-forward. */
-export async function onLatestDefault(input: { hasTestsCommit: boolean }, deps: LatestDefaultDeps): Promise<{ moved: Moved } | { stays: string } | null> {
+export async function onLatestDefault(input: { hasTestsCommit: boolean; /** What the card moves onto, in the stay reasons: "the default branch" unless a stacked card follows its parent's branch. */ onto?: string }, deps: LatestDefaultDeps): Promise<{ moved: Moved } | { stays: string } | null> {
+  const onto = input.onto ?? "the default branch";
   const probed = await deps.probe().catch(() => null);
   if (!probed || (await deps.holds(probed.tip).catch(() => true))) return null;
   if (await deps.dirty().catch(() => true)) return { stays: "it has uncommitted work" };
-  if (probed.conflicts) return { stays: `its commits conflict with the default branch at ${probed.tip.slice(0, 8)}` };
+  if (probed.conflicts) return { stays: `its commits conflict with ${onto} at ${probed.tip.slice(0, 8)}` };
   const from = await deps.head();
-  if (!(await deps.rebase().catch(() => ({ ok: false }))).ok) return { stays: "the rebase onto the default branch did not apply cleanly" };
+  if (!(await deps.rebase().catch(() => ({ ok: false }))).ok) return { stays: `the rebase onto ${onto} did not apply cleanly` };
   const to = await deps.head();
   const testsCommit = input.hasTestsCommit ? await deps.firstAfter(probed.tip).catch(() => null) : null;
   return { moved: { from, to, base: probed.tip, ...(testsCommit ? { testsCommit } : {}) } };

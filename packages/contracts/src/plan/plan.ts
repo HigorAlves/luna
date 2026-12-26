@@ -75,7 +75,8 @@ export function scenarioText(s: { approach: string; given?: string | null; when?
   return s.given && s.when && s.then ? `given ${s.given}, when ${s.when}, then ${s.then}` : s.approach;
 }
 
-const TITLE_MAX = 120;
+/** A case's title is its `then`, cut at this many characters: a result that copies the whole `then` is matched by it (`caseTitleOf`). */
+export const CASE_TITLE_MAX = 120;
 /** The longest a step's description or a `done_when` line may be, and a scenario's given, when, then and data need. */
 const STEP_TEXT_MAX = 500;
 const SCENARIO_TEXT_MAX = 300;
@@ -116,7 +117,7 @@ export function scenariosOfAnswer(answer: readonly AnswerScenario[], criteria: r
     const given = oneLine(a.given, SCENARIO_TEXT_MAX);
     const when = oneLine(a.when, SCENARIO_TEXT_MAX);
     const then = oneLine(a.then, SCENARIO_TEXT_MAX);
-    const base = then.slice(0, TITLE_MAX) || id;
+    const base = then.slice(0, CASE_TITLE_MAX) || id;
     seen.set(base, (seen.get(base) ?? 0) + 1);
     return {
       id,

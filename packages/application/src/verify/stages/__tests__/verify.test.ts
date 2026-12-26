@@ -66,6 +66,9 @@ function setup(opts: {
   base?: string | null;
   /** What puts the clone back after the checks. */
   tree?: Parameters<typeof verifyRunner>[0]["tree"];
+  /** The machine's own run of the tests commit's files, and the tests commit's diff. */
+  envProof?: { runTagged: NonNullable<Parameters<typeof verifyRunner>[0]["runTagged"]>; readSource: NonNullable<Parameters<typeof verifyRunner>[0]["readSource"]>; testsDiff?: { nameStatus: string; diff: string } };
+  emit?: StageContext["emit"];
 }) {
   const stateDir = mkdtempSync(join(tmpdir(), "verify-"));
   const calls: string[][] = [];
@@ -73,8 +76,9 @@ function setup(opts: {
     calls.push([command, ...args]);
     return opts.checks?.[[command, ...args].join(" ")] ?? { code: 0, stdout: "ok\n", stderr: "" };
   }), opts.session ? { session: opts.session } : {});
-  const runPack = vi.fn(async () => opts.pack ?? { outcome: "pass" as const, detail: { answer: { verdict: "pass", summary: "fine", findings: [] } } });
-  const run = verifyRunner({ git: { ...gitPort, branchBase: async () => opts.base ?? null }, fs: fsPort,
+  const runPack = vi.fn(async (_context?: StageContext, _extra?: unknown) => opts.pack ?? { outcome: "pass" as const, detail: { answer: { verdict: "pass", summary: "fine", findings: [] } } });
+  const run = verifyRunner({ git: { ...gitPort, branchBase: async () => opts.base ?? null, ...(opts.envProof?.testsDiff ? { diffNameStatus: async () => opts.envProof!.testsDiff!.nameStatus, diffText: async () => opts.envProof!.testsDiff!.diff } : {}) }, fs: fsPort,
+    ...(opts.envProof ? { runTagged: opts.envProof.runTagged, readSource: opts.envProof.readSource } : {}),
     exec,
     runPack: opts.noPack ? null : runPack,
     ...(opts.compliance ? { compliance: opts.compliance } : {}),
@@ -99,7 +103,8 @@ function setup(opts: {
     runId: "run-1",
     approvals: opts.approvals ?? [],
     signal: controller.signal,
-    ...(opts.reformatted ? { testsCommit: "c".repeat(40) } : {}),
+    ...(opts.reformatted || opts.envProof ? { testsCommit: "c".repeat(40) } : {}),
+    ...(opts.emit ? { emit: opts.emit } : {}),
   };
   return { run, context, exec, runPack, calls, stateDir };
 }
@@ -874,6 +879,52 @@ describe("verifying stage", () => {
     const { outcome, detail } = await run(context);
     expect(outcome).toBe("escalated");
     expect(detail).toMatchObject({ reason: "a pre-existing failure", step: "review" });
+  });
+
+  describe("a reviewer that answers env_broken", () => {
+    const broken: StageResult = { outcome: "escalated", detail: { escalation: "env_broken", reason: "Table 'acme.cases' doesn't exist", options: [] } };
+    const passed: StageResult = { outcome: "pass", detail: { answer: { verdict: "pass", summary: "fine", findings: [] } } };
+    const testsDiff = { nameStatus: "A\ttests/test_cart.py", diff: ["diff --git a/tests/test_cart.py b/tests/test_cart.py", "--- /dev/null", "+++ b/tests/test_cart.py", "@@ -0,0 +1 @@", "+# @scenario:S1"].join("\n") };
+    const source = ["# @scenario:S1", "def test_export_lists_items(cart):", "    result = export(cart)", "    assert result == ['apple']"].join("\n");
+    const reached = ["___ test_export_lists_items ___", "    def test_export_lists_items(cart):", ">       assert x", "E       NameError: name 'export' is not defined", "tests/test_cart.py:3: ProgrammingError", "FAILED tests/test_cart.py::test_export_lists_items - NameError"].join("\n");
+    const approvals = [{ id: "a", taskId: "t1", kind: "awaiting_approval", requested: { plan: { goal: "g", steps: [], acceptance_criteria: [{ id: "C1", text: "c1" }], out_of_scope: [], assumptions: [], rollback: "r", version: 3 }, cases: [{ id: "S1", title: "one", criterion: "c1", criterion_ref: "C1", approach: "a" }] }, decision: "approved", reason: null, response: null, createdAt: new Date(0), decidedAt: new Date(0) }] as unknown as StageContext["approvals"];
+
+    it("runs the tests commit's files once, adds a machine decision to the approvals and runs the reviewer again", async () => {
+      const ran: string[][] = [];
+      const rows: string[] = [];
+      const s = setup({ approvals, envProof: { testsDiff, readSource: async () => source, runTagged: async (_c, _w, files) => (ran.push(files), { text: reached }) }, emit: async (kind) => void rows.push(kind) });
+      s.runPack.mockResolvedValueOnce(broken).mockResolvedValueOnce(passed);
+      const result = await s.run(s.context);
+      expect(ran).toEqual([["tests/test_cart.py"]]);
+      expect(rows).toContain("verify.env_refuted");
+      expect(s.runPack).toHaveBeenCalledTimes(2);
+      const again = s.runPack.mock.calls[1]![0]!.approvals.at(-1)!;
+      expect(again).toMatchObject({ decision: "approved", response: { by: "machine" } });
+      expect(again.reason).toMatch(/reached their tests/);
+      expect(result.outcome).toBe("pass");
+    });
+
+    it("lets the escalation stand, with the machine's evidence, when the run did not reach the tests", async () => {
+      const s = setup({ approvals, pack: broken, envProof: { testsDiff, readSource: async () => source, runTagged: async () => null } });
+      const result = await s.run(s.context);
+      expect(s.runPack).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "none", step: "review" } });
+    });
+
+    it("runs the reviewer once more at most", async () => {
+      const s = setup({ approvals, pack: broken, envProof: { testsDiff, readSource: async () => source, runTagged: async () => ({ text: reached }) } });
+      const result = await s.run(s.context);
+      expect(s.runPack).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({ outcome: "escalated", detail: { escalation: "env_broken", machineRun: "reached" } });
+    });
+
+    it("leaves any other escalation as it is, and runs nothing", async () => {
+      let ran = 0;
+      const s = setup({ approvals, pack: { outcome: "escalated", detail: { escalation: "plan_wrong", options: [] } }, envProof: { testsDiff, readSource: async () => source, runTagged: async () => (ran++, { text: reached }) } });
+      const result = await s.run(s.context);
+      expect(ran).toBe(0);
+      expect(result.detail).not.toHaveProperty("machineRun");
+    });
   });
 
   it("returns the pack's own failure with the checks attached", async () => {

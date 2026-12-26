@@ -479,7 +479,7 @@ describe("buildStageInput", () => {
     expect(StageInput.safeParse(at("verifying")).success).toBe(true);
   });
 
-  it("hands the test writer the run line of each test check, and none of a lint check", () => {
+  it("hands the test writer, the implementer and the reviewer the run line of each test check, and none of a lint check", () => {
     const checks = [
       { name: "pytest", run: "pytest -q", cwd: "api", narrow: "mkdir cfg && python3 -m pytest tests/test_1_setup_db.py {files} -q" },
       { name: "ruff", run: "ruff check ." },
@@ -488,7 +488,11 @@ describe("buildStageInput", () => {
     expect(input.context.testRun).toEqual([{ check: "pytest", line: "python3 -m pytest tests/test_1_setup_db.py {files} -q", cwd: "api" }]);
     expect(StageInput.parse(input).context.testRun).toHaveLength(1);
     expect(buildStageInput({ task, stage: "implementing", pack: "build_tests", attempt: 1, approvals: [], priorFindings: [] }).context.testRun).toBeUndefined();
-    expect(buildStageInput({ task, stage: "implementing", attempt: 1, approvals: [], priorFindings: [], checks }).context.testRun).toBeUndefined();
+    // The implementer and the reviewer run test files too: without the line they ran them with no setup, and answered env_broken.
+    const line = [{ check: "pytest", line: "python3 -m pytest tests/test_1_setup_db.py {files} -q", cwd: "api" }];
+    expect(buildStageInput({ task, stage: "implementing", attempt: 1, approvals: [], priorFindings: [], checks }).context.testRun).toEqual(line);
+    expect(buildStageInput({ task, stage: "verifying", attempt: 1, approvals: [], priorFindings: [], checks }).context.testRun).toEqual(line);
+    expect(buildStageInput({ task, stage: "triage", attempt: 1, approvals: [], priorFindings: [], checks }).context.testRun).toBeUndefined();
   });
 
   it("hands implementing and verifying the repo's checks from luna.yaml, and no other pack", () => {

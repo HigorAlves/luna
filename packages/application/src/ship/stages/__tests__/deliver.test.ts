@@ -71,7 +71,7 @@ describe("delivering", () => {
     expect(result.outcome).toBe("pass");
     expect(result.detail).toMatchObject({ prUrl: "https://github.com/acme/widgets/pull/7", prNumber: 7, draft: true, reused: false });
     expect(result.events).toMatchObject([{ kind: "pr.opened", payload: { url: "https://github.com/acme/widgets/pull/7", number: 7 } }]);
-    expect(calls).toEqual([["git", ...HOST_GIT, ...at("/wt"), "push", "-u", "origin", "hardness/t1"]]);
+    expect(calls).toEqual([["git", ...HOST_GIT, ...at("/wt"), "rev-parse", "--verify", "--quiet", "refs/luna/pushed/hardness/t1^{commit}"], ["git", ...HOST_GIT, ...at("/wt"), "push", "-u", "origin", "hardness/t1"]]);
     expect(github.openPr).toHaveBeenCalledWith("acme/widgets", expect.objectContaining({ head: "hardness/t1", draft: true, title: "feat: thing" }));
   });
 
@@ -273,6 +273,21 @@ describe("delivering a branch that conflicts with the default branch", () => {
   const pr = { url: "https://x/pull/3", number: 3, isDraft: true };
   const facts = (mergeable: string) => async () => ({ mergeable }) as never;
 
+  it("pushes with a lease on the machine's last push when Build moved the branch onto the latest default branch, also for a card that is not stacked", async () => {
+    const PUSHED = "d".repeat(40);
+    for (const holds of [false, true]) {
+      const github = fakeGitHub({ findPr: async () => pr, prFacts: facts("MERGEABLE") });
+      const { run, context, calls } = setup(github, {
+        respond: (args) => (args.includes("rev-parse") && args.some((a) => a.startsWith("refs/luna/pushed/hardness/t1")) ? ok(`${PUSHED}\n`) : args.includes("--is-ancestor") ? (holds ? ok() : bad()) : undefined),
+      });
+      expect(await run(context)).toMatchObject({ outcome: "pass" });
+      const push = calls.find((c) => c.includes("push"))!;
+      // A branch that still holds what the machine pushed is pushed plainly.
+      if (holds) expect(push.some((a) => a.startsWith("--force"))).toBe(false);
+      else expect(push).toContain(`--force-with-lease=refs/heads/hardness/t1:${PUSHED}`);
+    }
+  });
+
   it("rebases once onto origin/main and pushes with a lease, then passes", async () => {
     const github = fakeGitHub({ findPr: async () => pr, prFacts: facts("CONFLICTING") });
     const { run, context, calls } = setup(github);
@@ -280,6 +295,7 @@ describe("delivering a branch that conflicts with the default branch", () => {
     expect(result.outcome).toBe("pass");
     expect(result.detail).toMatchObject({ rebased: true, onto: "origin/main" });
     expect(calls).toEqual([
+      [...G, "rev-parse", "--verify", "--quiet", "refs/luna/pushed/hardness/t1^{commit}"],
       [...G, "push", "-u", "origin", "hardness/t1"],
       [...G, "rev-parse", "HEAD"],
       [...G, "fetch", "--quiet", "--end-of-options", "origin", "main"],
@@ -445,12 +461,13 @@ describe("delivering a branch that conflicts with the default branch", () => {
       const { run, context, calls } = setup(fakeGitHub({ findPr: async () => pr, prFacts: facts(mergeable) }));
       const result = await run(context);
       expect(result.outcome).toBe("pass");
-      expect(calls).toHaveLength(1);
+      // The read of the machine's last push, then the push: nothing after it.
+      expect(calls).toHaveLength(2);
       expect(result.detail?.mergeable === "UNKNOWN").toBe(note);
     }
     const throwing = setup(fakeGitHub({ findPr: async () => pr, prFacts: async () => { throw new Error("rate limited"); } }));
     expect((await throwing.run(throwing.context)).outcome).toBe("pass");
-    expect(throwing.calls).toHaveLength(1);
+    expect(throwing.calls).toHaveLength(2);
   });
 });
 
@@ -476,10 +493,12 @@ describe("delivering a stacked card", () => {
   const facts = (state: "open" | "merged" | "gone", head: string | null = SHA) => async () => ({ parent: { id: PARENT, branch: "task/parent", number: 7, state, head }, defaultBranch: "main" });
 
   const TIP = "c".repeat(40);
-  function wire(over: { facts?: () => Promise<unknown>; existing?: { url: string; number: number; isDraft: boolean } | null; current?: string; rebase?: unknown; unstack?: unknown; task?: Record<string, unknown>; resolve?: unknown } = {}) {
+  function wire(over: { facts?: () => Promise<unknown>; existing?: { url: string; number: number; isDraft: boolean } | null; current?: string; rebase?: unknown; unstack?: unknown; task?: Record<string, unknown>; resolve?: unknown; respond?: (args: string[]) => ExecResult | undefined } = {}) {
     const pushes: string[][] = [];
     const exec = vi.fn(async (command: string, args: string[]) => {
       if (args.includes("push")) pushes.push(args);
+      const answer = over.respond?.(args);
+      if (answer) return answer;
       // The base's tip the merge round starts from.
       if (args.includes("rev-parse") && args.some((a) => a.startsWith("refs/remotes/origin/"))) return ok(`${TIP}\n`);
       return ok();
@@ -522,6 +541,21 @@ describe("delivering a stacked card", () => {
     expect(await run(context)).toMatchObject({ outcome: "pass" });
     expect(rebase).toHaveBeenCalledTimes(1);
     expect(pushes[0]).toContain("--force-with-lease");
+  });
+
+  it("pushes with a lease on the machine's last push when Build already moved the branch onto the parent's new tip", async () => {
+    const PUSHED = "d".repeat(40);
+    for (const holds of [false, true]) {
+      const { run, context, rebase, pushes } = wire({
+        respond: (args) =>
+          args.includes("rev-parse") && args.some((a) => a.startsWith("refs/luna/pushed/task/child")) ? ok(`${PUSHED}\n`) : args.includes("--is-ancestor") ? (holds ? ok() : bad()) : undefined,
+      });
+      expect(await run(context)).toMatchObject({ outcome: "pass" });
+      expect(rebase).not.toHaveBeenCalled();
+      // A branch that still holds what the machine pushed is pushed plainly.
+      if (holds) expect(pushes[0]!.some((a) => a.startsWith("--force"))).toBe(false);
+      else expect(pushes[0]).toContain(`--force-with-lease=refs/heads/task/child:${PUSHED}`);
+    }
   });
 
   it("unstacks and drops the base when the parent merged, then opens against the default branch", async () => {

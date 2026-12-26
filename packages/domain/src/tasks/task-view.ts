@@ -24,6 +24,7 @@ import {
   type StageEngines,
 } from "@hardness/contracts";
 
+import { caseTitleOf } from "@domain/verify/case-titles.ts";
 import { FAILED_CHECK_STATES } from "@domain/verify/check-states.ts";
 import { packForState } from "@domain/agents/packs.ts";
 import type { ApprovalRow, StageRunRow } from "./task.ts";
@@ -111,9 +112,15 @@ const verdictsOf = (runs: ReadonlyArray<Pick<StageRunRow, "stage" | "cases">>): 
 const verifyingStage: Column = COLUMN_OF.verifying;
 
 export function testsViewOf(approvals: readonly Gate[], runs: ReadonlyArray<Pick<StageRunRow, "stage" | "cases">>, reports: TaskReports | null | undefined): TaskTests {
-  const verdicts = verdictsOf(runs);
+  const raws = Array.isArray(casesGateOf(approvals)?.requested.cases) ? (casesGateOf(approvals)!.requested.cases as unknown[]) : [];
+  const approved = raws.flatMap((raw, index) => {
+    const title = text(object(raw)?.title);
+    return title === null ? [] : [{ id: text(object(raw)?.id) ?? `S${index + 1}`, title }];
+  });
+  // A run stored before Verify named its cases keeps the reviewer's own titles: each is read as the case it names.
+  const verdicts = new Map([...verdictsOf(runs)].map(([title, ok]) => [caseTitleOf(title, approved), ok]));
   const rows = reports?.verify?.e2e.rows ?? [];
-  const cases = (Array.isArray(casesGateOf(approvals)?.requested.cases) ? (casesGateOf(approvals)!.requested.cases as unknown[]) : []).flatMap((raw, index): TaskTestCase[] => {
+  const cases = raws.flatMap((raw, index): TaskTestCase[] => {
     const scenario = object(raw);
     const title = text(scenario?.title);
     if (!scenario || title === null) return [];

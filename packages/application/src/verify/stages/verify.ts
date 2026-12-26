@@ -47,8 +47,12 @@ import type { Decide } from "./check-decide.ts";
 import { classifyFindings } from "./classify-findings.ts";
 import { type SessionExec, openChecksSession } from "./checks-session.ts";
 import { addUsage } from "@application/build/stages/usage.ts";
+import { type EnvProofDeps, proveEnv } from "@application/build/stages/env-proof.ts";
+import { scenarioTags } from "@hardness/domain/planning";
 
 const MINUTE = 60_000;
+/** The reviewer's next run, after it answered `env_broken` and the machine's own run reached the tests: machine text, no runner output. */
+const ENV_REFUTED_REVIEW = "The machine ran the scenario test files with the repository's test line, and they reached their tests: the environment works. Run them as `How to run the tests` says, and review again.";
 export const CHECKS_TIMEOUT_MS = 30 * MINUTE;
 const TAIL_LINES = 60;
 const CHECK_NAMES = ["test", "lint", "typecheck"] as const;
@@ -69,6 +73,9 @@ export interface VerifyDeps {
   /** Runs the verifying review pack; null when agents are off, which skips the review. */
   /** Puts the clone back after the checks, once the coverage report is read: a check's report or cache must not look like the stage's own edit. */
   tree?: PutBackTree;
+  /** The machine's own run of the card's scenario test files, to check a reviewer's `env_broken` claim (see build/stages/env-proof.ts). Without both, the claim stands. */
+  runTagged?: EnvProofDeps["runTagged"];
+  readSource?: EnvProofDeps["readSource"];
   runPack: ((context: StageContext, extra?: { blastRadius?: string[]; coverage?: CoverageSummary; image?: string; detectedChecks?: CheckSpec[] }) => Promise<StageResult>) | null;
   /** The compliance review beside the review pack, when the repo declares regimes (`slugOf` names the repo's GitHub slug for its wiki); its findings join the review's. */
   compliance?: ComplianceDeps & { slugOf: (repoPath: string) => Promise<string | null> };
@@ -449,10 +456,37 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
       });
       return { checks: rows, ...(rows.length === besideCommands.length ? {} : { note: "the checks beside the review had not all finished when it found a blocker" }) };
     };
+    /** The files of the tests commit the machine made (the scenario tests, tagged), run through the repository's test line. */
+    const envProof = async () => {
+      const commit = context.testsCommit;
+      if (!deps.runTagged || !deps.readSource || !commit || !cwd) return { run: "none" as const };
+      try {
+        const [nameStatus, diff] = await Promise.all([deps.git.diffNameStatus(cwd, `${commit}^`, commit), deps.git.diffText(cwd, `${commit}^`, commit)]);
+        const tagged = scenarioTags({ nameStatus, diff, scenarios: approvedScenarios(context.approvals) }).tagged;
+        const files = [...new Set(Object.values(tagged))];
+        return await proveEnv(deps, context, cwd, files, Object.entries(tagged).map(([id, file]) => ({ id, file })));
+      } catch {
+        return { run: "none" as const };
+      }
+    };
     if (deps.runPack) {
       // With no luna.yaml checks, the verifier is told the checks the machine detected, so it can name them in a finding's `check` (FV-008).
       const detectedChecks: CheckSpec[] = declared ? [] : commands.map((c) => ({ name: c.name, run: c.cmd }));
-      pack = await deps.runPack(reviewContext, { ...(state.radius.length ? { blastRadius: state.radius } : {}), ...(state.image ? { image: state.image } : {}), ...(detectedChecks.length ? { detectedChecks } : {}) });
+      const packExtra = { ...(state.radius.length ? { blastRadius: state.radius } : {}), ...(state.image ? { image: state.image } : {}), ...(detectedChecks.length ? { detectedChecks } : {}) };
+      pack = await deps.runPack(reviewContext, packExtra);
+      let machineRun: string | undefined;
+      // The reviewer's word is not proof that the environment is broken: the machine runs the card's scenario files with the repository's test line, once.
+      if (!signal.aborted && pack.outcome === "escalated" && pack.detail?.escalation === "env_broken") {
+        const proof = await envProof();
+        machineRun = proof.run;
+        if (proof.run !== "reached") return { ...pack, detail: { ...pack.detail, step: "review", machineRun, ...(proof.error ? { machineError: proof.error } : {}) } };
+        await context.emit?.("verify.env_refuted", {});
+        // The review context reads its decisions from the approvals: the machine's note goes there, marked as the machine's own.
+        const note = { id: "machine-env-check", taskId: task.id, kind: "escalated", requested: { reason: "the review answered env_broken" }, decision: "approved", reason: ENV_REFUTED_REVIEW, response: { by: "machine" }, createdAt: new Date(), decidedAt: new Date() } as unknown as StageContext["approvals"][number];
+        const first = pack;
+        pack = await deps.runPack({ ...reviewContext, approvals: [...reviewContext.approvals, note] }, packExtra);
+        pack = { ...pack, usage: addUsage(first.usage, pack.usage) };
+      }
       if (signal.aborted) return aborted();
       pack = heldAtBar(pack);
       // Whether a second reviewer read the change, and how much of it: said on the report whichever way the stage ends.
@@ -461,7 +495,7 @@ export function verifyRunner(deps: VerifyDeps): StageRunner {
       const note = secondOpinionNote(opinion);
       if (note) opinionFinding = [normaliseFinding({ path: "", line: 0, start_line: null, severity: "nit", category: "tests", title: note.title, body: note.body, suggestion_code: null, confidence: 1, review_note: true })];
       // A deliberate escalation is the pack's own answer, verbatim: it has no findings to compute a verdict from.
-      if (pack.outcome === "escalated") return { ...pack, detail: { ...pack.detail, step: "review" } };
+      if (pack.outcome === "escalated") return { ...pack, detail: { ...pack.detail, step: "review", ...(machineRun ? { machineRun } : {}) } };
       const answer = answerOf(pack.detail);
       // Each finding gets its id; the same finding raised twice is one, at the highest level it was raised at. A finding from before v2.2 reads the same.
       reviewed = mergeDuplicateFindings(((Array.isArray(answer?.findings) ? answer.findings : pack.findings ?? []) as Finding[]).map(normaliseFinding));
