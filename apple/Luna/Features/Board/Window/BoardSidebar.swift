@@ -75,13 +75,9 @@ struct BoardSidebar: View {
         SavedView.allCases.first { $0.label == name }?.symbol ?? "line.3.horizontal.decrease"
     }
 
-    /// "3 open · 1 waiting", or "quiet".
-    nonisolated static func subline(open: Int, running: Int, waiting: Int, hasFolder: Bool) -> String {
-        var parts = ["\(open) open"]
-        if running > 0 { parts.append("\(running) running") }
-        if waiting > 0 { parts.append("\(waiting) waiting") }
-        if !hasFolder { parts.append("no folder") }
-        return parts.joined(separator: " · ")
+    /// "4 open · 1 working · 1 on you": the zero parts are left out.
+    nonisolated static func subline(open: Int, working: Int, onYou: Int) -> String {
+        BoardLogic.summary(open: open, working: working, onYou: onYou)
     }
 
     var body: some View {
@@ -94,7 +90,7 @@ struct BoardSidebar: View {
                 ForEach(SavedView.allCases) { v in
                     let on = current == v
                     let count: Int = switch v {
-                    case .everything: b.tasks.filter { !$0.isDone }.count
+                    case .everything: BoardLogic.open(b, filter: .init()).count
                     case .running: running.count
                     case .due: BoardLogic.filtered(b.tasks, board: b, filter: Self.filter(for: .due)).count
                     }
@@ -143,8 +139,8 @@ struct BoardSidebar: View {
                             Circle().fill(Color(hex: BoardPalette.hex(p.hue))).frame(width: 6, height: 6).padding(.top, 6)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(p.name).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
-                                Text(Self.subline(open: open.count, running: open.filter { running.contains($0.id) }.count,
-                                                  waiting: open.filter { waiting.contains($0.id) }.count, hasFolder: hasFolder))
+                                Text(Self.subline(open: open.count, working: open.filter { running.contains($0.id) }.count,
+                                                  onYou: BoardAttention.counts(open).first { $0.kind == .onYou }?.count ?? 0))
                                     .font(.system(size: 11)).foregroundStyle(SidebarRowStyle.subtitle(selected: on))
                             }
                             Spacer(minLength: 4)

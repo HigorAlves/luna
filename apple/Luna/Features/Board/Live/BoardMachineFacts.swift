@@ -108,6 +108,22 @@ struct BoardMachineFacts: Codable, Equatable, Sendable {
     var suggestion: String? = nil
     /// Triage's priority, "P0" to "P3": read for display and ordering while no manual one is set, never sent back.
     var triagePriority: String? = nil
+    /// Wall time of its stage runs so far (`workedMs`).
+    var workedMs: Double? = nil
+    /// The branch's diff against its base after the last writable run (`diff`).
+    var diff: Diff? = nil
+    /// Verifying's latest results (`tests`).
+    var tests: Tests? = nil
+    /// All its retries so far (`retries.total`).
+    var retries: Int? = nil
+    /// The tickets it waits for, by the machine's id (`dependsOn`). Nil when none.
+    var dependsOn: [String]? = nil
+    /// A split ticket's part (`splitPart`).
+    var part: Part? = nil
+    /// The engines its packs run on, in words, each once, sorted ("Claude Code", "Codex"). Nil: it chose none, so luna.yaml's apply.
+    var engines: [String]? = nil
+    /// Intake's size of the issue it came from, XS to XL (`classification.sizeBucket`).
+    var size: String? = nil
 
     struct Project: Codable, Equatable, Sendable { var name: String; var prefix: String; var hue: Int }
     struct Label: Codable, Equatable, Sendable { var name: String; var hue: Int }
@@ -116,6 +132,9 @@ struct BoardMachineFacts: Codable, Equatable, Sendable {
     struct ShipWait: Codable, Equatable, Sendable { var ready: Bool; var why: String }
     struct Evidence: Codable, Equatable, Sendable { var count: Int; var seen: Bool }
     struct Thumb: Codable, Equatable, Sendable, Hashable { var href: String; var kind: String; var label: String }
+    struct Diff: Codable, Equatable, Sendable { var added: Int; var removed: Int }
+    struct Tests: Codable, Equatable, Sendable { var passed: Int; var total: Int }
+    struct Part: Codable, Equatable, Sendable { var n: Int; var of: Int }
 
     /// Your text, as you wrote it, to send again or let go.
     struct Conflict: Codable, Equatable, Sendable, Identifiable {
@@ -133,3 +152,16 @@ struct BoardMachineFacts: Codable, Equatable, Sendable {
 }
 
 extension BoardStage: Codable {}
+
+extension BoardTask {
+    /// Its pull request's checks fail, as the machine or the PR says. Never for a done ticket.
+    var checksFail: Bool { !isDone && (pullRequest?.checks == .failing || machine?.failedCheck != nil) }
+
+    /// Ready, and only a person merges it now: a Ship watch that only watches and says ready,
+    /// or a passing PR at the ship gate or in its watch.
+    var readyToMerge: Bool {
+        guard !isDone, let m = machine else { return false }
+        return (m.shipWait?.ready == true && m.activity == nil)
+            || (pullRequest?.checks == .passing && ["awaiting_ship", "pr_watch"].contains(m.state))
+    }
+}

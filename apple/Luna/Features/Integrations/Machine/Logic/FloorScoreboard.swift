@@ -6,7 +6,7 @@ import LunaMachine
 /// rate, where the time is lost and why, and the helper calls. Minutes are what the Harness sent, read as a person says them.
 enum FloorScoreboard {
     /// The share of a stage's runs that should pass.
-    static let passTarget = 0.7
+    static let passTarget = BoardInsights.passTarget
 
     // MARK: Words
 

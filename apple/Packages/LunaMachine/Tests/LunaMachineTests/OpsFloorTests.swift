@@ -23,6 +23,22 @@ import Testing
         #expect(bare.closed == 0 && bare.byEngine == nil && bare.cycle.median == nil)
     }
 
+    @Test func theDaysSpendTheSlotsAndMergesAreRead() throws {
+        let m: OpsMetrics = try opsRead(#"""
+        {"since":"x","until":"y","flow":{"mergesPerWeek":{"value":2.4,"n":3}},
+         "budget":{"dailyUsd":40,"spentTodayUsd":12.4,"windowUsd":99},
+         "queue":{"depth":1,"slots":{"max":3,"active":2,"draining":false},"utilisation":0.5}}
+        """#)
+        #expect(m.mergesPerWeek == 2.4 && m.spentTodayUsd == 12.4 && m.dailyUsd == 40)
+        #expect(m.slotsMax == 3 && m.slotsActive == 2 && m.queueDepth == 1)
+    }
+
+    @Test func aMachineBeforeFlowSaysNone() throws {
+        let m: OpsMetrics = try opsRead(#"{"since":"x","until":"y","queue":{"depth":1,"utilisation":0.5}}"#)
+        #expect(m.mergesPerWeek == nil && m.spentTodayUsd == nil && m.dailyUsd == nil)
+        #expect(m.slotsMax == nil && m.slotsActive == nil && m.queueDepth == 1)
+    }
+
     @Test func theTableIsBothWindowsSideBySide() throws {
         let m: OpsMetrics = try opsRead(metrics)
         let rows = OpsMetrics.table(week: m, month: nil)

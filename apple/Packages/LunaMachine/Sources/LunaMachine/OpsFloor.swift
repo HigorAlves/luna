@@ -81,6 +81,14 @@ public struct OpsMetrics: Decodable, Equatable, Sendable {
     public let costPerTask: Stats
     public let queueDepth: Int
     public let utilisation: Double?
+    /// Merges in the window, scaled to a week (`flow.mergesPerWeek.value`). Nil from a machine before flow, or with no data.
+    public let mergesPerWeek: Double?
+    /// The trailing-24 h spend and the daily ceiling (`budget.spentTodayUsd`, `budget.dailyUsd`). A nil ceiling: none.
+    public let spentTodayUsd: Double?
+    public let dailyUsd: Double?
+    /// The stage pool (`queue.slots.max`, `.active`).
+    public let slotsMax: Int?
+    public let slotsActive: Int?
     /// Nil from a machine that doesn't send one.
     public let scoreboard: OpsScoreboard?
 
@@ -107,9 +115,13 @@ public struct OpsMetrics: Decodable, Equatable, Sendable {
     }
     private struct Retries: Decodable { let perTask: Stats? }
     private struct Cost: Decodable { let totalUsd: Double?; let perTaskUsd: Stats?; let byStage: [String: Double]? }
-    private struct Queue: Decodable { let depth: Int?; let utilisation: Double? }
+    private struct Slots: Decodable { let max: Int?; let active: Int? }
+    private struct Queue: Decodable { let depth: Int?; let utilisation: Double?; let slots: Slots? }
+    private struct Count: Decodable { let value: Double? }
+    private struct Flow: Decodable { let mergesPerWeek: Count? }
+    private struct Budget: Decodable { let dailyUsd: Double?; let spentTodayUsd: Double? }
 
-    enum CodingKeys: String, CodingKey { case since, tasks, byRepo, byEngine, cycleTimeMs, gates, firstPassRate, escalations, retries, cost, queue, scoreboard }
+    enum CodingKeys: String, CodingKey { case since, tasks, byRepo, byEngine, cycleTimeMs, gates, firstPassRate, escalations, retries, cost, queue, scoreboard, flow, budget }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         since = try c.decode(String.self, forKey: .since)
@@ -134,6 +146,12 @@ public struct OpsMetrics: Decodable, Equatable, Sendable {
         let queue: Queue? = c.lenient(.queue)
         queueDepth = queue?.depth ?? 0
         utilisation = queue?.utilisation
+        slotsMax = queue?.slots?.max
+        slotsActive = queue?.slots?.active
+        mergesPerWeek = c.lenient(Flow.self, .flow)?.mergesPerWeek?.value
+        let budget: Budget? = c.lenient(.budget)
+        spentTodayUsd = budget?.spentTodayUsd
+        dailyUsd = budget?.dailyUsd
         scoreboard = c.lenient(.scoreboard)
     }
 

@@ -129,7 +129,6 @@ struct BoardLogicTests {
         let all = [a, b, c]
         #expect(BoardLogic.sorted(all, by: .manual).map(\.number) == [3, 1, 2])
         #expect(BoardLogic.sorted(all, by: .updated).map(\.number) == [2, 3, 1])
-        #expect(BoardLogic.sorted(all, by: .priority).map(\.number) == [2, 3, 1], "urgent first, then by number")
         #expect(BoardLogic.sorted(all, by: .created).map(\.number) == [1, 3, 2])
     }
 

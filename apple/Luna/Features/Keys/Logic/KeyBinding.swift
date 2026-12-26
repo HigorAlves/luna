@@ -140,6 +140,11 @@ extension KeySurface {
         }
     }
 
+    /// A binding's keys as its keycap ("f", "O", "zc", "gt"): read from the registry, so a hint never names a key that does something else.
+    static func keycap(_ action: Action) -> String? {
+        bindings.first { $0.action == action }.map { KeySequence.keycap($0.keys) }
+    }
+
     static func action(of id: KeyRow.ID, part: Int = 0) -> Action? {
         id.part == part && id.scope == scope && bindings.indices.contains(id.index) ? bindings[id.index].action : nil
     }
