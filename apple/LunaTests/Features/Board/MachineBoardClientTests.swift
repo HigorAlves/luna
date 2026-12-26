@@ -35,6 +35,28 @@ struct MachineBoardClientTests {
         #expect(MachineBoardClient.planner(board) == MachineBoardClient.planner(settings: board.settings, view: board.view, collapsed: [BoardStage.done.rawValue], opened: ["verify"]))
     }
 
+    @Test func thePlannersClientCarriesTodayAndTheSkips() throws {
+        var s = BoardSettings()
+        s.planSkippedOn = "2026-12-23"
+        s.shutDownSkippedOn = "2026-12-22"
+        var today = TodayViewOptions()
+        today.hours = .fit
+        today.weekends = .hide
+        let value = MachineBoardClient.planner(settings: s, view: BoardViewOptions(), collapsed: [], today: today)
+        let read = MachineBoardClient.read(planner: ["client": value])
+        #expect(read.todayView == today && read.planSkippedOn == "2026-12-23" && read.shutDownSkippedOn == "2026-12-22")
+        let none = MachineBoardClient.read(planner: ["client": ["collapsed": ["done"]]])
+        #expect(none.todayView == nil && none.planSkippedOn == nil && none.shutDownSkippedOn == nil, "a client without the keys reads nil")
+        guard case .object(let o) = MachineBoardClient.planner(settings: BoardSettings(), view: BoardViewOptions(), collapsed: []) else { Issue.record("an object"); return }
+        #expect(o["planSkippedOn"] == nil && o["shutDownSkippedOn"] == nil && o["todayView"] != nil, "no skip is sent when there is none")
+        var board = Board()
+        board.todayView = today
+        board.settings.planSkippedOn = "2026-12-23"
+        let source = { () -> MachineBoardMap.Source in var x = MachineBoardMap.Source(); x.settings = ["client": MachineBoardClient.planner(board)]; return x }()
+        let back = MachineBoardMap.board(source)
+        #expect(back.todayView == today && back.settings.planSkippedOn == "2026-12-23")
+    }
+
     @Test func theBoardReadsItAndAChangeSendsItWhole() throws {
         var source = MachineBoardMap.Source()
         source.settings = ["workdayMinutes": 300, "client": ["dueDates": false, "collapsed": ["done", "verify"]]]

@@ -7,7 +7,7 @@ import BuddyEngine
 /// Today's timeline, as the Luna UI Study's Today page draws it: the Mac's
 /// calendars (read only, as `CalendarService` has them, drawn as Calendar
 /// draws them) under the day's timeboxed cards (white, in Luna's own look)
-/// and Plan my day's suggestions (dashed, until kept). A card dropped here
+/// and Suggest times' blocks (dashed, until kept). A card dropped here
 /// takes the time under the pointer, snapped to the board's grid; a block
 /// drags to a new time and its bottom edge to a new length.
 struct TimeboxRail: View {
@@ -33,19 +33,35 @@ struct TimeboxRail: View {
     let onRetime: (UUID, _ start: Int, _ minutes: Int?) -> Void
     let onClear: (UUID) -> Void
     let onAddEventAsTask: (CalendarEventItem) -> Void
-    /// "Plan my day"'s blocks, shown dashed until kept.
+    /// Suggest times' blocks, shown dashed until kept.
     var proposal: DayPlanner.Proposal? = nil
     /// Apple's estimates, shown until kept.
     var estimates: [PlanSuggestions.Suggestion] = []
-    var onKeep: (() -> Void)? = nil
-    var onDiscard: (() -> Void)? = nil
-    /// ⏎ keeps and esc discards the suggestions; off in a ritual, whose keys they are.
-    var bannerKeys = true
     /// Focus done on the clock (`FocusHistory.spans`) and the focus under way, a pause a gap (`PomodoroEngine.focusSpans`): focus red, hatched.
     var focusSpans: [FocusBlocks.Span] = []
     var focusRunning: [FocusBlocks.Span] = []
     /// A kept focus block's Remove.
     var onRemoveFocus: ((UUID) -> Void)? = nil
+    /// Today: the rail fills its pane; else it is `width` wide.
+    var fills = false
+    /// Display's Hours; nil: the day's hours, widened to what is on it.
+    var hours: TodayPlan.Span? = nil
+    /// Display's Free time: "1h free" in each gap.
+    var showsFree = false
+    /// Today's now, for the gaps and the Now block; nil: another day.
+    var nowMinute: Int? = nil
+    /// Display's Done today: false hides done blocks.
+    var showsDone = true
+    /// ✓ and ✕ on a suggested block.
+    var onKeepOne: ((UUID) -> Void)? = nil
+    var onDiscardOne: ((UUID) -> Void)? = nil
+    /// ✓ and ✕ on a suggested focus block, by its start minute.
+    var onKeepFocus: ((Int) -> Void)? = nil
+    var onDiscardFocus: ((Int) -> Void)? = nil
+    /// The Now block's Focus.
+    var onFocus: ((UUID) -> Void)? = nil
+    /// The tray's cards fly to their blocks (by task id).
+    var cards: Namespace.ID? = nil
 
     nonisolated static let width: CGFloat = 330
     nonisolated static let hourHeight: CGFloat = 76
@@ -77,6 +93,22 @@ struct TimeboxRail: View {
         if !p.focus.isEmpty { parts.append("focus \(BoardLogic.duration(minutes: p.focusMinutes))") }
         if !p.leftOver.isEmpty { parts.append("\(p.leftOver.count) don't fit") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Rows a block has room for under its key row (17 pt; each extra row is 19 pt with its gap).
+    nonisolated static func extraRows(minutes: Int) -> Int {
+        let height = max(20, CGFloat(minutes) / 60 * hourHeight - 2)
+        return height < 28 ? 0 : max(0, Int((height - 22) / 19))
+    }
+
+    /// The drop lands clear of every busy span.
+    nonisolated static func fits(start: Int, minutes: Int, busy: [TodayPlan.Span]) -> Bool {
+        !busy.contains { $0.start < start + minutes && $0.end > start }
+    }
+
+    /// The drop preview's words: its times, and " · fits" when it lands clear.
+    nonisolated static func previewWords(start: Int, minutes: Int, fits: Bool) -> String {
+        previewLabel(start: start, minutes: minutes) + (fits ? " · fits" : "")
     }
 
     /// The preview's words: "14:15 – 15:00 · 45m".
@@ -140,12 +172,16 @@ struct TimeboxRail: View {
         let first = (tasks.compactMap(\.startMinute) + timed.map { minuteOfDay($0.startDate) }).min()
         let last = (tasks.compactMap { TodayPlan.end($0, snap: snap) } + timed.map { minuteOfDay($0.endDate) }).max()
         let s = board.settings
+        if let hours { return Span(tasks: tasks, timed: timed, allDay: allDay, start: hours.start, end: hours.end) }
         return Span(tasks: tasks, timed: timed, allDay: allDay,
                     start: min(s.dayStartsAt, first ?? s.dayStartsAt) / 60 * 60,
                     end: min(24 * 60, max(s.dayEndsAt, last ?? s.dayEndsAt)))
     }
 
     private func minuteOfDay(_ d: Date) -> Int { TodayPlan.minute(of: d) }
+
+    /// The minute the now line and the gaps start from: only the real today has one.
+    private var nowM: Int? { nowMinute ?? (isToday ? minuteOfDay(Date()) : nil) }
 
     /// How long the dragged thing's block will be.
     private var dropLength: Int { BoardLogic.blockMinutes(dragging?.estimate, snap: board.settings.snapMinutes) }
@@ -154,7 +190,8 @@ struct TimeboxRail: View {
         let d = span
         let allDay = d.allDay
         VStack(alignment: .leading, spacing: 0) {
-            if proposal != nil || !estimates.isEmpty { suggestionBanner }
+            // On Today the tray above says the all-day events. The blocks say what they are, so no rail has a legend.
+            if !fills, !allDay.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if !allDay.isEmpty {
                     HStack(spacing: 6) {
@@ -169,9 +206,9 @@ struct TimeboxRail: View {
                         }
                     }
                 }
-                legend
             }
-            .padding(.horizontal, 12).padding(.top, proposal != nil || !estimates.isEmpty ? 0 : 12).padding(.bottom, 6)
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     timeline(d).id("timeline")
@@ -182,64 +219,8 @@ struct TimeboxRail: View {
                 .onChange(of: day) { _, _ in proxy.scrollTo(isToday ? "now" : "start", anchor: isToday ? .center : .top) }
             }
         }
-        .frame(width: Self.width)
+        .frame(minWidth: fills ? nil : Self.width, maxWidth: fills ? .infinity : Self.width)
         .background(WindowChrome.raised.opacity(0.5))
-    }
-
-    /// Calendar event, Task, Suggested: what each look means.
-    private var legend: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 2).fill(Color(hex: "#3B82F6").opacity(0.16)).frame(width: 14, height: 10)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color(hex: "#3B82F6")).frame(width: 2) }
-                    .clipShape(.rect(cornerRadius: 2))
-                Text("Calendar event")
-            }
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3).fill(WindowChrome.raised).frame(width: 14, height: 10)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(SettingsTheme.accent.opacity(0.55), lineWidth: 1.5))
-                Text("Task")
-            }
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3).strokeBorder(SettingsTheme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 14, height: 10)
-                Text("Suggested")
-            }
-            HStack(spacing: 5) {
-                FocusHatch(corner: 3).frame(width: 14, height: 10)
-                Text("Focus")
-            }
-        }
-        .font(.system(size: 10.5)).foregroundStyle(.secondary)
-    }
-
-    /// Ask, show, then do: what Plan my day proposes, and the two keys.
-    private var suggestionBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(SettingsTheme.accent)
-            Group {
-                if let p = proposal {
-                    Text("\(Text("Plan my day").fontWeight(.bold)) · \(Self.bannerWords(p))")
-                } else {
-                    Text("\(Text("Estimates").fontWeight(.bold)) for \(estimates.count) task\(estimates.count == 1 ? "" : "s")")
-                }
-            }
-            .font(.system(size: 11.5)).foregroundStyle(SettingsTheme.accent)
-            Spacer(minLength: 4)
-            Button { onKeep?() } label: {
-                Text("Keep").font(.system(size: 11, weight: .semibold)).foregroundStyle(SettingsTheme.onAccent)
-                    .padding(.horizontal, 9).frame(height: 22)
-                    .background(SettingsTheme.accent, in: .rect(cornerRadius: 7, style: .continuous))
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain).keyboardShortcut(bannerKeys ? .defaultAction : nil)
-            Button { onDiscard?() } label: {
-                Text("Discard").font(.system(size: 11)).padding(.horizontal, 9).frame(height: 22).contentShape(.rect)
-            }
-            .buttonStyle(.plain).keyboardShortcut(bannerKeys ? SwiftUI.KeyboardShortcut(.escape, modifiers: []) : nil)
-        }
-        .padding(.horizontal, 11).padding(.vertical, 9)
-        .background(SettingsTheme.accent.opacity(0.10), in: .rect(cornerRadius: 9, style: .continuous))
-        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
     }
 
     /// A calendar's text on its wash: darker on a light page, lighter on a dark one.
@@ -248,7 +229,8 @@ struct TimeboxRail: View {
     }
 
     private func timeline(_ d: Span) -> some View {
-        let dayStart = d.start, dayEnd = d.end, tasks = d.tasks, timed = d.timed
+        let dayStart = d.start, dayEnd = d.end, timed = d.timed
+        let tasks = showsDone ? d.tasks : d.tasks.filter { !$0.isDone }
         let snap = board.settings.snapMinutes
         let hours = Array(stride(from: dayStart, through: dayEnd, by: 60))
         let height = Self.y(ofMinute: dayEnd, dayStart: dayStart) + 12
@@ -265,6 +247,12 @@ struct TimeboxRail: View {
             + suggested.map { ("suggested-\($0.taskId)", $0.start, $0.start + $0.minutes) }
             + focus.map { ($0.id, $0.start, $0.end) }
         let lanes = Self.lanes(spans)
+        // Meetings, cards, focus and suggestions fill the day; what is left between them is a gap.
+        let busy = TodayPlan.busy(events: timed, tasks: tasks, blocks: [], day: day, snap: snap)
+            + suggested.map { TodayPlan.Span(start: $0.start, end: $0.start + $0.minutes) }
+            + focus.map { TodayPlan.Span(start: $0.start, end: $0.end) }
+        let gaps = showsFree ? TodayPlan.gaps(from: dayStart, to: dayEnd, busy: busy, now: nowM) : []
+        let previewAt = dropMinute ?? previewMinute
         return GeometryReader { g in
             let width = g.size.width - Self.gutter - 6
             ZStack(alignment: .topLeading) {
@@ -272,11 +260,16 @@ struct TimeboxRail: View {
                     // The study's hour: a hairline, its number just under it at the left.
                     VStack(alignment: .leading, spacing: 1) {
                         Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
-                        Text("\(h / 60)").font(.system(size: 10)).monospacedDigit().foregroundStyle(.tertiary).padding(.leading, 2)
+                        Text(TodayPlan.clock(h)).font(.system(size: 10)).monospacedDigit().foregroundStyle(.tertiary).padding(.leading, 2)
                     }
                     .frame(width: g.size.width)
                     .offset(y: Self.y(ofMinute: h, dayStart: dayStart))
                     .id(h == hours.first ? "start" : "hour-\(h)")
+                }
+                ForEach(gaps, id: \.start) { gap in
+                    gapBox(gap, dropHere: previewAt.map { $0 >= gap.start && $0 < gap.end } ?? false)
+                        .frame(width: width - 4, height: max(10, CGFloat(gap.minutes) / 60 * Self.hourHeight - 5))
+                        .offset(x: Self.gutter, y: Self.y(ofMinute: gap.start, dayStart: dayStart) + 2)
                 }
                 ForEach(timed) { e in
                     let s = minuteOfDay(e.startDate), end = max(minuteOfDay(e.endDate), s + 15)
@@ -293,23 +286,14 @@ struct TimeboxRail: View {
                     taskBlock(t, start: s, minutes: m)
                         .frame(width: (width - 6) / CGFloat(lane.of) - 2, height: max(20, CGFloat(m) / 60 * Self.hourHeight - 2))
                         .offset(x: Self.gutter + 6 + (width - 6) / CGFloat(lane.of) * CGFloat(lane.lane), y: Self.y(ofMinute: s, dayStart: dayStart) + 1)
+                        .flies(t.id, in: cards)
                 }
                 if !suggested.isEmpty {
                     ForEach(suggested) { block in
                         let lane = lanes["suggested-\(block.taskId)"] ?? (0, 1)
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles").font(.system(size: 10))
-                            Text(block.title).font(.system(size: 11, weight: .bold)).lineLimit(1)
-                            Text(BoardLogic.duration(minutes: block.minutes)).font(.system(size: 10.5)).monospacedDigit()
-                        }
-                        .foregroundStyle(SettingsTheme.accent)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .frame(width: (width - 6) / CGFloat(lane.of) - 2, height: max(20, CGFloat(block.minutes) / 60 * Self.hourHeight - 2), alignment: .topLeading)
-                        .background(WindowChrome.raised.opacity(0.6), in: .rect(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsTheme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-                        .offset(x: Self.gutter + 6 + (width - 6) / CGFloat(lane.of) * CGFloat(lane.lane), y: Self.y(ofMinute: block.start, dayStart: dayStart) + 1)
-                        .allowsHitTesting(false)
-                        .help("Plan my day's suggestion: kept only on Keep")
+                        suggestedBlock(block)
+                            .frame(width: (width - 6) / CGFloat(lane.of) - 2, height: max(20, CGFloat(block.minutes) / 60 * Self.hourHeight - 2), alignment: .topLeading)
+                            .offset(x: Self.gutter + 6 + (width - 6) / CGFloat(lane.of) * CGFloat(lane.lane), y: Self.y(ofMinute: block.start, dayStart: dayStart) + 1)
                     }
                 }
                 ForEach(focus) { item in
@@ -319,8 +303,8 @@ struct TimeboxRail: View {
                                height: max(14, CGFloat(item.end - item.start) / 60 * Self.hourHeight - 2))
                         .offset(x: Self.gutter + 6 + (width - 6) / CGFloat(lane.of) * CGFloat(lane.lane), y: Self.y(ofMinute: item.start, dayStart: dayStart) + 1)
                 }
-                if let at = dropMinute ?? previewMinute {
-                    dropPreview(at: at, width: width, dayStart: dayStart)
+                if let at = previewAt {
+                    dropPreview(at: at, width: width, dayStart: dayStart, busy: busy)
                 }
                 if let live {
                     // A block moved or stretched in place says where it will land.
@@ -360,11 +344,16 @@ struct TimeboxRail: View {
         .padding(.horizontal, 6).padding(.vertical, 3)
         switch item.kind {
         case .suggested:
-            label.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(WindowChrome.raised.opacity(0.6), in: .rect(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(red, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-                .allowsHitTesting(false)
-                .help("Plan my day's focus block: kept only on Keep")
+            HStack(spacing: 4) {
+                label
+                Spacer(minLength: 0)
+                keepButtons(keep: onKeepFocus.map { f in { f(item.start) } }, discard: onDiscardFocus.map { f in { f(item.start) } })
+                    .padding(.trailing, 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(WindowChrome.raised.opacity(0.6), in: .rect(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(red, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+            .help("A suggested focus block: kept only when you keep it")
         case .done, .kept:
             label.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background { FocusHatch(corner: 6) }
@@ -379,12 +368,13 @@ struct TimeboxRail: View {
 
     /// Where the card will land: its length at the snapped time, its title,
     /// the times it will take, and the start in the gutter.
-    private func dropPreview(at start: Int, width: CGFloat, dayStart: Int) -> some View {
+    private func dropPreview(at start: Int, width: CGFloat, dayStart: Int, busy: [TodayPlan.Span]) -> some View {
         let minutes = dropLength
+        let fits = Self.fits(start: start, minutes: minutes, busy: busy)
         let height = max(22, CGFloat(minutes) / 60 * Self.hourHeight - 2)
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.previewLabel(start: start, minutes: minutes))
+                Text(Self.previewWords(start: start, minutes: minutes, fits: fits))
                     .font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(SettingsTheme.accent).lineLimit(1)
                 if let t = dragging, height >= 36 {
                     Text(t.title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(height >= 56 ? 2 : 1)
@@ -407,7 +397,7 @@ struct TimeboxRail: View {
 
     /// The start, on the accent, over the gutter's hours: "14:15".
     private func timeFlag(_ start: Int) -> some View {
-        Text(String(format: "%d:%02d", start / 60, start % 60))
+        Text(TodayPlan.clock(start))
             .font(.system(size: 10, weight: .semibold)).monospacedDigit().foregroundStyle(SettingsTheme.onAccent)
             .padding(.horizontal, 4).frame(height: 16)
             .background(SettingsTheme.accent, in: .rect(cornerRadius: 4, style: .continuous))
@@ -418,8 +408,7 @@ struct TimeboxRail: View {
         // The line moves when the board redraws (a minute's change is not
         // worth a frame a second): a TimelineView per minute would wake
         // the window for nothing between changes.
-        let m = minuteOfDay(Date())
-        if isToday, m >= dayStart, m <= dayEnd {
+        if let m = nowM, m >= dayStart, m <= dayEnd {
             let red = Color(hex: BotState.error.hex)
             HStack(spacing: 0) {
                 Circle().fill(red).frame(width: 8, height: 8)
@@ -432,74 +421,219 @@ struct TimeboxRail: View {
         }
     }
 
+    /// A free stretch of the day, as the study draws it: a dashed box that says its length.
+    private func gapBox(_ gap: TodayPlan.Span, dropHere: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack {
+            if !dropHere { Text("\(BoardLogic.duration(minutes: gap.minutes)) free").font(.system(size: 11)).foregroundStyle(.tertiary) }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(dropHere ? SettingsTheme.accent.opacity(0.04) : Color.clear, in: shape)
+        .overlay(shape.strokeBorder(dropHere ? SettingsTheme.accent : Color.primary.opacity(0.13), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// ✓ keeps and ✕ discards a suggestion.
+    @ViewBuilder private func keepButtons(keep: (() -> Void)?, discard: (() -> Void)?) -> some View {
+        if keep != nil || discard != nil {
+            HStack(spacing: 2) {
+                if let keep { keepButton("checkmark", "Keep this time", keep) }
+                if let discard { keepButton("xmark", "Discard", discard) }
+            }
+        }
+    }
+
+    private func keepButton(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 5, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+
+    /// Suggest times' block: dashed in the accent until kept.
+    private func suggestedBlock(_ block: DayPlanner.Block) -> some View {
+        let task = board.tasks.first { $0.id == block.taskId }
+        let range = "\(TodayPlan.clock(block.start)) – \(TodayPlan.clock(block.start + block.minutes))"
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(SettingsTheme.accent)
+                if let task, let id = board.displayId(of: task) { Text(id).font(.system(size: 10.5, weight: .semibold, design: .monospaced)) }
+                Text(block.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(range).font(.system(size: 11)).monospacedDigit().lineLimit(1).fixedSize()
+                keepButtons(keep: onKeepOne.map { f in { f(block.taskId) } }, discard: onDiscardOne.map { f in { f(block.taskId) } })
+            }
+            .foregroundStyle(SettingsTheme.accent)
+            .frame(height: 17)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SettingsTheme.accent.opacity(0.06), in: .rect(cornerRadius: 8, style: .continuous))
+        .background(SettingsTheme.page, in: .rect(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsTheme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+        .help("Suggested time: kept only when you keep it")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Suggested: \(block.title), \(range)")
+    }
+
     /// As Calendar draws an event: its colour's wash, a bar of it, no border.
     private func eventBlock(_ e: CalendarEventItem, start: Int, end: Int) -> some View {
         let tint = Color(hex: e.colorHex ?? "#3B82F6")
-        let time = e.startDate.formatted(date: .omitted, time: .shortened)
+        let past = nowM.map { end <= $0 } ?? false
         return HStack(spacing: 0) {
             Rectangle().fill(tint).frame(width: 3)
             Group {
                 if end - start >= 45 {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(e.title).fontWeight(.bold).lineLimit(1)
-                        Text("\(time) – \(e.endDate.formatted(date: .omitted, time: .shortened))").lineLimit(1)
+                        Text("\(TodayPlan.clock(start)) – \(TodayPlan.clock(end))").monospacedDigit().lineLimit(1)
                     }
                 } else {
-                    Text("\(Text(e.title).fontWeight(.bold)) · \(time)").lineLimit(1)
+                    Text("\(Text(e.title).fontWeight(.bold)) · \(TodayPlan.clock(start))").monospacedDigit().lineLimit(1)
                 }
             }
             .font(.system(size: 11)).foregroundStyle(ink(tint))
             .padding(.horizontal, 8).padding(.vertical, 4)
             Spacer(minLength: 0)
-            if let url = e.joinURL {
-                Button("Join") { NSWorkspace.shared.open(url) }.buttonStyle(.plain).font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(ink(tint)).padding(.trailing, 6).padding(.top, 4).help("Join the meeting")
+            if e.joinURL != nil, !past {
+                Button { CalendarService.join(e) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "video").font(.system(size: 10, weight: .semibold))
+                        Text("Join").font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 8).frame(height: 20)
+                    .background(tint, in: .capsule).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).padding(.trailing, 6).padding(.top, 3).help("Join, and pause focus")
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(tint.opacity(0.16))
         .clipShape(.rect(cornerRadius: 4))
+        .opacity(past ? 0.55 : 1)
         .contextMenu {
             Button("Add as task", systemImage: "plus.rectangle.on.rectangle") { onAddEventAsTask(e) }
-            if let url = e.joinURL { Button("Join", systemImage: "video") { NSWorkspace.shared.open(url) } }
+            if e.joinURL != nil { Button("Join, and pause focus", systemImage: "video") { CalendarService.join(e) } }
         }
         .help("\(e.title): from your calendar, shown here only")
     }
 
-    /// Luna's own look: a white card, its tick, id, stage and project, and its line about now.
+    /// The colour of what a block asks of you.
+    private func toneColor(_ tone: BoardCardState.Needs.Tone) -> Color {
+        switch tone {
+        case .warn: Color(hex: BotState.approval.hex)
+        case .bad: Color(hex: BotState.error.hex)
+        case .good: Color(hex: BotState.finished.hex)
+        }
+    }
+
+    /// Text and symbols of that colour: dark enough on a light page, light on a dark one.
+    private func toneInk(_ tone: BoardCardState.Needs.Tone) -> Color {
+        switch tone {
+        case .warn: InspectorInk.approval
+        case .bad: InspectorInk.removed
+        case .good: InspectorInk.added
+        }
+    }
+
+    /// Luna's own look: a white card with a left edge in the colour of what it asks of you, and as many
+    /// rows as its height allows: the key row, now, focus, what the machine does, what needs you.
     private func taskBlock(_ t: BoardTask, start: Int, minutes: Int) -> some View {
         let working = running.contains(t.id)
-        let stroke: Color = selected == t.id ? SettingsTheme.accent : working ? Color(hex: BotState.working.hex) : SettingsTheme.accent.opacity(0.55)
-        let hue = board.project(t.projectId)?.hue
-        let now = line(t)
-        let range = TodayPlan.timeRange(t)
+        let needs = BoardCardState.needs(t)
+        let end = start + minutes
+        let height = max(20, CGFloat(minutes) / 60 * Self.hourHeight - 2)
+        let short = height < 28
+        let room = Self.extraRows(minutes: minutes)
+        let isNow = isToday && !t.isDone && (nowM.map { $0 >= start && $0 < end } ?? false)
+        let focused = (t.focusLog[day] ?? 0) / 60
+        let range = "\(TodayPlan.clock(start)) – \(TodayPlan.clock(end))"
+        let ring: Color? = selected == t.id ? SettingsTheme.accent : working ? Color(hex: BotState.working.hex) : nil
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        var extra: [AnyView] = []
+        if isNow, let now = nowM {
+            extra.append(AnyView(HStack(spacing: 6) {
+                Text("Now · \(BoardLogic.duration(minutes: end - now)) left").font(.system(size: 10.5, weight: .bold)).lineLimit(1)
+                    .padding(.horizontal, 7).background(Color.primary.opacity(0.07), in: .capsule)
+                if focused > 0 { Text("Focused \(BoardLogic.duration(minutes: focused))").font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1) }
+                Spacer(minLength: 0)
+                if let onFocus {
+                    Button { onFocus(t.id) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.fill").font(.system(size: 8.5))
+                            Text("Focus").font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Color(hex: BotState.error.hex)).padding(.horizontal, 8).frame(height: 20)
+                        .background(Color(hex: BotState.error.hex).opacity(0.12), in: .rect(cornerRadius: 6, style: .continuous))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }.frame(height: 20)))
+        } else if focused > 0 {
+            let of = t.estimateMinutes.map { " of \(BoardLogic.duration(minutes: $0))" } ?? ""
+            extra.append(AnyView(Text("Focused \(BoardLogic.duration(minutes: focused))\(of)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)))
+        }
+        if !t.isDone, let line = BoardCardState.line(t) {
+            extra.append(AnyView(HStack(spacing: 6) {
+                Image(systemName: "circle.dotted").font(.system(size: 10)).foregroundStyle(InspectorInk.working)
+                Text(line.text).font(.system(size: 11)).foregroundStyle(InspectorInk.working).lineLimit(1)
+            }))
+        }
+        if let needs {
+            extra.append(AnyView(HStack(spacing: 5) {
+                Image(systemName: needs.symbol).font(.system(size: 11))
+                Text(needs.text).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(needs.verb).padding(.horizontal, 7).background(toneInk(needs.tone).opacity(0.14), in: .capsule)
+            }.font(.system(size: 11, weight: .semibold)).foregroundStyle(toneInk(needs.tone))))
+        }
+
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: t.isDone ? "checkmark.circle.fill" : "circle").font(.system(size: 11))
-                    .foregroundStyle(t.isDone ? AnyShapeStyle(InspectorInk.added) : AnyShapeStyle(.secondary))
-                Text(t.title).font(.system(size: 11.5, weight: .bold)).strikethrough(t.isDone).lineLimit(minutes >= 60 ? 2 : 1)
-            }
-            if minutes >= 45 {
-                HStack(spacing: 5) {
-                    if let id = board.displayId(of: t) { Text(id).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary) }
-                    StagePill(stage: BoardLogic.stage(of: t))
-                    Spacer(minLength: 0)
-                    if let hue { Circle().fill(Color(hex: BoardPalette.hex(hue))).frame(width: 6, height: 6) }
+                if t.isDone {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(InspectorInk.added)
+                } else {
+                    PriorityGlyph(priority: t.effectivePriority)
                 }
-            }
-            if minutes >= 75 {
-                if working {
-                    Text([now, range].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(InspectorInk.working).lineLimit(1)
-                } else if let now {
-                    Text(now).font(.system(size: 10.5)).foregroundStyle(SettingsTheme.accent).lineLimit(1)
+                if let id = board.displayId(of: t) { Text(id).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).fixedSize() }
+                Text(t.title).font(.system(size: 12, weight: .medium)).strikethrough(t.isDone).lineLimit(1)
+                Spacer(minLength: 0)
+                // No room for the needs line: its verb says it.
+                if room < 1, let needs {
+                    Text(needs.verb).font(.system(size: 11, weight: .semibold)).foregroundStyle(toneInk(needs.tone)).lineLimit(1)
+                        .padding(.horizontal, 7).background(toneInk(needs.tone).opacity(0.14), in: .capsule).fixedSize()
                 }
+                Text(range).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            }
+            .frame(height: 17)
+            ForEach(Array(extra.prefix(room).enumerated()), id: \.offset) { item in item.element }
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, short ? 0 : 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: short ? .leading : .topLeading)
+        .background(selected == t.id ? SettingsTheme.accent.opacity(0.07) : Color.clear, in: shape)
+        .background(WindowChrome.raised, in: shape)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(needs.map { toneColor($0.tone) } ?? Color.clear).frame(width: 3)
+        }
+        .overlay(alignment: .topLeading) {
+            // How long you focused, not when: a stripe as tall as the focus.
+            if focused > 0, !t.isDone {
+                FocusHatch(corner: 1).frame(width: 7, height: min(height, CGFloat(focused) / 60 * Self.hourHeight)).padding(.leading, 3)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(WindowChrome.raised, in: .rect(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(stroke, lineWidth: 1.5))
-        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(ring ?? WindowChrome.hairline, lineWidth: ring == nil ? 1 : 1.5))
+        .overlay { if isNow, ring == nil { shape.strokeBorder(Color.primary.opacity(0.55), lineWidth: 1.5) } }
+        .shadow(color: .black.opacity(isNow ? 0.08 : 0.05), radius: isNow ? 6 : 1, y: isNow ? 3 : 1)
         .overlay(alignment: .bottom) {
             // The bottom edge stretches it: a new estimate.
             Rectangle().fill(Color.clear).frame(height: 6).contentShape(Rectangle())
@@ -508,7 +642,7 @@ struct TimeboxRail: View {
                     live = (t.id, start, Self.stretched(minutes: minutes, by: v.translation.height, start: start, snap: board.settings.snapMinutes), true)
                 }.onEnded { _ in commitLive() })
         }
-        .opacity(t.isDone ? 0.65 : 1)
+        .opacity(t.isDone ? 0.6 : 1)
         .contentShape(.rect(cornerRadius: 8))
         .onTapGesture { onSelect(t.id) }
         .gesture(DragGesture(minimumDistance: 4).onChanged { v in
@@ -522,11 +656,21 @@ struct TimeboxRail: View {
             Button("Clear its time", systemImage: "calendar.badge.minus") { onClear(t.id) }
         }
         .animation(Motion.select(reduceMotion), value: start)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(t.title), \(range)")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func commitLive() {
         if let live { onRetime(live.id, live.start, live.stretched ? live.minutes : nil) }
         live = nil
+    }
+}
+
+private extension View {
+    /// A tray card and its block are one thing to the eye: the card flies to the block.
+    @ViewBuilder func flies(_ id: UUID, in namespace: Namespace.ID?) -> some View {
+        if let namespace { matchedGeometryEffect(id: id, in: namespace) } else { self }
     }
 }
 

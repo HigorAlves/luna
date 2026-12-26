@@ -1,7 +1,9 @@
 // OpenAPI route definitions of the planner (RFC 0015): its entities, a ticket's plan fields, its comments and its subtasks.
 import { Comment, CommentAuthor, CommentKind, EditCommentInput, EditSubtaskInput, NewSubtaskInput, PlanFieldsInput, Subtask } from "@hardness/contracts";
+import { FocusQuery } from "@hardness/contracts/planner";
 import { createRoute, z } from "@hono/zod-openapi";
 
+import { DaySummarySchema } from "../../openapi/day-summary.schema.ts";
 import { errorResponses, jsonBody, jsonContent, TaskIdParams } from "../../openapi/schemas.ts";
 import { TaskSchema } from "../../openapi/task.schema.ts";
 import { ByHeader } from "../../edited-by.ts";
@@ -21,6 +23,24 @@ export const setPlanFieldsRoute = createRoute({
   description: "Any of the planner's fields; null clears one. 409 `stale_seq` only when a field the body names changed after `If-Match`; `current` is the ticket. A change of project takes the new one's next number. `updatedAt` does not move.",
   request: { params: TaskIdParams, headers: IfMatchHeader.extend(ByHeader.shape), ...jsonBody(PlanFieldsInput) },
   responses: { 200: jsonContent(TaskSchema, "The task after the edit"), ...errorResponses(400, 404, 409, 428) },
+});
+
+const DayParams = z.object({ day: z.string().openapi({ param: { name: "day", in: "path" }, example: "2026-03-08" }) });
+
+export const readPlannerDayRoute = createRoute({
+  operationId: "readPlannerDay", method: "get", path: "/planner/days/{day}", tags: TAGS,
+  summary: "What happened on a planner day",
+  description: "In the planner's time zone: the tickets that closed or were archived, were made, were focused on, ran, or rolled in or out of the day. 400 for a day that is not `yyyy-MM-dd`.",
+  request: { params: DayParams },
+  responses: { 200: jsonContent(DaySummarySchema, "The day"), ...errorResponses(400) },
+});
+
+export const listFocusRoute = createRoute({
+  operationId: "listFocus", method: "get", path: "/planner/focus", tags: TAGS,
+  summary: "The focus log, by ticket or by day",
+  description: "`taskId`, and `day` or `from` and `to` (inclusive); not `day` with `from` or `to`. A range is at most 366 days. `seq` is as in the list of any entity.",
+  request: { query: FocusQuery },
+  responses: { 200: jsonContent(z.object({ items: z.array(ItemSchema), seq: z.number().int() }), "The focus entries, oldest first"), ...errorResponses(400) },
 });
 
 export const listPlannerRoute = createRoute({

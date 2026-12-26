@@ -13,7 +13,7 @@ import { Refusal, checkFresh, idTaken, notFound } from "@hardness/application/ti
 import type { Rolled } from "@hardness/domain/tickets";
 import { type PlanRowSql, lockNamed, lockProject, nextNumber, planOfRow, writePlan } from "../tasks/task-plan.ts";
 
-interface Raw {
+export interface Raw {
   entity: StreamEntity;
   id: string;
   value: Record<string, unknown>;
@@ -23,8 +23,8 @@ interface Raw {
   created_at: Date;
 }
 
-const COLUMNS = "entity, id, value, task_id, seq, field_seq, created_at";
-const rowOf = (r: Raw): PlannerRow => ({ entity: r.entity, id: r.id, value: r.value, taskId: r.task_id, seq: Number(r.seq), fieldSeq: r.field_seq, createdAt: new Date(r.created_at) });
+export const COLUMNS = "entity, id, value, task_id, seq, field_seq, created_at";
+export const rowOf = (r: Raw): PlannerRow => ({ entity: r.entity, id: r.id, value: r.value, taskId: r.task_id, seq: Number(r.seq), fieldSeq: r.field_seq, createdAt: new Date(r.created_at) });
 const rows = async (tx: Tx, sql: string, parameters: unknown[]): Promise<PlannerRow[]> => {
   const got = (await tx.query(sql, parameters)) as Raw[] | [Raw[], number];
   // An UPDATE ... RETURNING answers [rows, affected] on this driver.
@@ -253,7 +253,10 @@ export class PgPlannerStore implements PlannerStore {
       const still = (await tx.query("select t.id, p.day from tasks t join task_plan p on p.task_id = t.id where t.id = any($1::uuid[]) and t.state not in ('closed', 'archived') order by t.id for update of t", [moves.map((m) => m.id)])) as Array<{ id: string; day: string | null }>;
       const dayOf = new Map(still.map((r) => [r.id, r.day]));
       const moved = moves.filter((m) => dayOf.get(m.id) === m.lastRoll.from);
-      for (const m of moved) await tx.query("update task_plan set day = $2, day_order = $3, start_minute = null, rolled_count = $4, last_roll = $5 where task_id = $1", [m.id, m.day, m.dayOrder, m.rolledCount, JSON.stringify(m.lastRoll)]);
+      for (const m of moved) {
+        await tx.query("update task_plan set day = $2, day_order = $3, start_minute = null, rolled_count = $4, last_roll = $5 where task_id = $1", [m.id, m.day, m.dayOrder, m.rolledCount, JSON.stringify(m.lastRoll)]);
+        await tx.query("insert into planner_rolls (task_id, from_day, onto_day) values ($1, $2, $3)", [m.id, m.lastRoll.from, m.lastRoll.onto]);
+      }
       return moved.map((m) => m.id);
     });
   }

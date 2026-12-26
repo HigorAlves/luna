@@ -1,5 +1,5 @@
 // The planner's routes: its entities, a ticket's plan fields, its comments and its subtasks.
-import { type Planner, plannerEntity, streamEntity } from "@hardness/application/tickets";
+import { type Planner, type PlannerDays, plannerEntity, streamEntity } from "@hardness/application/tickets";
 import type { PlannerNews } from "@hardness/application/tickets";
 import { Suggestions } from "@hardness/application/tickets";
 import type { Pipeline } from "@hardness/application/pipeline";
@@ -12,12 +12,13 @@ import { answerRefusals, requireIfMatch, requireKey } from "../preconditions.ts"
 
 export interface PlannerRouteDeps {
   planner: Planner;
+  days: PlannerDays;
   pipeline: Pick<Pipeline, "get" | "noteSessionEdit" | "notePersonEdit" | "settleSuggestion">;
   serialize: Serialize;
   news: Pick<PlannerNews, "task">;
 }
 
-export function plannerRoutes({ planner, pipeline, serialize, news }: PlannerRouteDeps) {
+export function plannerRoutes({ planner, days, pipeline, serialize, news }: PlannerRouteDeps) {
   const app = createOpenApiRouter();
   answerRefusals(app);
   const task = async (id: string) => serialize(await pipeline.get(id));
@@ -46,6 +47,9 @@ export function plannerRoutes({ planner, pipeline, serialize, news }: PlannerRou
     return c.json(await task(id), 200);
   });
 
+  // Before the generic list: Hono matches in order, and `focus` takes a query of its own.
+  app.openapi(r.listFocusRoute, async (c) => c.json(await days.focus(c.req.valid("query")), 200));
+  app.openapi(r.readPlannerDayRoute, async (c) => c.json(await days.day(c.req.valid("param").day), 200));
   app.openapi(r.listPlannerRoute, async (c) => c.json(await planner.list(streamEntity(c.req.param("entity")), c.req.valid("query").taskId), 200));
   app.openapi(r.createPlannerRoute, async (c) => {
     const entity = plannerEntity(c.req.param("entity"));

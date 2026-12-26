@@ -11,6 +11,7 @@ import { boardRoutes } from "@hardness/adapters/http";
 import type { Serialize } from "@hardness/adapters/http";
 import { plannerRoutes } from "@hardness/adapters/http";
 import { PgBudgetStore } from "@hardness/adapters/persistence";
+import { PgPlannerDayStore } from "@hardness/adapters/persistence";
 import { PgPlannerStore } from "@hardness/adapters/persistence";
 import { PgTaskStore } from "@hardness/adapters/persistence";
 import { Budgets } from "@hardness/application/tickets";
@@ -19,7 +20,7 @@ import type { PlannerMessage, PlannerNews } from "@hardness/application/tickets"
 import type { IdempotencyStore } from "@hardness/application/ops";
 import type { Pipeline, PipelineOptions } from "@hardness/application/pipeline";
 import { PlannerClock } from "@hardness/application/tickets";
-import { Planner } from "@hardness/application/tickets";
+import { Planner, PlannerDays } from "@hardness/application/tickets";
 import { TicketHints } from "@hardness/application/planning";
 import { Recipes } from "@hardness/application/pipeline";
 import { SessionPrs, type SessionPrReader } from "@hardness/application/tickets";
@@ -42,6 +43,7 @@ export const defaultPlannerSettings = async (): Promise<PlannerSettings> => Plan
 export function ticketStores({ db, changes = noChangeLog(), settings = defaultPlannerSettings }: TicketStoreDeps) {
   const tasks = new PgTaskStore(db, { changes });
   const planner = new PgPlannerStore(db, changes);
+  const days = new PgPlannerDayStore(db);
   const budgets = new PgBudgetStore(db, changes);
   const recipes = new Recipes(planner, async (id) => (await tasks.planRows([id])).get(id) ?? null, async (id) => (await tasks.getTask(id))?.number ?? null);
   const pipelineOptions = {
@@ -50,7 +52,7 @@ export function ticketStores({ db, changes = noChangeLog(), settings = defaultPl
     recipes,
     hints: new TicketHints(planner, async (id) => (await tasks.planRows([id])).get(id) ?? null),
   } satisfies Partial<PipelineOptions>;
-  return { tasks, planner, budgets, settings, pipelineOptions };
+  return { tasks, planner, days, budgets, settings, pipelineOptions };
 }
 
 export interface TicketsAreaDeps {
@@ -92,6 +94,7 @@ export function ticketsArea({ stores, pipeline, bus, serialize, prReader, prRead
   const sessions = new Sessions(pipeline, now, prReader ? { facts: (repo, number) => prReader.facts(repo, number), held: async () => (await pipeline.list()).filter((t) => t.state === "in_session"), repoOf: async (task) => task.repo ?? (task.repoPath && repoOf ? await repoOf(task.repoPath).catch(() => null) : null) } : null);
   const clock = new PlannerClock({ store: stores.planner, pipeline, settings: stores.settings, news, ...(enabled ? { enabled } : {}), ...(now ? { now } : {}) });
   const planner = new Planner(stores.planner, news, () => void clock.pass());
+  const days = new PlannerDays(stores.days, stores.planner, stores.settings, now);
   const budgets = new Budgets({ store: stores.budgets, pipeline, planner: stores.planner, news, ...(repos ? { repos } : {}) });
   let pruned: Promise<unknown> = Promise.resolve();
   const prune = new Ticker(() => void (pruned = stores.planner.prune(KEEP_DAYS).catch((error: unknown) => console.error("could not prune the planner", error))), DAY_MS);
@@ -111,7 +114,7 @@ export function ticketsArea({ stores, pipeline, bus, serialize, prReader, prRead
   const prs = prReader ? new SessionPrs({ reader: prReader, held: async () => (prReady?.() === false ? [] : await pipeline.list()).filter((t) => t.state === "in_session"), sessions, changed: news.task, intervalMs: prIntervalMs }) : null;
   return {
     id: "tickets",
-    routes: createOpenApiRouter().route("/", plannerRoutes({ planner, pipeline, serialize, news })).route("/", boardRoutes({ pipeline, sessions, budgets, news, serialize, ...(idempotency ? { idempotency } : {}) })),
+    routes: createOpenApiRouter().route("/", plannerRoutes({ planner, days, pipeline, serialize, news })).route("/", boardRoutes({ pipeline, sessions, budgets, news, serialize, ...(idempotency ? { idempotency } : {}) })),
     loops: [
       addressed,
       { name: "planner clock", gate: "planner", start: () => clock.start(), stop: () => clock.stop(), settled: () => clock.settled() },

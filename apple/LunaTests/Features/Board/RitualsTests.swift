@@ -115,6 +115,74 @@ struct RitualsTests {
         #expect(PlanClock.nudge(for: .init(at: ten, kind: .shutdown), board: b, now: ten) == nil)
     }
 
+    @Test func aPutOffShutdownIsNotAskedAgainButTheDayStillSpeaks() {
+        let cal = Calendar.current
+        let at = cal.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 18))!
+        var b = Board()
+        var t = task(1); t.day = today; t.startMinute = 18 * 60 + 30
+        b.tasks = [t]
+        #expect(PlanClock.nudge(for: .init(at: at, kind: .shutdown), board: b, now: at)?.kind == .shutdown)
+        b.settings.shutDownSkippedOn = today
+        #expect(PlanClock.nudge(for: .init(at: at, kind: .shutdown), board: b, now: at) == nil, "put off: not asked again today")
+        #expect(PlanClock.nudge(for: .init(at: at, kind: .timeboxStarts(t.id)), board: b, now: at)?.kind == .timebox, "put off is not shut down")
+    }
+
+    @Test func aPutOffDayHidesThePromptAndTheOfferButIsNotPlanned() {
+        var s = BoardSettings()
+        s.planningAt = 9 * 60; s.shutdownAt = 18 * 60
+        s.planSkippedOn = today
+        #expect(Rituals.offered(s, today: today, minute: 10 * 60) == nil && Rituals.prompt(s, today: today, minute: 10 * 60) == nil)
+        #expect(s.plannedOn == nil, "put off is not done")
+        s.shutDownSkippedOn = today
+        #expect(Rituals.offered(s, today: today, minute: 19 * 60) == nil && Rituals.prompt(s, today: today, minute: 19 * 60) == nil)
+        s.planSkippedOn = "2026-10-29"
+        #expect(Rituals.prompt(s, today: today, minute: 10 * 60) == .planning, "yesterday's put-off does not count")
+    }
+
+    @Test func aPutOffPlanningDropsItsLineAndAPutOffShutdownKeepsTheTimebox() {
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 10))!
+        var b = Board()
+        var t = task(1); t.day = today; t.startMinute = 11 * 60
+        b.tasks = [t]
+        let planning = PlanNudge(kind: .planning, text: "", day: today)
+        let timebox = PlanNudge(kind: .timebox, text: "", taskId: t.id, day: today)
+        b.settings.planSkippedOn = today
+        #expect(!PlanSay.matters(planning, board: b, today: today, now: now))
+        b.settings.shutDownSkippedOn = today
+        #expect(!PlanSay.matters(PlanNudge(kind: .shutdown, text: "", day: today), board: b, today: today, now: now))
+        #expect(PlanSay.matters(timebox, board: b, today: today, now: now), "a put-off shutdown does not quiet the plan")
+        b.settings.shutDownOn = today
+        #expect(!PlanSay.matters(timebox, board: b, today: today, now: now))
+    }
+
+    @Test func theStepsSkipFitTheDayWhenTheDayFits() {
+        #expect(Rituals.steps(.planning) == ["Look back", "Choose today", "Fit the day", "Timebox"])
+        #expect(Rituals.next(after: 1, of: .planning, skipsFit: true) == 3, "Choose today to Timebox")
+        #expect(Rituals.next(after: 1, of: .planning, skipsFit: false) == 2)
+        #expect(Rituals.back(before: 3, of: .planning, skipsFit: true) == 1)
+        #expect(Rituals.back(before: 3, of: .planning, skipsFit: false) == 2)
+        #expect(Rituals.next(after: 3, of: .planning, skipsFit: true) == nil && Rituals.back(before: 0, of: .planning, skipsFit: false) == nil)
+        #expect(Rituals.nextTitle(after: 1, of: .planning, skipsFit: true) == "Timebox")
+        #expect(Rituals.nextTitle(after: 3, of: .planning, skipsFit: true) == "Start the day")
+        #expect(Rituals.nextTitle(after: 2, of: .shutdown, skipsFit: false) == "Shut down")
+        #expect(Rituals.nextTitle(after: 0, of: .shutdown, skipsFit: false) == "What's left")
+        #expect(Rituals.next(after: 1, of: .shutdown, skipsFit: true) == 2, "Shut down has no Fit the day")
+        #expect(Rituals.skipsFit(.init(tasks: 300, workday: 360)) && !Rituals.skipsFit(.init(tasks: 380, workday: 360)))
+        #expect(Rituals.fitsWords(.init(tasks: 315, workday: 360)) == "Fits · 45m free")
+    }
+
+    @Test func theFootersHintAndTheTraysPromptUseTheStudysWords() {
+        var b = Board()
+        var t = task(1); t.day = today; t.startMinute = 10 * 60
+        b.tasks = [t]
+        #expect(Rituals.hint(.planning, step: 3, board: b, today: today, minute: 9 * 60)
+                == "Start the day offers Focus on Task 1 at \(TodayPlan.clock(10 * 60)), in the notch.")
+        #expect(Rituals.hint(.planning, step: 3, board: Board(), today: today, minute: 9 * 60) == "Changes are saved as you go.")
+        #expect(Rituals.promptWords(.planning, onDay: 5, untimed: 5, open: 5, shutdownAt: 18 * 60) == "Good morning. 5 tasks are on today, and none has a time yet.")
+        #expect(Rituals.promptWords(.planning, onDay: 5, untimed: 2, open: 5, shutdownAt: 18 * 60) == "Good morning. 5 tasks are on today, 2 with no time yet.")
+        #expect(Rituals.promptWords(.shutdown, onDay: 5, untimed: 0, open: 2, shutdownAt: 18 * 60) == "Your day ended at \(TodayPlan.clock(18 * 60)). 2 tasks are left.")
+    }
+
     @Test func settingsReadOldBoardsWithoutTheRitualDays() throws {
         let s = try JSONDecoder().decode(BoardSettings.self, from: Data("{}".utf8))
         #expect(s.plannedOn == nil && s.shutDownOn == nil)

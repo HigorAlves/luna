@@ -8,6 +8,13 @@ extension MachineClient {
         /// `GET` (comments and subtasks with `?taskId=`) and `POST` (neither: they are written under their ticket).
         public static func list(_ entity: StreamEntity.Kind) -> MachinePath { MachinePath("planner", entity.rawValue) }
         public static func item(_ entity: StreamEntity.Kind, _ id: String) -> MachinePath { MachinePath("planner", entity.rawValue, id) }
+        /// Plural, unlike the entity's `/planner/day/{id}`: this is the day's summary, not the `day` entity.
+        public static func day(_ day: String) -> MachinePath { MachinePath("planner", "days", day) }
+    }
+
+    /// An older machine has no such route: it answers 404 (`MachineError.isUnsupported`).
+    public func plannerDay(_ day: String) async throws -> PlannerDaySummary {
+        try await send("GET", PlannerPaths.day(day))
     }
 }
 
@@ -143,9 +150,124 @@ public struct PlannerFocus: Codable, Equatable, Sendable, Identifiable {
     public let day: String
     public let seconds: Int
     public let at: String
+    /// When the focus began. Nil from an older Luna or machine.
+    public let startedAt: String?
 
-    public init(id: String, taskId: String?, day: String, seconds: Int, at: String) {
-        (self.id, seq, self.taskId, self.day, self.seconds, self.at) = (id, nil, taskId, day, seconds, at)
+    public init(id: String, taskId: String?, day: String, seconds: Int, at: String, startedAt: String? = nil) {
+        (self.id, seq, self.taskId, self.day, self.seconds, self.at, self.startedAt) = (id, nil, taskId, day, seconds, at, startedAt)
+    }
+}
+
+/// GET /planner/days/{day}: what happened on a planner day, in the planner's time zone. Decoded leniently:
+/// a field that is missing or of the wrong type takes its default, and a ticket that cannot be read is dropped.
+public struct PlannerDaySummary: Decodable, Equatable, Sendable {
+    public struct Ticket: Decodable, Equatable, Sendable, Identifiable {
+        public struct Ended: Decodable, Equatable, Sendable {
+            public let state: String
+            public let at: String
+            public let archiveReason: String?
+
+            public init(state: String, at: String, archiveReason: String? = nil) { (self.state, self.at, self.archiveReason) = (state, at, archiveReason) }
+            enum CodingKeys: String, CodingKey { case state, at, archiveReason }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                state = try c.decode(String.self, forKey: .state)
+                at = try c.decode(String.self, forKey: .at)
+                archiveReason = c.lenient(.archiveReason)
+            }
+        }
+        public struct RolledIn: Decodable, Equatable, Sendable {
+            public let from: String
+            public let at: String
+            public init(from: String, at: String) { (self.from, self.at) = (from, at) }
+        }
+        public struct RolledOut: Decodable, Equatable, Sendable {
+            public let onto: String
+            public let at: String
+            public init(onto: String, at: String) { (self.onto, self.at) = (onto, at) }
+        }
+
+        public let taskId: String
+        public var id: String { taskId }
+        public let title: String
+        public let ended: Ended?
+        public let created: Bool
+        public let focusSeconds: Int
+        public let agentMs: Double
+        public let agentUsd: Double
+        public let rolledIn: RolledIn?
+        public let rolledOut: RolledOut?
+
+        public init(taskId: String, title: String, ended: Ended? = nil, created: Bool = false, focusSeconds: Int = 0, agentMs: Double = 0,
+                    agentUsd: Double = 0, rolledIn: RolledIn? = nil, rolledOut: RolledOut? = nil) {
+            (self.taskId, self.title, self.ended, self.created, self.focusSeconds) = (taskId, title, ended, created, focusSeconds)
+            (self.agentMs, self.agentUsd, self.rolledIn, self.rolledOut) = (agentMs, agentUsd, rolledIn, rolledOut)
+        }
+
+        enum CodingKeys: String, CodingKey { case taskId, title, ended, created, focusSeconds, agentMs, agentUsd, rolledIn, rolledOut }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            taskId = try c.decode(String.self, forKey: .taskId)
+            title = c.lenient(.title) ?? ""
+            ended = c.lenient(.ended)
+            created = c.lenient(.created) ?? false
+            focusSeconds = c.lenient(.focusSeconds) ?? 0
+            agentMs = c.lenient(.agentMs) ?? 0
+            agentUsd = c.lenient(.agentUsd) ?? 0
+            rolledIn = c.lenient(.rolledIn)
+            rolledOut = c.lenient(.rolledOut)
+        }
+    }
+
+    public struct Totals: Decodable, Equatable, Sendable {
+        public let closed: Int
+        public let archived: Int
+        public let focusSeconds: Int
+        public let agentMs: Double
+        public let agentUsd: Double
+
+        public init(closed: Int, archived: Int, focusSeconds: Int, agentMs: Double, agentUsd: Double) {
+            (self.closed, self.archived, self.focusSeconds, self.agentMs, self.agentUsd) = (closed, archived, focusSeconds, agentMs, agentUsd)
+        }
+
+        enum CodingKeys: String, CodingKey { case closed, archived, focusSeconds, agentMs, agentUsd }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            closed = c.lenient(.closed) ?? 0
+            archived = c.lenient(.archived) ?? 0
+            focusSeconds = c.lenient(.focusSeconds) ?? 0
+            agentMs = c.lenient(.agentMs) ?? 0
+            agentUsd = c.lenient(.agentUsd) ?? 0
+        }
+    }
+
+    public let day: String
+    public let timeZone: String
+    public let from: String
+    public let to: String
+    public let plannedAt: String?
+    public let shutDownAt: String?
+    public let tickets: [Ticket]
+    public let totals: Totals
+
+    /// For tests and previews.
+    public init(day: String, timeZone: String = "UTC", from: String = "", to: String = "", plannedAt: String? = nil, shutDownAt: String? = nil,
+                tickets: [Ticket] = [], totals: Totals = .init(closed: 0, archived: 0, focusSeconds: 0, agentMs: 0, agentUsd: 0)) {
+        (self.day, self.timeZone, self.from, self.to, self.plannedAt) = (day, timeZone, from, to, plannedAt)
+        (self.shutDownAt, self.tickets, self.totals) = (shutDownAt, tickets, totals)
+    }
+
+    enum CodingKeys: String, CodingKey { case day, timeZone, from, to, plannedAt, shutDownAt, tickets, totals }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        day = c.lenient(.day) ?? ""
+        timeZone = c.lenient(.timeZone) ?? "UTC"
+        from = c.lenient(.from) ?? ""
+        to = c.lenient(.to) ?? ""
+        plannedAt = c.lenient(.plannedAt)
+        shutDownAt = c.lenient(.shutDownAt)
+        tickets = c.list(.tickets)
+        totals = c.lenient(.totals) ?? .init(closed: 0, archived: 0, focusSeconds: 0, agentMs: 0, agentUsd: 0)
     }
 }
 

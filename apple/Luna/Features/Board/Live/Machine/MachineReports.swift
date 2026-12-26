@@ -24,11 +24,13 @@ final class MachineReports {
     var pending: Int { outbox?.pending.count ?? 0 }
 
     /// Minutes focused on a ticket, on their day.
-    func focus(_ ticket: UUID, seconds: Int, day: String) {
+    func focus(_ ticket: UUID, seconds: Int, day: String, startedAt: Date? = nil) {
         let id = UUID().uuidString.lowercased()
-        add(.focus, key: id, ["id": .string(id), "taskId": .string(MachineBoardMap.wire(ticket)), "day": .string(day),
-                              // A day's entry is a day at most.
-                              "seconds": .int(min(seconds, 86_400)), "at": .string(MachineBoardMap.iso(now()))])
+        var body: [String: WireValue] = ["id": .string(id), "taskId": .string(MachineBoardMap.wire(ticket)), "day": .string(day),
+                                         // A day's entry is a day at most.
+                                         "seconds": .int(min(seconds, 86_400)), "at": .string(MachineBoardMap.iso(now()))]
+        if let startedAt { body["startedAt"] = .string(MachineBoardMap.iso(startedAt)) }
+        add(.focus, key: id, .object(body))
     }
 
     /// A session's word on its ticket.
@@ -72,7 +74,12 @@ final class MachineReports {
 
     private static func send(_ entry: Outbox.Entry, _ client: MachineClient) async throws {
         switch entry.kind {
-        case .focus: try await client.log(focus: entry.payload, key: entry.key)
+        case .focus:
+            do { try await client.log(focus: entry.payload, key: entry.key) } catch let error as MachineError {
+                // An older machine's strict schema refuses the new field with a 400 that used no key: the minutes still count.
+                guard case .api(400, "invalid_request", _, _) = error, case .object(var plain) = entry.payload, plain.removeValue(forKey: "startedAt") != nil else { throw error }
+                try await client.log(focus: .object(plain), key: entry.key + ".plain")
+            }
         case .sessionReport:
             guard let ticket = entry.payload["ticket"]?.string, let report = entry.payload["report"] else { return }
             _ = try await client.report(ticket: ticket, body: report)

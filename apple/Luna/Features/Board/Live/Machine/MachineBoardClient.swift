@@ -13,12 +13,18 @@ enum MachineBoardClient {
         var view: BoardViewOptions?
         var collapsed: Set<String>?
         var opened: Set<String>?
+        var todayView: TodayViewOptions?
+        var planSkippedOn: String?
+        var shutDownSkippedOn: String?
     }
 
-    static func planner(settings: BoardSettings, view: BoardViewOptions, collapsed: Set<String>, opened: Set<String> = []) -> WireValue {
+    static func planner(settings: BoardSettings, view: BoardViewOptions, collapsed: Set<String>, opened: Set<String> = [], today: TodayViewOptions = .init()) -> WireValue {
         var o: [String: WireValue] = ["dueDates": .bool(settings.dueDates), "templates": .bool(settings.templates), "aiSuggestions": .bool(settings.aiSuggestions),
                                       "collapsed": .array(collapsed.sorted().map(WireValue.string)), "opened": .array(opened.sorted().map(WireValue.string))]
         o["boardView"] = try? WireValue(encoding: view)
+        o["todayView"] = try? WireValue(encoding: today)
+        o["planSkippedOn"] = settings.planSkippedOn.map(WireValue.string)
+        o["shutDownSkippedOn"] = settings.shutDownSkippedOn.map(WireValue.string)
         return .object(o)
     }
 
@@ -28,12 +34,14 @@ enum MachineBoardClient {
         let collapsed: Set<String>? = if case .array(let a)? = o["collapsed"] { Set(a.compactMap(\.string)) } else { nil }
         let opened: Set<String>? = if case .array(let a)? = o["opened"] { Set(a.compactMap(\.string)) } else { nil }
         return Planner(dueDates: o["dueDates"]?.bool, templates: o["templates"]?.bool, aiSuggestions: o["aiSuggestions"]?.bool,
-                       view: o["boardView"].flatMap { try? $0.decoded(as: BoardViewOptions.self) }, collapsed: collapsed, opened: opened)
+                       view: o["boardView"].flatMap { try? $0.decoded(as: BoardViewOptions.self) }, collapsed: collapsed, opened: opened,
+                       todayView: o["todayView"].flatMap { try? $0.decoded(as: TodayViewOptions.self) },
+                       planSkippedOn: o["planSkippedOn"]?.string, shutDownSkippedOn: o["shutDownSkippedOn"]?.string)
     }
 
     /// A board's own client, as it would be sent.
     static func planner(_ board: Board) -> WireValue {
-        planner(settings: board.settings, view: board.view, collapsed: Set(board.collapsed.map(\.rawValue)), opened: Set(board.opened.map(\.rawValue)))
+        planner(settings: board.settings, view: board.view, collapsed: Set(board.collapsed.map(\.rawValue)), opened: Set(board.opened.map(\.rawValue)), today: board.todayView)
     }
 
     static func project(_ p: BoardProject) -> WireValue {

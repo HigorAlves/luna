@@ -29,6 +29,7 @@ enum MachineBoardMap {
         let client = MachineBoardClient.read(planner: source.settings)
         b.collapsed = Set((client.collapsed ?? source.local.collapsed).compactMap(BoardStage.init(rawValue:)))
         b.opened = Set((client.opened ?? source.local.opened).compactMap(BoardStage.init(rawValue:)))
+        b.todayView = client.todayView ?? source.local.todayView
         let labels = labelNames(source.planner)
         b.labels = source.planner.labels.visible.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
             .map { BoardLabel(name: $0.name, hue: Int($0.hue ?? 0), excludedFromCapacity: $0.excludedFromCapacity) }
@@ -394,6 +395,8 @@ enum MachineBoardMap {
         s.dueDates = client.dueDates ?? s.dueDates
         s.templates = client.templates ?? s.templates
         s.aiSuggestions = client.aiSuggestions ?? s.aiSuggestions
+        s.planSkippedOn = client.planSkippedOn ?? s.planSkippedOn
+        s.shutDownSkippedOn = client.shutDownSkippedOn ?? s.shutDownSkippedOn
         let days = source.planner.days.visible.values
         s.plannedOn = days.filter { $0.plannedAt != nil }.map(\.id).max()
         s.shutDownOn = days.filter { $0.shutDownAt != nil }.map(\.id).max()

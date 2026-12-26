@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowOpener.open = { [weak self] in self?.openAgents() }
         c.pomodoro.onFocusRecorded = { seconds, task in
             guard let task else { return }
-            c.board.addActual(seconds: Int(seconds.rounded()), to: task)
+            c.board.addActual(seconds: Int(seconds.rounded()), to: task, startedAt: c.pomodoro.focusBeganAt)
         }
         c.planClock.start()
         c.planHotkeys.start()

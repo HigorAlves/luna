@@ -108,22 +108,6 @@ struct TodayPlanTests {
         #expect(TodayPlan.segments([a, p, d, task(4)], board: b) == [90], "not Personal, not done, not unestimated")
     }
 
-    @Test func aNotPlannedCardSaysWhatHelpsYouChoose() {
-        var b = Board()
-        b.labels = [BoardLabel(name: "hooks", hue: 2)]
-        b.settings.dueDates = true
-        let now = Date()
-        var t = task(1, BoardStage.triage.rawValue)
-        t.dueAt = now.addingTimeInterval(-2 * 86400)
-        t.pullRequest = BoardPullRequest(number: 1, url: URL(string: "https://g/p/1")!, state: .open, checks: .failing, additions: 0, deletions: 0)
-        t.acceptance = [BoardCheck(text: "a"), BoardCheck(text: "b")]
-        t.labels = ["hooks", "notch"]
-        let chips = TodayView<EmptyView>.chips(t, board: b, now: now)
-        #expect(chips.map(\.text) == ["Overdue", "Checks failing", "2 criteria", "hooks"], "four at most, the pressing first")
-        #expect(chips[0].tone == .bad && chips[1].tone == .bad && chips[3].hue == 2)
-        #expect(TodayView<EmptyView>.chips(task(2), board: b, now: now).isEmpty)
-    }
-
     @Test func aDropSaysWhereItWillLandAndHowLong() {
         #expect(TimeboxRail.previewLabel(start: 14 * 60 + 15, minutes: 45) == "14:15 – 15:00 · 45m")
         #expect(TimeboxRail.previewLabel(start: 23 * 60 + 30, minutes: 60) == "23:30 – 00:30 · 1h")

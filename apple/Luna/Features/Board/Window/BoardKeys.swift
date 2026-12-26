@@ -57,11 +57,11 @@ enum BoardKeys {
     }
 
     /// What still acts in Today, which hides the board's grid: the keys that
-    /// need no focused card in it. Arrows, advance, done, delete and
-    /// priority would act on cards you can't see.
+    /// need no focused card in it. ← and → move the day, T shows today. Up, down,
+    /// advance, done, delete and priority would act on cards you can't see.
     nonisolated static func worksInToday(_ action: Action) -> Bool {
         switch action {
-        case .newTask, .todayMode, .inboxMode, .search, .close, .openSheet: true
+        case .newTask, .todayMode, .inboxMode, .search, .close, .openSheet, .focusLeft, .focusRight, .moveToToday: true
         default: false
         }
     }

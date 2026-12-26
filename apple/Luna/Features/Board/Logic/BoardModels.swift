@@ -571,6 +571,10 @@ struct BoardSettings: Codable, Equatable, Sendable {
     var plannedOn: String? = nil
     /// The day it was shut down, or its prompt put off: no shutdown prompt that day, and the plan's lines stay quiet.
     var shutDownOn: String? = nil
+    /// The day the planning prompt was put off ("Not today"). The day is not planned.
+    var planSkippedOn: String? = nil
+    /// The day the shutdown prompt was put off. The day is not shut down, and the plan's lines go on.
+    var shutDownSkippedOn: String? = nil
 
     init() {}
 
@@ -593,6 +597,43 @@ struct BoardSettings: Codable, Equatable, Sendable {
         aiSuggestions = try c.decodeIfPresent(Bool.self, forKey: .aiSuggestions) ?? d.aiSuggestions
         plannedOn = try c.decodeIfPresent(String.self, forKey: .plannedOn)
         shutDownOn = try c.decodeIfPresent(String.self, forKey: .shutDownOn)
+        planSkippedOn = try c.decodeIfPresent(String.self, forKey: .planSkippedOn)
+        shutDownSkippedOn = try c.decodeIfPresent(String.self, forKey: .shutDownSkippedOn)
+    }
+}
+
+extension BoardSettings {
+    /// Planning is done or put off on `day`: the band's button, the prompt and the planning nudge leave it.
+    func planningPutAway(on day: String) -> Bool { plannedOn == day || planSkippedOn == day }
+    /// Shutdown is done or put off on `day`.
+    func shutdownPutAway(on day: String) -> Bool { shutDownOn == day || shutDownSkippedOn == day }
+}
+
+/// Today's Display (the study's "Display for Today"): Luna's own, kept beside the board's view in the planner's
+/// `client` ("todayView"). Saved at once: it has no draft.
+struct TodayViewOptions: Codable, Equatable, Sendable {
+    enum NotPlanned: String, Codable, CaseIterable, Sendable { case show, fold }
+    enum Hours: String, Codable, CaseIterable, Sendable { case day, fit, all }
+    enum Weekends: String, Codable, CaseIterable, Sendable { case show, dim, hide }
+    var notPlanned: NotPlanned = .show
+    var hours: Hours = .day
+    var freeTime = true
+    var weekends: Weekends = .dim
+    /// "Show checked" (true) or "Hide".
+    var doneToday = true
+
+    init() {}
+
+    /// Each value alone: one a newer Luna wrote and this build does not know takes its default, never the rest.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func lenient<T: Decodable>(_ key: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil }
+        let d = TodayViewOptions()
+        notPlanned = lenient(.notPlanned) ?? d.notPlanned
+        hours = lenient(.hours) ?? d.hours
+        freeTime = lenient(.freeTime) ?? d.freeTime
+        weekends = lenient(.weekends) ?? d.weekends
+        doneToday = lenient(.doneToday) ?? d.doneToday
     }
 }
 
@@ -746,6 +787,8 @@ struct Board: Codable, Equatable, Sendable {
     var collapsed: Set<BoardStage> = [.done]
     /// The stages you opened yourself: they stay open, even when empty (`BoardColumns.folded`).
     var opened: Set<BoardStage> = []
+    /// Today's Display: Luna's own, in the planner's client.
+    var todayView = TodayViewOptions()
     /// Each stage's cards in the order you put them (`board_order` on the machine), by the stage's raw value.
     var columnOrder: [String: [UUID]] = [:]
     /// Whether it can be reached, and when it was read; nil before the machine said.
@@ -769,6 +812,7 @@ struct Board: Codable, Equatable, Sendable {
         columnOrder = (try? c.decodeIfPresent([String: [UUID]].self, forKey: .columnOrder)) ?? [:]
         collapsed = Set(((try? c.decodeIfPresent([String].self, forKey: .collapsed)) ?? [BoardStage.done.rawValue]).compactMap(BoardStage.init(rawValue:)))
         opened = Set(((try? c.decodeIfPresent([String].self, forKey: .opened)) ?? []).compactMap(BoardStage.init(rawValue:)))
+        todayView = (try? c.decodeIfPresent(TodayViewOptions.self, forKey: .todayView)) ?? TodayViewOptions()
         machine = (try? c.decodeIfPresent(BoardMachineState.self, forKey: .machine)) ?? nil
     }
 

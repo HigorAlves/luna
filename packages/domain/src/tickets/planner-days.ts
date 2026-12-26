@@ -2,7 +2,8 @@
 // A day is counted as a day of the calendar, never as 24 hours, so a change of the clocks moves nothing.
 import { createHash } from "node:crypto";
 
-import type { PlanFields, PlannerSettings, RecurrenceRule } from "@hardness/contracts";
+import type { ArchiveReason, PlanFields, PlannerSettings, RecurrenceRule } from "@hardness/contracts";
+import type { DaySummary, DayTicket } from "@hardness/contracts/planner";
 
 const DAY_MS = 86_400_000;
 const utc = (day: string): number => Date.parse(`${day}T00:00:00Z`);
@@ -114,4 +115,117 @@ export function rollover(tickets: readonly RollTicket[], today: string, settings
       edge += settings.rollToTop ? -1 : 1;
       return { id: t.id, day: today, dayOrder, startMinute: null, rolledCount: t.rolledCount + 1, lastRoll: { from: t.day!, onto: today } };
     });
+}
+
+/** A planner day's window in `timeZone`: its first instant, and the next day's first instant (DST-safe, `startOfDay`). */
+export function dayWindow(timeZone: string, day: string): { from: Date; to: Date } {
+  return { from: startOfDay(timeZone, day), to: startOfDay(timeZone, addDays(day, 1)) };
+}
+
+/** What the stores say of a day, before it is summed. */
+export interface DayFacts {
+  day: string;
+  timeZone: string;
+  window: { from: Date; to: Date };
+  now: Date;
+  stamps: { plannedAt: string | null; shutDownAt: string | null } | null;
+  ended: readonly { id: string; state: "closed" | "archived"; archiveReason: ArchiveReason | null; at: Date }[];
+  created: readonly { id: string; at: Date }[];
+  /** Stage runs that overlap the window. A run with no end is still running: it counts up to `now`. */
+  runs: readonly { taskId: string; startedAt: Date; endedAt: Date | null; costUsd: number | null }[];
+  /** Focus entries whose `day` is this day. */
+  focus: readonly { taskId: string | null; seconds: number }[];
+  rolls: readonly { taskId: string; from: string; onto: string; at: Date }[];
+  /** Live tickets' titles. A ticket with no title here is left out of the summary. */
+  titles: ReadonlyMap<string, string>;
+}
+
+/** The summary of one day. Pure.
+ *  agentMs: per run, max(0, min(endedAt ?? now, to) − max(startedAt, from)). agentUsd: costUsd of the runs with from <= startedAt < to.
+ *  rolledIn: the latest roll with onto == day; rolledOut: the latest roll with from == day.
+ *  A ticket is in `tickets` when anything above is true of it: ended, created, focusSeconds > 0, agentMs > 0, agentUsd > 0, rolled in or out.
+ *  Focus with taskId null is left out. */
+export function summarizeDay(facts: DayFacts): DaySummary {
+  const { from, to } = facts.window;
+  const rows = new Map<string, DayTicket>();
+  const row = (taskId: string): DayTicket | null => {
+    const title = facts.titles.get(taskId);
+    if (title === undefined) return null;
+    let found = rows.get(taskId);
+    if (!found) {
+      found = { taskId, title, ended: null, created: false, focusSeconds: 0, agentMs: 0, agentUsd: 0, rolledIn: null, rolledOut: null };
+      rows.set(taskId, found);
+    }
+    return found;
+  };
+
+  const endedAt = new Map<string, number>();
+  for (const e of facts.ended) {
+    const r = row(e.id);
+    // A ticket can end twice in a day (closed, reopened, closed): the last end is the one that stands.
+    if (r && e.at.getTime() >= (endedAt.get(e.id) ?? -Infinity)) {
+      endedAt.set(e.id, e.at.getTime());
+      r.ended = { state: e.state, at: e.at.toISOString(), archiveReason: e.state === "archived" ? e.archiveReason : null };
+    }
+  }
+  for (const c of facts.created) {
+    const r = row(c.id);
+    if (r) r.created = true;
+  }
+  for (const f of facts.focus) {
+    if (f.taskId === null) continue;
+    const r = row(f.taskId);
+    if (r) r.focusSeconds += f.seconds;
+  }
+  for (const run of facts.runs) {
+    const r = row(run.taskId);
+    if (!r) continue;
+    r.agentMs += Math.max(0, Math.min((run.endedAt ?? facts.now).getTime(), to.getTime()) - Math.max(run.startedAt.getTime(), from.getTime()));
+    if (run.startedAt >= from && run.startedAt < to) r.agentUsd += run.costUsd ?? 0;
+  }
+  const latest = new Map<string, number>();
+  for (const roll of facts.rolls) {
+    const at = roll.at.getTime();
+    if (roll.onto === facts.day) {
+      const r = row(roll.taskId);
+      if (r && at >= (latest.get(`in|${roll.taskId}`) ?? -Infinity)) {
+        latest.set(`in|${roll.taskId}`, at);
+        r.rolledIn = { from: roll.from, at: roll.at.toISOString() };
+      }
+    }
+    if (roll.from === facts.day) {
+      const r = row(roll.taskId);
+      if (r && at >= (latest.get(`out|${roll.taskId}`) ?? -Infinity)) {
+        latest.set(`out|${roll.taskId}`, at);
+        r.rolledOut = { onto: roll.onto, at: roll.at.toISOString() };
+      }
+    }
+  }
+
+  // `row` creates a ticket on first touch, so keep only those where something above is true of them.
+  const tickets = [...rows.values()]
+    .filter((t) => t.ended !== null || t.created || t.focusSeconds > 0 || t.agentMs > 0 || t.agentUsd > 0 || t.rolledIn !== null || t.rolledOut !== null)
+    .sort((a, b) => {
+      if (a.ended && b.ended) return a.ended.at < b.ended.at ? -1 : a.ended.at > b.ended.at ? 1 : a.title.localeCompare(b.title);
+      if (a.ended) return -1;
+      if (b.ended) return 1;
+      return a.title.localeCompare(b.title);
+    });
+
+  return {
+    day: facts.day,
+    timeZone: facts.timeZone,
+    from: from.toISOString(),
+    to: to.toISOString(),
+    plannedAt: facts.stamps?.plannedAt ?? null,
+    shutDownAt: facts.stamps?.shutDownAt ?? null,
+    tickets,
+    totals: {
+      closed: tickets.filter((t) => t.ended?.state === "closed").length,
+      archived: tickets.filter((t) => t.ended?.state === "archived").length,
+      focusSeconds: tickets.reduce((n, t) => n + t.focusSeconds, 0),
+      agentMs: tickets.reduce((n, t) => n + t.agentMs, 0),
+      agentUsd: tickets.reduce((n, t) => n + t.agentUsd, 0),
+    },
+  };
 }

@@ -1,7 +1,7 @@
 // An in-memory planner store for the tests of what stands on it. Postgres is tested on its own (planner-store.test.ts).
 import { NO_PLAN, type StreamEntity } from "@hardness/contracts";
 
-import type { PlannerRow, PlannerStore, PlannerTicket } from "@hardness/application/tickets";
+import type { PlannerDayStore, PlannerRow, PlannerStore, PlannerTicket } from "@hardness/application/tickets";
 import { checkFresh, idTaken, notFound } from "@hardness/application/tickets";
 
 export class FakePlannerStore implements PlannerStore {
@@ -61,4 +61,40 @@ export class FakePlannerStore implements PlannerStore {
   };
   takenIds: PlannerStore["takenIds"] = async (ids) => new Set(ids.filter((id) => this.taken.has(id)));
   prune: PlannerStore["prune"] = async () => 0;
+}
+
+/** An in-memory `PlannerDayStore`: the tests fill its lists, and its reads keep to the window as the SQL does. */
+export class FakePlannerDayStore implements PlannerDayStore {
+  endedTickets: Awaited<ReturnType<PlannerDayStore["ended"]>> = [];
+  createdTickets: Awaited<ReturnType<PlannerDayStore["created"]>> = [];
+  stageRuns: Awaited<ReturnType<PlannerDayStore["runs"]>> = [];
+  focusRows: PlannerRow[] = [];
+  rollLog: Awaited<ReturnType<PlannerDayStore["rolls"]>> = [];
+  live = new Map<string, string>();
+  seq = 0;
+  /** Each window and query a read was given, in order. */
+  readonly asked: unknown[] = [];
+
+  ended: PlannerDayStore["ended"] = async (from, to) => {
+    this.asked.push({ ended: [from, to] });
+    return this.endedTickets.filter((t) => t.at >= from && t.at < to);
+  };
+  created: PlannerDayStore["created"] = async (from, to) => this.createdTickets.filter((t) => t.at >= from && t.at < to);
+  runs: PlannerDayStore["runs"] = async (from, to) => this.stageRuns.filter((r) => r.startedAt < to && (r.endedAt === null || r.endedAt >= from));
+  focus: PlannerDayStore["focus"] = async ({ fromDay, toDay, taskId }) => {
+    this.asked.push({ focus: { fromDay, toDay, taskId } });
+    const rows = this.focusRows.filter((r) => {
+      const day = r.value.day as string;
+      return (fromDay === undefined || day >= fromDay) && (toDay === undefined || day <= toDay) && (taskId === undefined || r.value.taskId === taskId);
+    });
+    return { rows, seq: this.seq };
+  };
+  rolls: PlannerDayStore["rolls"] = async (fromDay, toDay) => this.rollLog.filter((r) => (r.from >= fromDay && r.from <= toDay) || (r.onto >= fromDay && r.onto <= toDay));
+  titles: PlannerDayStore["titles"] = async (ids) => new Map(ids.filter((id) => this.live.has(id)).map((id) => [id, this.live.get(id)!]));
+
+  focusEntry(id: string, value: { taskId: string | null; day: string; seconds: number; at?: string; startedAt?: string | null }): PlannerRow {
+    const row: PlannerRow = { entity: "focus", id, value: { at: "2026-12-02T12:00:00Z", startedAt: null, ...value }, taskId: null, seq: ++this.seq, fieldSeq: {}, createdAt: new Date() };
+    this.focusRows.push(row);
+    return row;
+  }
 }

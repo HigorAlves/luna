@@ -259,10 +259,11 @@ struct BoardViewTests {
     @Test func controlAndOptionAreNotBoardKeysAndTodayIgnoresTheGrid() {
         #expect(BoardKeys.action(for: .character("x"), control: true) == nil && BoardKeys.action(for: .character("a"), option: true) == nil)
         #expect(BoardKeys.action(for: .left, command: true, shift: true, option: true) == nil)
-        for a: BoardKeys.Action in [.focusUp, .focusLeft, .advance, .toggleDone, .delete, .priority(.high), .quickAdd, .open] {
+        for a: BoardKeys.Action in [.focusUp, .advance, .toggleDone, .delete, .priority(.high), .quickAdd, .open] {
             #expect(!BoardKeys.worksInToday(a), "\(a) would act on cards Today hides")
         }
         for a: BoardKeys.Action in [.newTask, .todayMode, .search, .close] { #expect(BoardKeys.worksInToday(a)) }
+        #expect(BoardKeys.worksInToday(.focusLeft) && BoardKeys.worksInToday(.focusRight) && BoardKeys.worksInToday(.moveToToday))
         #expect(!BoardKeys.legend.contains { $0.keys.contains("⌘") } && BoardKeys.legend.contains { $0.keys == "A" }, "every listed key is one the machine lets act")
     }
 

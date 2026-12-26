@@ -68,3 +68,15 @@ describe("the board's bodies", () => {
     expect(SetBudgetInput.parse({ limitUsd: null })).toEqual({ limitUsd: null });
   });
 });
+
+describe("a focus entry", () => {
+  const focus = PLANNER_FIELDS.focus;
+  const entry = { day: "2026-12-01", seconds: 1500, at: "2026-12-01T10:25:00.000Z" };
+  it("has no start when it was written before there was one", () => {
+    expect(focus.parse(entry)).toMatchObject({ taskId: null, startedAt: null });
+  });
+  it("takes a start with a zone, and no other", () => {
+    expect(focus.safeParse({ ...entry, startedAt: "2026-12-01T10:00:00-03:00" }).success).toBe(true);
+    for (const startedAt of ["10:00", "2026-12-01", "now"]) expect(focus.safeParse({ ...entry, startedAt }).success, startedAt).toBe(false);
+  });
+});

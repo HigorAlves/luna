@@ -138,3 +138,44 @@ enum PlanSuggestions {
         }
     }
 }
+
+extension DayPlanner {
+    /// The banner (the study's `tray()`): "Times for 2 tasks and a 45m focus block." then
+    /// "Everything fits before 18:00." or "REL-9 doesn't fit before 18:00." / "REL-9 and ORB-9 don't fit before 18:00.".
+    struct Banner: Equatable, Sendable { let lead: String; let fits: String; let allFit: Bool }
+
+    nonisolated static func banner(_ p: Proposal, names: [UUID: String], dayEnd: Int) -> Banner {
+        var parts: [String] = []
+        if !p.blocks.isEmpty { parts.append("\(p.blocks.count) task\(p.blocks.count == 1 ? "" : "s")") }
+        if p.focus.count == 1 {
+            parts.append("a \(BoardLogic.duration(minutes: p.focusMinutes)) focus block")
+        } else if p.focus.count > 1 {
+            parts.append("\(p.focus.count) focus blocks of \(BoardLogic.duration(minutes: p.focusMinutes))")
+        }
+        let lead = parts.isEmpty ? "No times to suggest." : "Times for \(parts.joined(separator: " and "))."
+        let end = TodayPlan.clock(dayEnd)
+        guard !p.leftOver.isEmpty else { return Banner(lead: lead, fits: "Everything fits before \(end).", allFit: true) }
+        // A task whose name is unknown still counts, so the banner never hides one.
+        let who = p.leftOver.map { names[$0] ?? "A task" }
+        let list = who.count == 1 ? who[0] : who.dropLast().joined(separator: ", ") + " and " + who[who.count - 1]
+        return Banner(lead: lead, fits: "\(list) \(who.count == 1 ? "doesn't" : "don't") fit before \(end).", allFit: false)
+    }
+
+    /// One suggestion kept or discarded on its own: the proposal without it. Nil when nothing is left.
+    nonisolated static func removing(_ taskId: UUID, from p: Proposal) -> Proposal? {
+        var q = p
+        q.blocks.removeAll { $0.taskId == taskId }
+        return q.blocks.isEmpty && q.focus.isEmpty ? nil : q
+    }
+
+    nonisolated static func removingFocus(at start: Int, from p: Proposal) -> Proposal? {
+        var q = p
+        q.focus.removeAll { $0.start == start }
+        return q.blocks.isEmpty && q.focus.isEmpty ? nil : q
+    }
+
+    /// "✦ 14:00": a card's suggested start, for its chip.
+    nonisolated static func suggestedStart(_ taskId: UUID, in p: Proposal?) -> Int? {
+        p?.blocks.first { $0.taskId == taskId }?.start
+    }
+}
