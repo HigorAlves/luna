@@ -97,6 +97,12 @@ const line = (value: unknown, max = 200): string | undefined => {
   const text = str(value)?.replace(/\s+/g, " ").trim();
   return text === undefined ? undefined : text.length > max ? `${text.slice(0, max - 1)}…` : text;
 };
+/** A machine note as a person reads it: a review bot's HTML and bold marks quoted in it are dropped, and it opens with a capital. */
+const noteText = (value: unknown): string | undefined => {
+  const plain = str(value)?.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ").replace(/\*\*/g, "");
+  const text = line(plain);
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : undefined;
+};
 const humanize = (kind: string): string => {
   const words = kind.replace(/[._]/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -364,6 +370,7 @@ function entriesOf(input: TimelineInput, events: readonly EventRow[]): Array<Tim
     out.push({ id: `e${event.id}`, at: event.at.toISOString(), tone: "normal", ...entry, key: [event.at.getTime(), Number(event.id), `e${event.id}`] });
 
   let wroteTriage = false;
+  let lastNote: string | undefined;
   for (const event of events) {
     const p = event.payload;
     const stage = str(p.stage) as TaskState | undefined;
@@ -487,6 +494,36 @@ function entriesOf(input: TimelineInput, events: readonly EventRow[]): Array<Tim
         break;
       case "transition":
         add(event, transitionEntry(input, event));
+        break;
+      case "stage.note": {
+        // The ship watch writes the same waiting note at each poll: one is enough.
+        const text = noteText(p.note);
+        if (text === undefined || text === lastNote) break;
+        lastNote = text;
+        if (/^waiting\b/i.test(text)) add(event, { actor: SYSTEM, kind: "other", text, tone: "waiting" });
+        else add(event, { actor: ranBy(run?.engine), kind: "phase", text });
+        break;
+      }
+      case "stage.step": {
+        const label = line(p.label);
+        if (label) add(event, { actor: ranBy(run?.engine), kind: "phase", text: typeof p.n === "number" && typeof p.of === "number" ? `Step ${p.n} of ${p.of}: ${label}` : label });
+        break;
+      }
+      case "sandbox.egress_blocked": {
+        const count = typeof p.count === "number" && p.count > 1 ? p.count : 1;
+        const host = [line(p.host, 80), typeof p.port === "number" ? String(p.port) : undefined].filter(Boolean).join(":");
+        add(event, { actor: SYSTEM, kind: "other", text: `Blocked ${count === 1 ? "a network call" : `${count} network calls`}${host ? ` to ${host}` : ""}` });
+        break;
+      }
+      case "ship.ready":
+        add(event, { actor: SYSTEM, kind: "other", text: "The pull request is ready to merge" });
+        break;
+      // The machine's own records: the notes and the runs above already say what they mean to a person.
+      case "decision.truth":
+      case "ship.event":
+      case "stage.activity":
+      case "ship.approval_needed":
+      case "stage.ship_waiting":
         break;
       default:
         add(event, { actor: SYSTEM, kind: "other", text: humanize(event.kind) });

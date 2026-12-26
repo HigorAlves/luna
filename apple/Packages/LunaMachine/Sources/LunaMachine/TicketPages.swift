@@ -116,8 +116,10 @@ public struct PlanPage: Equatable, Sendable {
     /// The people's comments added since this plan was written: information only.
     public let commentsSince: Int
 
-    public init?(_ ticket: MachineTicket, _ detail: TicketDetail?) {
-        let approval = detail?.latest("awaiting_approval")
+    /// `version` picks an earlier plan (1 is the first plan gate); nil is the newest.
+    public init?(_ ticket: MachineTicket, _ detail: TicketDetail?, version: Int? = nil) {
+        let plans = Self.versions(detail)
+        let approval = version.flatMap { plans.indices.contains($0 - 1) ? plans[$0 - 1] : nil } ?? detail?.latest("awaiting_approval")
         guard let asked = approval?.requested ?? (ticket.atPlanGate ? ticket.card.requested : nil) else { return nil }
         isOpen = approval.map { $0.decision == nil } ?? ticket.atPlanGate
         brief = asked["brief"]?.text
@@ -188,6 +190,9 @@ public struct PlanPage: Equatable, Sendable {
             && (a.codeMap, a.mapNote, a.groups, a.riskScores, a.lane, a.council) == (b.codeMap, b.mapNote, b.groups, b.riskScores, b.lane, b.council)
             && (a.scenarios, a.historyEntries) == (b.scenarios, b.historyEntries)
     }
+
+    /// Every plan gate, oldest first: each re-plan is a new version.
+    public static func versions(_ detail: TicketDetail?) -> [TicketApproval] { detail?.approvals.filter { $0.kind == "awaiting_approval" } ?? [] }
 
     /// Whether the plan or its test check holds cases: the Tests tab's rule, before any verdict exists.
     public static func hasCases(_ detail: TicketDetail?) -> Bool {

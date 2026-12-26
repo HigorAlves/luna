@@ -169,6 +169,29 @@ public struct TicketCard: Decodable, Equatable, Sendable {
 
     public struct Part: Decodable, Equatable, Sendable { public let n: Int; public let of: Int }
 
+    /// The ticket this one is stacked on.
+    public struct Base: Decodable, Equatable, Sendable {
+        /// The parent ticket's id.
+        public let card: String
+        public let branch: String?
+        /// Put there while its PR was open: its branch is still to be rebased onto the parent.
+        public let pending: Bool
+
+        public init(card: String, branch: String?, pending: Bool) {
+            self.card = card
+            self.branch = branch
+            self.pending = pending
+        }
+
+        enum CodingKeys: String, CodingKey { case card, branch, pending }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            card = try c.decode(String.self, forKey: .card)
+            branch = c.lenient(.branch)
+            pending = c.lenient(.pending) ?? false
+        }
+    }
+
     public let branch: String?
     public let resumeTo: String?
     public let archiveReason: String?
@@ -207,10 +230,12 @@ public struct TicketCard: Decodable, Equatable, Sendable {
     /// The tickets it waits for.
     public let dependsOn: [String]
     public let worktree: Bool
+    /// The ticket it is stacked on; nil when it is not stacked.
+    public let base: Base?
 
     enum CodingKeys: String, CodingKey {
         case branch, resumeTo, archiveReason, workedMs, completedAt, diff, tests, retries, lastRun, jira, sla, stages, record, evidence, gate
-        case actualSeconds, rolledCount, lastRoll, source, owners, followers, demand, mergedInto, merged, related, dedup, splitFrom, splitInto, splitPart, links, dependsOn
+        case actualSeconds, rolledCount, lastRoll, source, owners, followers, demand, mergedInto, merged, related, dedup, splitFrom, splitInto, splitPart, links, dependsOn, base
         case worktreePath
     }
     private struct Gate: Decodable { let requested: WireValue? }
@@ -249,6 +274,7 @@ public struct TicketCard: Decodable, Equatable, Sendable {
         splitPart = c.lenient(.splitPart)
         links = c.lenient(.links) ?? [:]
         dependsOn = c.list(.dependsOn)
+        base = c.lenient(.base)
         // Only whether there is one: no path of another host is kept.
         worktree = c.lenient(String.self, .worktreePath) != nil
     }

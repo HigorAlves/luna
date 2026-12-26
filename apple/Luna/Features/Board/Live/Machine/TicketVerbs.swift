@@ -250,14 +250,9 @@ final class TicketVerbs {
         }
     }
 
-    static let archiveReasons: [(id: String, title: String)] = [
-        ("duplicate", "Duplicate of another ticket"), ("rejected", "Decided against"), ("not_for_agent", "Not for an agent"), ("no_answer", "Nobody answered in time"),
-        ("sla_expired", "Waited too long"), ("pr_closed", "Its pull request was closed"),
-    ]
-
     private func archive(_ target: TicketTarget, _ still: @escaping Still) -> KeyPrompt {
         KeyPrompt(target, question: "Archive \(target.name) because", verb: "Archive", accepts: .yOrReturn,
-                  body: .pick(.init(options: Self.archiveReasons.map { .init(id: $0.id, title: $0.title) })), stillValid: still) { [weak self] t, reply in
+                  body: .pick(.init(options: TicketWords.archiveReasons.map { .init(id: $0.id, title: $0.title) })), stillValid: still) { [weak self] t, reply in
             guard case .pick(let reason) = reply else { return }
             self?.send { try await $0.archive(ticket: t.id, reason: reason) }
         }

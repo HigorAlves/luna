@@ -7,11 +7,12 @@ import BuddyEngine
 struct TicketBlock<Content: View>: View {
     let title: String
     var count: String? = nil
+    var info: String? = nil
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TaskHeading(title: title, count: count)
+            TaskHeading(title: title, count: count, info: info)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,7 +25,52 @@ struct TicketText: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         MarkdownView(text: text, baseSize: 12.5, tint: .primary, lineSpacing: 2.5, codeFill: Color.primary.opacity(0.05))
+            .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One line of words with inline Markdown (code as a chip, bold): for the plain spots that are not a whole document.
+struct TicketInline: View {
+    let text: String
+    var size: CGFloat = 12.5
+    var weight: Font.Weight = .regular
+    init(_ text: String, size: CGFloat = 12.5, weight: Font.Weight = .regular) {
+        self.text = text
+        self.size = size
+        self.weight = weight
+    }
+    var body: some View {
+        Text(MarkdownView.chips(MarkdownParser.inline(text), size: size, tint: .primary))
+            .font(.system(size: size, weight: weight)).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The few lines of a long Markdown text, without its block marks: a card's body, a folded review, a quote.
+struct TicketPreview: View {
+    let text: String
+    var size: CGFloat = 12.5
+    init(_ text: String, size: CGFloat = 12.5) { self.text = text; self.size = size }
+    var body: Text {
+        Text(MarkdownView.chips(MarkdownPreview.plain(text), size: size, tint: .primary)).font(.system(size: size))
+    }
+}
+
+/// Lines as a list with real bullets, each with inline Markdown.
+struct TicketBullets: View {
+    let lines: [String]
+    var size: CGFloat = 12.5
+    init(_ lines: [String], size: CGFloat = 12.5) { self.lines = lines; self.size = size }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + size * 0.24 }
+                    TicketInline(line, size: size)
+                }
+            }
+        }
     }
 }
 
@@ -129,7 +175,7 @@ struct TicketQuestionView: View {
             if !page.missing.isEmpty {
                 TicketBlock(title: "It still needs") {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(page.missing, id: \.self) { Text("· \($0.sentence)").font(.system(size: 12.5)) }
+                        TicketBullets(page.missing.map(\.sentence))
                         Text("Give it with :context").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                 }
@@ -151,7 +197,7 @@ struct TicketQuestionView: View {
                     VStack(spacing: 0) { ForEach(Array(page.changes.enumerated()), id: \.offset) { _, c in TicketRow(title: c.pack, detail: c.why, end: c.what) { EmptyView() } } }
                 }
             }
-            if !page.rules.isEmpty { TicketBlock(title: "Rules it would keep", count: "\(page.rules.count)") { VStack(alignment: .leading, spacing: 4) { ForEach(page.rules, id: \.self) { Text("· \($0)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) } } } }
+            if !page.rules.isEmpty { TicketBlock(title: "Rules it would keep", count: "\(page.rules.count)") { TicketBullets(page.rules) } }
             if let config = page.config { TicketBlock(title: "Proposed luna.yaml") { TicketOutput(lines: config.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)) } }
             if let base = page.baseImage {
                 HStack(spacing: 8) {
@@ -167,9 +213,11 @@ struct TicketQuestionView: View {
 
 struct TicketStoppedView: View {
     let page: StoppedPage
+    /// Off where the gate card already says the head and the sentence.
+    var card = true
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
+            if card { VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12.5)).foregroundStyle(InspectorInk.removed)
                     Text(page.head).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
@@ -179,7 +227,7 @@ struct TicketStoppedView: View {
                 if let at = page.resumesAt { Text("Goes on at \(at)").font(.system(size: 11.5)).foregroundStyle(.secondary) }
                 if page.auto { Text(page.held ? "On hold: it waits for you" : "The Harness answers it by itself unless you hold it").font(.system(size: 11.5)).foregroundStyle(.secondary) }
             }
-            .inspectorCard(padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+            .inspectorCard(padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)) }
             if let summary = page.summary { TicketText(summary) }
             ForEach(page.questions) { q in TicketRow(title: q.text, detail: q.recommended) { Image(systemName: "questionmark.circle").font(.system(size: 12)).foregroundStyle(InspectorInk.question) } }
             if !page.output.isEmpty { TicketBlock(title: "Output") { TicketOutput(lines: page.output, earlier: page.earlier) } }
@@ -193,9 +241,11 @@ struct TicketResultView: View {
     let canEditReview: Bool
     let onDismiss: (ResultPage.Finding) -> Void
     let canDismiss: Bool
+    /// The Pull request tab already says the release question and the checklist, short.
+    var inline = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let question = page.releaseQuestion {
+            if !inline, let question = page.releaseQuestion {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         if page.isHighRisk { Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(InspectorInk.approval) }
@@ -206,7 +256,7 @@ struct TicketResultView: View {
                 .inspectorCard()
             }
             if let review = page.review { TicketReviewDraft(review: review, workspace: workspace, canEdit: canEditReview) }
-            if !page.checklist.isEmpty {
+            if !inline, !page.checklist.isEmpty {
                 TicketBlock(title: "Ship checklist", count: "\(page.checklist.count { $0.ok }) of \(page.checklist.count)") {
                     VStack(spacing: 0) { ForEach(page.checklist, id: \.id) { item in TicketRow(title: TicketWords.checklist(item.id), end: item.detail) { TicketMark(ok: item.ok) } } }
                 }
@@ -215,15 +265,15 @@ struct TicketResultView: View {
                 TicketBlock(title: "Summary") {
                     VStack(alignment: .leading, spacing: 6) {
                         TicketText(what)
-                        if let why = page.why { HStack(alignment: .firstTextBaseline, spacing: 8) { Text("Why").font(.system(size: 11.5)).foregroundStyle(.secondary); Text(why).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) } }
+                        if let why = page.why { HStack(alignment: .firstTextBaseline, spacing: 8) { Text("Why").font(.system(size: 11.5)).foregroundStyle(.secondary); TicketInline(why) } }
                     }
                 }
             }
             if !page.findings.isEmpty {
-                TicketBlock(title: "Findings", count: "\(page.findings.count) open") { VStack(alignment: .leading, spacing: 8) { ForEach(page.findings) { finding($0) } } }
+                TicketBlock(title: "Findings", count: "\(page.findings.count) open", info: ResultPage.findingsInfo) { VStack(alignment: .leading, spacing: 8) { ForEach(page.findings) { finding($0) } } }
             }
             if !page.settled.isEmpty {
-                TicketBlock(title: "Settled") { VStack(spacing: 0) { ForEach(Array(page.settled.enumerated()), id: \.offset) { _, s in TicketRow(title: s.title, end: s.how) { TicketMark(ok: true) } } } }
+                TicketBlock(title: "Settled", info: ResultPage.settledInfo) { VStack(spacing: 0) { ForEach(Array(page.settled.enumerated()), id: \.offset) { _, s in TicketRow(title: s.title, end: s.how) { TicketMark(ok: true) } } } }
             }
         }
     }
@@ -233,12 +283,12 @@ struct TicketResultView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 InspectorPill(text: ResultPage.label(f.level).uppercased(), fill: (f.level == "blocker" ? InspectorInk.removed : f.level == "nit" ? Color.secondary : InspectorInk.approval).opacity(0.14),
                               ink: f.level == "blocker" ? InspectorInk.removed : f.level == "nit" ? .secondary : InspectorInk.approval)
-                Text(f.title).font(.system(size: 12.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                TicketInline(f.title, weight: .medium)
                 if f.unsure { Text("unsure").font(.system(size: 11)).foregroundStyle(.secondary) }
                 Spacer(minLength: 8)
                 Button("Dismiss…") { onDismiss(f) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11)).disabled(!canDismiss || f.id.hasPrefix(f.level + "-"))
             }
-            if let body = f.body { Text(body).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let body = f.body { TicketInline(body, size: 12).foregroundStyle(.secondary) }
             HStack(spacing: 8) {
                 if let place = f.place { Text(place).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
                 if let c = f.criterion { Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
@@ -250,28 +300,11 @@ struct TicketResultView: View {
 
 // MARK: - Runs, Diff, Evidence, Design, PR, Activity, Engines, Overview
 
-struct TicketRunsView: View {
-    let runs: [TicketRun]
-    let row: Int
-    let onPick: (Int) -> Void
-    var body: some View {
-        if runs.isEmpty { TicketNote("Nothing ran yet.") } else {
-            TicketBlock(title: "Runs", count: "\(runs.count)") {
-                VStack(spacing: 0) {
-                    ForEach(Array(runs.enumerated()), id: \.element.id) { i, run in
-                        Button { onPick(i) } label: {
-                            TicketRow(title: TicketWords.state(run.stage).sentence + (run.attempt > 1 ? " #\(run.attempt)" : ""),
-                                      detail: [run.engine, run.outcome.map { $0.replacingOccurrences(of: "_", with: " ") }, run.turns.map { "\($0) turns" }].compactMap { $0 }.joined(separator: " · "),
-                                      end: [run.costUsd.map { "$" + String(format: "%.2f", $0) }, TicketWhen.took(run.startedAt, run.endedAt)].compactMap { $0 }.joined(separator: " · "), on: i == row) {
-                                if run.status == "running" { Circle().fill(Color(hex: BotState.working.hex)).frame(width: 7, height: 7) } else { TicketMark(ok: run.status == "passed" ? true : run.status == "failed" ? false : nil) }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
+extension ResultPage {
+    /// The hover words of the Findings heading: what a finding is and what "open" means.
+    static let findingsInfo = "Problems that Verify's code review found in this change. Each finding has a severity (Blocker, Fix or Nit), a file and line, and the criterion that it affects. Open means that no one fixed, kept, dismissed or waived it yet."
+    /// The hover words of the Settled heading: each way a finding ends (the contract's `resolution.status`).
+    static let settledInfo = "Findings that have an end. Fixed: a later commit corrected it. Kept: the author kept the code as it is. Dismissed: a person said that it is not a problem. Waived: a person accepted it for this change. The name after \"by\" is who settled it."
 }
 
 struct TicketDiffView: View {
@@ -319,56 +352,6 @@ struct TicketDiffView: View {
     }
 }
 
-struct TicketEvidenceView: View {
-    let evidence: TicketEvidence?
-    let artifacts: [TicketArtifact]
-    let row: Int
-    let canRate: Bool
-    let onRate: (Bool) -> Void
-    let onOpen: (TicketArtifact) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let e = evidence {
-                TicketBlock(title: "Evidence", count: [e.revision.map { "pack \($0)" }, e.published ? "published" : nil].compactMap { $0 }.joined(separator: " · ")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TicketText(e.summary)
-                        if let note = e.note { TicketNote(note) }
-                        if !e.scenarios.isEmpty { VStack(spacing: 0) { ForEach(Array(e.scenarios.enumerated()), id: \.offset) { _, s in TicketRow(title: s.text, end: s.test) { TicketMark(ok: s.result == "pass" ? true : s.result == "fail" ? false : nil) } } } }
-                        if let how = e.howToVerify { InspectorFactRow(label: "How to check") { Text(how).fixedSize(horizontal: false, vertical: true) } }
-                        if let risk = e.risk, risk != "none" { InspectorFactRow(label: "Risk") { Text(risk.sentence) } }
-                        if !e.outOfMap.isEmpty { InspectorFactRow(label: "Outside the plan") { Text(e.outOfMap.joined(separator: ", ")).foregroundStyle(InspectorInk.approval).fixedSize(horizontal: false, vertical: true) } }
-                        HStack(spacing: 6) {
-                            Text("Was it useful?").font(.system(size: 12)).foregroundStyle(.secondary)
-                            Button { onRate(true) } label: { HStack(spacing: 5) { Text("Yes"); InspectorKeycap(keys: "y") } }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)).disabled(!canRate)
-                            Button { onRate(false) } label: { HStack(spacing: 5) { Text("No…"); InspectorKeycap(keys: "n") } }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 24)).disabled(!canRate)
-                        }
-                    }
-                }
-            }
-            if !artifacts.isEmpty {
-                TicketBlock(title: "Files", count: "\(artifacts.count)") {
-                    VStack(spacing: 0) {
-                        ForEach(Array(artifacts.enumerated()), id: \.element.id) { i, a in
-                            Button { onOpen(a) } label: { TicketRow(title: a.label.isEmpty ? a.name ?? a.kind : a.label, detail: a.name, end: a.kind, on: i == row) { Image(systemName: Self.symbol(a.kind)).font(.system(size: 11.5)).foregroundStyle(.secondary) } }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            if evidence == nil, artifacts.isEmpty { TicketNote("No evidence yet: Verify makes it.") }
-        }
-    }
-
-    nonisolated static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "screenshot", "cover": "photo"
-        case "video": "play.rectangle"
-        case "har": "network"
-        default: "doc.text"
-        }
-    }
-}
-
 struct TicketDesignView: View {
     let page: DesignPage
     let row: Int
@@ -409,6 +392,7 @@ enum TicketWhen {
     static func ago(_ iso: String, now: Date = Date()) -> String { MachineBoardMap.date(iso).map { BoardLogic.ago($0, now: now) } ?? "" }
     static func took(_ from: String?, _ to: String?, now: Date = Date()) -> String? {
         guard let start = MachineBoardMap.date(from) else { return nil }
-        return Inbox.span((MachineBoardMap.date(to) ?? now).timeIntervalSince(start))
+        let seconds = (MachineBoardMap.date(to) ?? now).timeIntervalSince(start)
+        return seconds < 60 ? "<1m" : Inbox.span(seconds)
     }
 }

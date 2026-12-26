@@ -97,15 +97,6 @@ struct TaskScreenTests {
         #expect(TaskTestsView.score(withMin) == "71.5 against the 60 it needs" && TaskTestsView.score(withoutMin) == "80")
     }
 
-    @Test func theEnginesSayWhatWasGivenWhatRanAndWhatItCost() throws {
-        let uses = try detail("ATL-3").engines
-        let build = try #require(uses.last)
-        #expect(TaskEnginesView.detail(build) == "Picked on this ticket: claude:opus, the default is claude:sonnet · Ran on Opus 5.5 · High")
-        #expect(TaskEnginesView.end(build) == "1 run · 96 turns · $5.20")
-        let idle = try JSONDecoder().decode(TaskEngineUse.self, from: Data(#"{"pack":"x","stage":"Plan","runs":0}"#.utf8))
-        #expect(TaskEnginesView.end(idle) == "not run")
-    }
-
     @Test func theLivePullRequestSaysEachFactItReadAndOnlyThose() throws {
         let pr = try JSONDecoder().decode(TaskPr.self, from: Data(#"{"repo":"a/b","number":1,"url":"u","state":"open","headRef":"h","baseRef":"main","checks":{"state":"failing","passed":11,"total":12,"failed":["unit"]},"reviewDecision":"changes_requested","mergeable":"conflicting","unresolvedThreads":2,"autoMerge":false,"fixRounds":1}"#.utf8))
         let facts = Dictionary(uniqueKeysWithValues: TaskPRView.facts(pr))
@@ -115,47 +106,34 @@ struct TaskScreenTests {
         #expect(TaskPRView.facts(local).isEmpty && TaskPRView.state(.merged, draft: false) == "Merged" && TaskPRView.state(.open, draft: true) == "Draft")
     }
 
-    @Test func theStageBlockNamesWhoMovedItAndTheStripKeepsTheCardsPhaseAndSpend() {
-        #expect(TaskStageBlock.by(.init(kind: .person, name: "you")) == "by you" && TaskStageBlock.by(.init(kind: .system, name: "")) == "by the Harness")
-        #expect(TaskRunStripLine.rest(.init(lead: "Claude Code is working", rest: "phase 3 of 5, implement", line: "Building · 18m · $1.42 of $5")) == "phase 3 of 5 · $1.42 of $5")
-        #expect(TaskRunStripLine.rest(.init(lead: "Codex is working", rest: nil, line: "Writing the test")) == "")
-    }
-
     // MARK: Reads
 
-    private func rig(journey: Bool) async throws -> (MachineBoardRig, TicketWorkspace) {
-        let rig = MachineBoardRig()
+    private func rig(reads: TicketWorkspace.Reads, changes: [String: WireValue] = [:]) async throws -> (MachineBoardRig, TicketWorkspace) {
+        let wire = TicketJSON.wire(changes)
+        let rig = MachineBoardRig(tickets: [wire])
         try await rig.live()
-        let wire = TicketJSON.wire()
         rig.machine.answer("GET \(rig.path)", 200, TicketJSON.text(["task": wire, "stageRuns": [], "approvals": [], "artifacts": [], "events": [], "pr": ["repo": "acme/app", "number": 7, "url": "https://github.com/acme/app/pull/7", "state": "open"]]))
         rig.machine.answer("GET /packs", 200, "[]")
         rig.machine.answer("GET /engines", 200, "[]")
         rig.machine.answer("GET \(rig.path)/timeline", 200, #"{"since":"2026-12-01T10:00:00.000Z","totals":{"agentsMs":1,"onYouMs":2,"waitingForStartMs":3,"notTriagedMs":4,"wallMs":10},"stages":[],"next":null,"movesBack":0,"nextCursor":null}"#)
         rig.machine.answer("GET \(rig.path)/pr", 200, #"{"pr":null,"at":null,"problems":[]}"#)
         let store = rig.store
-        return (rig, TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }), drawsJourney: journey))
+        return (rig, TicketWorkspace(id: TicketJSON.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }), reads: reads))
     }
 
-    @Test func theTimelineAndThePullRequestAreReadWhenTheirTabsOpenNeverBeforeAndNeverByATimer() async throws {
-        let (rig, workspace) = try await rig(journey: false)
-        #expect(workspace.timelineMode == .stages, "the inspector folds the journey to stages")
+    @Test func thePullRequestIsReadWhenItsTabOpensNeverBeforeAndNeverByATimer() async throws {
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: false))
         workspace.load()
-        await eventually("read") { workspace.detail != nil }
-        // Detail is what opens: nothing of the journey is read until Activity is; the Timeline's own view and the pull request wait for their tabs.
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 0 && rig.machine.count("GET \(rig.path)/pr") == 0)
-        workspace.pick(.activity)
-        await eventually("activity") { workspace.everything != nil }
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 1)
-        workspace.pick(.timeline)
-        await eventually("timeline") { workspace.timeline != nil && rig.machine.count("GET \(rig.path)/timeline") == 2 }
+        await eventually("read") { workspace.detail != nil && workspace.everything != nil }
+        #expect(rig.machine.count("GET \(rig.path)/pr") == 0, "the pull request waits for its tab")
         workspace.pick(.pr)
         await eventually("pr") { workspace.pr != nil }
         try await Task.sleep(for: .milliseconds(50))
-        #expect(rig.machine.count("GET \(rig.path)/timeline") == 2 && rig.machine.count("GET \(rig.path)/pr") == 1)
+        #expect(rig.machine.count("GET \(rig.path)/timeline") == 1 && rig.machine.count("GET \(rig.path)/pr") == 1)
     }
 
     @Test func thePageReadsTheWholeJourneyOnceWithTheTicketAndFoldingItToStagesReadsNothing() async throws {
-        let (page, wide) = try await rig(journey: true)
+        let (page, wide) = try await rig(reads: .page)
         wide.load()
         await eventually("journey") { wide.everything != nil }
         #expect(wide.timelineMode == .everything, "the page shows everything")
@@ -165,8 +143,28 @@ struct TaskScreenTests {
         #expect(page.machine.count("GET \(page.path)/timeline") == 1 && wide.journey != nil && wide.timeline != nil)
     }
 
+    @Test func aGlanceReadsTheDetailAndOneJourneyAndNothingElse() async throws {
+        let (rig, workspace) = try await rig(reads: .glance, changes: ["branch": "luna/14-resume", "splitInto": ["0f8c1d1e-0000-4000-8000-000000000099"]])
+        workspace.load()
+        await eventually("read") { workspace.detail != nil && workspace.everything != nil }
+        workspace.pick(.pr)
+        workspace.load()
+        try await Task.sleep(for: .milliseconds(80))
+        let asked = rig.machine.requests
+        #expect(asked.filter { $0 == "GET \(rig.path)" }.count == 1 && asked.filter { $0 == "GET \(rig.path)/timeline" }.count == 1)
+        #expect(!asked.contains { $0.hasPrefix("GET \(rig.path)/diff") || $0 == "GET /packs" || $0 == "GET /engines" || $0 == "GET \(rig.path)/pr" || $0.contains("000000000099") }, "\(asked)")
+    }
+
+    @Test func aPageAlsoReadsTheDiffAndThePacksAndThePartsPullRequests() async throws {
+        let (rig, workspace) = try await rig(reads: .page, changes: ["branch": "luna/14-resume", "splitInto": ["0f8c1d1e-0000-4000-8000-000000000099"]])
+        workspace.load()
+        await eventually("read") { rig.machine.count("GET /engines") == 1 }
+        let asked = rig.machine.requests
+        #expect(asked.contains("GET \(rig.path)/diff") && asked.contains("GET /packs") && asked.contains { $0.contains("000000000099") }, "\(asked)")
+    }
+
     @Test func anOpenTabIsReadAgainWhenTheTicketChangesAndAClosedOneIsNot() async throws {
-        let (rig, workspace) = try await rig(journey: false)
+        let (rig, workspace) = try await rig(reads: TicketHost.reads(compact: false))
         workspace.load()
         await eventually("read") { workspace.detail != nil }
         workspace.pick(.pr)
@@ -193,12 +191,6 @@ struct TaskScreenTests {
         board.labels = [BoardLabel(name: "hooks", hue: 1, excludedFromCapacity: false)]
         #expect(NewTaskSheet.tokens("Notch keeps asking #hooks !1 =3h", board: board) == ["#hooks", "!1", "=3h"])
         #expect(NewTaskSheet.tokens("Plain title", board: board).isEmpty)
-    }
-
-    @Test func theStripTakesEachStagesSummaryOnceAndNothingWithoutOne() throws {
-        #expect(TicketPage.summaries(try JSONDecoder().decode(TaskTimeline.self, from: data("timeline-ATL-3"))).isEmpty)
-        let rich = try JSONDecoder().decode(TaskTimeline.self, from: Data(#"{"since":"2026-12-01T10:00:00.000Z","totals":{"agentsMs":0,"onYouMs":0,"waitingForStartMs":0,"notTriagedMs":0,"wallMs":0},"stages":[{"stage":"Triage","start":"2026-12-01T10:00:00.000Z","durationMs":1,"by":{"kind":"agent","name":"Claude Code"},"summary":{"actor":{"kind":"agent","name":"Claude Code"},"text":"4 criteria, 4h"}},{"stage":"Triage","start":"2026-12-01T11:00:00.000Z","durationMs":1,"by":{"kind":"agent","name":"Claude Code"},"summary":{"actor":{"kind":"agent","name":"Claude Code"},"text":"later"}}],"movesBack":0}"#.utf8))
-        #expect(TicketPage.summaries(rich) == ["Triage": "4 criteria, 4h"])
     }
 
 }

@@ -485,9 +485,8 @@ extension InboxMachine {
                 if let t = ticket, t.criteriaTotal > 0 { out.facts.append(.init(label: "Criteria", value: "\(t.criteriaDone) of \(t.criteriaTotal)")) }
                 switch item.split {
                 case .approve:
-                    let ship = state == "awaiting_ship"
                     let approval = ReviewWords.approval(ticket)
-                    out.eyebrow = ticket.map(TicketWords.postsReview) == true ? "Review to post" : ship ? "Ship decision" : state == "awaiting_design" ? "Design sign-off" : "Plan approval"
+                    out.eyebrow = ticket.map(TicketWords.approvalEyebrow) ?? "Plan approval"
                     out.status = "Waiting on you" + (waited.map { " · \($0)" } ?? "")
                     out.consequences = [.init(verb: approval.verb, text: approval.text),
                                         .init(verb: "Send back…", text: "The Harness revises it with your note, and asks again.")]

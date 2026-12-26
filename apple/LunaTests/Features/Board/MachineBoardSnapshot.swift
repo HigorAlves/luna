@@ -111,7 +111,7 @@ struct MachineBoardSnapshot {
         let store = rig.store
         try await write("ticket-unmade", width: 1180, height: 620) {
             let workspace = TicketWorkspace(id: made.id, source: rig.domain, verbs: TicketVerbs(source: rig.domain, store: { store }, approver: { nil }))
-            return TicketPage(workspace: workspace, task: store.task(made.id)!, order: [made.id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(KeyRouter())
+            return TicketStoryPage(workspace: workspace, task: store.task(made.id)!, order: [made.id], onOpenSession: { _ in }, onBack: {}, onOpen: { _ in }).environment(store).keyRoot(KeyRouter())
         }
     }
 }

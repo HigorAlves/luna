@@ -1,3 +1,4 @@
+import LunaMachine
 import Testing
 import Foundation
 import SwiftData
@@ -239,5 +240,20 @@ struct RitualMovesTests {
         #expect((moved.dayOrder ?? 0) > (store.task(other.id)?.dayOrder ?? 0))
         store.schedule(t.id, on: "2026-11-02")
         #expect(store.task(t.id)?.rolledCount == 1, "\"Rolled over\" is history: planning it elsewhere keeps it")
+    }
+
+    @Test func aTicketsPageOpensOnTheSectionAskedAndOnlyForThatTicket() {
+        let nav = BoardNavigator()
+        let a = UUID(), b = UUID()
+        nav.openPage(a, on: .pr)
+        #expect(nav.pageTask == a && nav.pageSection == .pr)
+        nav.openPage(a)
+        #expect(nav.pageSection == nil, "no section asked: the ticket's own opening")
+        nav.openPage(a, on: .runs)
+        nav.pageTask = b
+        #expect(nav.pageSection == nil, "the next ticket opens on its own section")
+        nav.openPage(b, on: .tests)
+        nav.pageTask = nil
+        #expect(nav.pageSection == nil, "back clears it")
     }
 }

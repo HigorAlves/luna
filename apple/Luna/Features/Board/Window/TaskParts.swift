@@ -4,8 +4,8 @@ import LunaMachine
 import SwiftUI
 import BuddyEngine
 
-/// What the task's inspector and its full page both say, pure: the Luna UI
-/// Study's TaskInspector and TaskDetail artboards word every field the same.
+/// What the task's glance and its full page both say, pure: the Luna UI
+/// Study's TaskDetail artboard words every field.
 enum TaskWords {
     /// "Build · 2": the stage, and how many cards it holds.
 
@@ -129,7 +129,7 @@ enum TaskWords {
     nonisolated static func dueRow(_ due: Date?) -> String { due.map { BoardLogic.dayKey($0) } ?? "none" }
 }
 
-/// A chip holding a field, that opens its editor: 24 pt in the inspector, 26 on the page.
+/// A chip holding a field, that opens its editor.
 struct TaskFieldChip<Label: View, Editor: View>: View {
     var height: CGFloat = 24
     var help = ""
@@ -157,32 +157,6 @@ struct TaskFieldChip<Label: View, Editor: View>: View {
     }
 }
 
-/// A key above its value, in the inspector's two-column grid; a click opens its editor.
-struct TaskDetailCell<Value: View, Editor: View>: View {
-    let key: String
-    @ViewBuilder let value: () -> Value
-    @ViewBuilder let editor: (_ close: @escaping () -> Void) -> Editor
-    @State private var open = false
-    @State private var hovered = false
-
-    var body: some View {
-        Button { open.toggle() } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(key).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                HStack(spacing: 6) { value() }.font(.system(size: 12.5)).lineLimit(1)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered || open ? Color.primary.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .popover(isPresented: $open, arrowEdge: .bottom) { editor { open = false } }
-        .accessibilityLabel(key)
-    }
-}
-
 /// A key beside its value, the full page's rail: 92 pt keys, rows 30 high.
 struct TaskRailRow<Value: View>: View {
     let key: String
@@ -201,12 +175,15 @@ struct TaskRailRow<Value: View>: View {
 struct TaskHeading<Trailing: View>: View {
     let title: String
     var count: String? = nil
+    /// What the section's word means, on hover of an info mark after the title.
+    var info: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.85))
             if let count { Text(count).font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary) }
+            if let info { TaskInfoMark(text: info) }
             Spacer(minLength: 0)
             trailing()
         }
@@ -214,9 +191,31 @@ struct TaskHeading<Trailing: View>: View {
     }
 }
 
+/// An info mark: its words in a popover while the pointer rests on it, or after a click. A popover, because a `.help` tooltip
+/// on the ticket page's headings never showed.
+struct TaskInfoMark: View {
+    let text: String
+    @State private var shown = false
+
+    var body: some View {
+        Image(systemName: "info.circle").font(.system(size: 11))
+            .foregroundStyle(shown ? HierarchicalShapeStyle.secondary : .tertiary)
+            .padding(3).contentShape(.rect)
+            .onHover { shown = $0 }
+            .onTapGesture { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 300, alignment: .leading).padding(12)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
 extension TaskHeading where Trailing == EmptyView {
-    init(title: String, count: String? = nil) {
-        self.init(title: title, count: count) { EmptyView() }
+    init(title: String, count: String? = nil, info: String? = nil) {
+        self.init(title: title, count: count, info: info) { EmptyView() }
     }
 }
 
@@ -300,7 +299,7 @@ struct CommentRow: View {
     }
 }
 
-/// A ticket's pickers, the same in the inspector and the page.
+/// A ticket's pickers, the same in the glance and the page.
 struct TaskPickers {
     let taskId: UUID
     let store: BoardStore

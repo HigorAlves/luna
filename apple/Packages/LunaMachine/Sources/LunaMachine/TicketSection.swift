@@ -105,6 +105,17 @@ public enum TicketWords {
         ticket.route == "review" && ticket.state == "awaiting_ship" && ticket.gate?.review != nil
     }
 
+    /// What an approval gate is called: "Review to post", "Ship decision", "Design sign-off", else "Plan approval".
+    public static func approvalEyebrow(_ ticket: MachineTicket) -> String {
+        postsReview(ticket) ? "Review to post" : ticket.state == "awaiting_ship" ? "Ship decision" : ticket.state == "awaiting_design" ? "Design sign-off" : "Plan approval"
+    }
+
+    /// The reasons a ticket may be archived with, as a person reads them.
+    public static let archiveReasons: [(id: String, title: String)] = [
+        ("duplicate", "Duplicate of another ticket"), ("rejected", "Decided against"), ("not_for_agent", "Not for an agent"), ("no_answer", "Nobody answered in time"),
+        ("sla_expired", "Waited too long"), ("pr_closed", "Its pull request was closed"),
+    ]
+
     /// What the open gate asks; nil when none waits on you.
     public static func question(_ ticket: MachineTicket, _ detail: TicketDetail? = nil) -> String? {
         if ["awaiting_ship", "reviewing_memory"].contains(ticket.state), !ticket.waitingOnYou { return nil }

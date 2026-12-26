@@ -69,8 +69,8 @@ describe("GET /tasks/:id/timeline", () => {
 
   it("holds an entry for every event of the task, not the last 50, whatever its kind", async () => {
     const id = await journey();
-    // More events than the detail's window.
-    for (let i = 0; i < 60; i++) await db.query("insert into events (task_id, kind, payload) values ($1, $2, '{}')", [id, i === 0 ? "weird.kind" : "stage.note"]);
+    // More events than the detail's window. (A machine note with no text, or the same note again, has no entry of its own: the domain's tests hold that.)
+    for (let i = 0; i < 60; i++) await db.query("insert into events (task_id, kind, payload) values ($1, $2, '{}')", [id, i === 0 ? "weird.kind" : "build.filler"]);
     const all = (await w.pipeline.events(id)).length;
     expect(all).toBeGreaterThan(60);
     const { body } = await timeline(id, "?view=everything&limit=200");

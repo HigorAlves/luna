@@ -76,7 +76,10 @@ struct TicketSuggestionCard: View {
         .background(Color.primary.opacity(0.05), in: Capsule())
     }
 
-    private func take(estimate: Bool, labels: Bool) {
+    private func take(estimate: Bool, labels: Bool) { Self.take(ticket, verbs: verbs, estimate: estimate, labels: labels) }
+
+    /// Takes the suggested hours, the labels, or both: the person's own from then on.
+    static func take(_ ticket: MachineTicket, verbs: TicketVerbs, estimate: Bool, labels: Bool) {
         guard let seq = ticket.seq else { return }
         verbs.send { try await $0.acceptSuggestion(ticket: ticket.id, estimateMinutes: estimate, labels: labels, seq: seq) }
     }

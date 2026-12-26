@@ -72,7 +72,7 @@ final class MachineBacking {
         self.pause = pause
         self.keepAfter = keepAfter
         self.sleep = sleep
-        opening = open ?? { navigator.pageTask = $0 }
+        opening = open ?? { navigator.openPage($0) }
         self.focused = focused
     }
 

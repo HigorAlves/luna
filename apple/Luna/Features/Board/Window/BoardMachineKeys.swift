@@ -300,11 +300,11 @@ struct TicketHost: View {
     let onOpenSession: (UUID) -> Void
     let onBack: () -> Void
     var onOpen: (UUID) -> Void = { _ in }
-    var onOpenPage: (() -> Void)?
+    var onOpenPage: ((TicketSection?) -> Void)?
     @State private var workspace: TicketWorkspace
 
-    init(task: BoardTask, source: any MachineTicketsSource, order: [UUID] = [], compact: Bool = false, onOpenSession: @escaping (UUID) -> Void, onBack: @escaping () -> Void,
-         onOpen: @escaping (UUID) -> Void = { _ in }, onOpenPage: (() -> Void)? = nil) {
+    init(task: BoardTask, source: any MachineTicketsSource, section: TicketSection? = nil, order: [UUID] = [], compact: Bool = false, onOpenSession: @escaping (UUID) -> Void, onBack: @escaping () -> Void,
+         onOpen: @escaping (UUID) -> Void = { _ in }, onOpenPage: ((TicketSection?) -> Void)? = nil) {
         self.task = task
         self.order = order
         self.compact = compact
@@ -312,10 +312,21 @@ struct TicketHost: View {
         self.onBack = onBack
         self.onOpen = onOpen
         self.onOpenPage = onOpenPage
-        _workspace = State(initialValue: TicketWorkspace(id: task.id, source: source, verbs: TicketVerbs.live(source: source)))
+        _workspace = State(initialValue: TicketWorkspace(id: task.id, source: source, verbs: TicketVerbs.live(source: source), reads: Self.reads(compact: compact), picked: section))
     }
 
+    /// What a ticket's workspace reads: beside the board, the glance's; the page's otherwise.
+    nonisolated static func reads(compact: Bool) -> TicketWorkspace.Reads { compact ? .glance : .page }
+
     var body: some View {
-        TicketPage(workspace: workspace, task: task, order: order, onOpenSession: onOpenSession, onBack: onBack, onOpen: onOpen, compact: compact, onOpenPage: onOpenPage)
+        if compact {
+            TicketGlanceView(workspace: workspace, task: task, onOpenSession: onOpenSession, onBack: onBack, onOpenPage: onOpenPage)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
+        TicketStoryPage(workspace: workspace, task: task, order: order, onOpenSession: onOpenSession, onBack: onBack, onOpen: onOpen)
     }
 }

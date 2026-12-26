@@ -54,6 +54,8 @@ public enum TaskJourney {
         public let state: State
         /// "28m", "18m · now"; nil for a stage not reached, or reached without a time.
         public let time: String?
+        /// How often the journey entered it: more than once means it went back.
+        public let passes: Int
         public var id: String { stage }
     }
 
@@ -62,8 +64,8 @@ public enum TaskJourney {
         guard let timeline, !timeline.stages.isEmpty else {
             let at = stages.firstIndex(of: column.rawValue)
             return stages.enumerated().map { i, stage in
-                guard let at else { return Step(stage: stage, state: .next, time: nil) }
-                return Step(stage: stage, state: i < at ? .done : i == at ? .now : .next, time: nil)
+                guard let at else { return Step(stage: stage, state: .next, time: nil, passes: 0) }
+                return Step(stage: stage, state: i < at ? .done : i == at ? .now : .next, time: nil, passes: i <= at ? 1 : 0)
             }
         }
         let reached = timeline.stages
@@ -72,10 +74,10 @@ public enum TaskJourney {
         return stages.enumerated().map { i, stage in
             let rows = reached.filter { $0.stage == stage }
             let ms = rows.reduce(0) { $0 + $1.durationMs }
-            if current == stage { return Step(stage: stage, state: .now, time: TaskTimes.span(ms) + " · now") }
-            if !rows.isEmpty { return Step(stage: stage, state: .done, time: TaskTimes.span(ms)) }
+            if current == stage { return Step(stage: stage, state: .now, time: TaskTimes.span(ms) + " · now", passes: rows.count) }
+            if !rows.isEmpty { return Step(stage: stage, state: .done, time: TaskTimes.span(ms), passes: rows.count) }
             // Skipped, though the journey went past it (a fast lane): done, with no time of its own.
-            return Step(stage: stage, state: i < last ? .done : .next, time: nil)
+            return Step(stage: stage, state: i < last ? .done : .next, time: nil, passes: 0)
         }
     }
 }
@@ -160,6 +162,11 @@ public enum TaskRunWords {
         }
     }
 
+    /// The agent of a session, as the board names it.
+    public static func agentName(_ agent: TicketSession.Agent) -> String {
+        agent == .codex ? "Codex" : agent == .apple ? "Apple Intelligence" : "Claude Code"
+    }
+
     /// "Opus 5.5" for `claude-opus-5-5`.
     public static func model(_ id: String?) -> String? {
         guard let id else { return nil }
@@ -201,7 +208,7 @@ public enum TaskRunWords {
         let run = detail?.running
         let who: String
         if let session = ticket.session {
-            who = session.agent == .codex ? "Codex" : session.agent == .apple ? "Apple Intelligence" : "Claude Code"
+            who = agentName(session.agent)
         } else {
             who = engineName(run?.engine) ?? "The Harness"
         }

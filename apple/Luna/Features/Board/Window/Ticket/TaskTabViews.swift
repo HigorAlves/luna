@@ -2,58 +2,30 @@ import LunaMachine
 import SwiftUI
 import LunaDesign
 
-// What the page's tabs hold that the machine's typed answers fill: the activity and the comments with their box, the tests'
+// What the page's tabs hold that the machine's typed answers fill: an activity row and the comment box, the tests'
 // verdicts, the pull request's live facts and the engines each pack ran on.
 
-/// What happened, newest first, in the machine's own sentences: who, what, when, and what was said under it.
-struct TaskActivityList: View {
-    let timeline: TaskTimeline?
-    var problem: String?
-
-    /// Every entry of every stage but the waiting bands (the Timeline draws those), newest first.
-    nonisolated static func entries(_ timeline: TaskTimeline) -> [TaskTimeline.Entry] {
-        timeline.stages.flatMap(\.entries).filter { $0.kind != .waitingOnYou && $0.kind != .waitingForStart }.sorted { $0.at > $1.at }
-    }
+/// One entry of what happened: who, in the machine's own sentence, what was said under it, and when.
+struct TaskActivityRow: View {
+    let entry: TaskTimeline.Entry
 
     var body: some View {
-        if let timeline {
-            let entries = Self.entries(timeline)
-            if entries.isEmpty { TicketNote("Nothing yet.") } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(entries) { entry in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            TaskAvatar(actor: entry.actor, size: 20).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(Text(Self.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
-                                    .foregroundStyle(entry.tone == .back ? InspectorInk.removed : Color.primary)
-                                if let quote = TaskEntryRow.quote(entry) { TaskQuote(text: quote, tone: entry.tone) }
-                            }
-                            Spacer(minLength: 8)
-                            Text(TaskTimes.hour(entry.at) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }
-                }
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            TaskAvatar(actor: entry.actor, size: 20).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(Text(Self.who(entry.actor)).fontWeight(.semibold)) \(entry.text)").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(entry.tone == .back ? InspectorInk.removed : Color.primary)
+                if let quote = TaskEntryRow.quote(entry) { TaskQuote(text: quote, tone: entry.tone) }
             }
-        } else {
-            TicketNote(problem ?? "Reading…")
+            Spacer(minLength: 8)
+            Text(TaskTimes.hour(entry.at) ?? "").font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
     }
 
     nonisolated static func who(_ actor: TaskTimeline.Actor) -> String { actor.kind == .person ? "You" : actor.name.isEmpty ? "Harness" : actor.name }
 }
 
-/// The comments, newest last, as they were said.
-struct TaskCommentsList: View {
-    let comments: [BoardComment]
-
-    var body: some View {
-        if comments.isEmpty { TicketNote("No comments yet.") } else {
-            VStack(alignment: .leading, spacing: 10) { ForEach(comments) { CommentRow(comment: $0) } }
-        }
-    }
-}
-
-/// "Comment, or tell the agent…": the foot of Activity and of the inspector.
+/// "Comment, or tell the agent…": the foot of Activity and of the glance.
 struct TaskCommentBox: View {
     @Binding var text: String
     let canComment: Bool
@@ -91,7 +63,7 @@ struct TaskCommentBox: View {
 /// The plan's cases with what verifying said of each, the coverage of the lines it added and the mutation score.
 struct TaskTestsView: View {
     let tests: TaskTests
-    /// The plan's own scenarios are drawn above instead (`TicketCasesView`).
+    /// Off where the plan's own scenarios are drawn instead.
     var cases = true
 
     var body: some View {
@@ -170,7 +142,7 @@ struct TaskPRView: View {
                     Text(p.message).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let problem { TicketNote(problem) }
+            if let problem { TicketNote(Self.plain(problem)) }
             if read == nil && problem == nil && number != nil { TicketNote("Reading its checks…") }
             if let ship {
                 VStack(spacing: 0) { ForEach(ship.checklist, id: \.id) { item in TicketRow(title: TicketWords.checklist(item.id), end: item.detail) { TicketMark(ok: item.ok) } } }
@@ -179,6 +151,11 @@ struct TaskPRView: View {
             }
             if number == nil { TicketNote("No pull request yet.") }
         }
+    }
+
+    /// A refusal that names a route is not for a person: it says the Harness has not read the pull request.
+    nonisolated static func plain(_ problem: String) -> String {
+        problem.contains("GET /") || problem.lowercased().hasPrefix("nothing at") ? "The Harness has not read this pull request yet." : problem
     }
 
     nonisolated static func state(_ state: TaskPr.State, draft: Bool) -> String { draft && state == .open ? "Draft" : state.rawValue.sentence }
