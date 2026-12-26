@@ -39,7 +39,7 @@ A first connect with nothing failed yet keeps what was read on screen; a screen'
 |---|---|---|
 | `github` | `MachineGitHubDomain`, `MachineClient+GitHub` | Git, Pulls, the buddy's lines, Home, the Inbox, scenes and mentions draw the machine's snapshot through `GitHubActivity`; `gh` for a github.com repository in a session's PR tab, the composer, `@` and a ticket's branch is asked of the machine (`MachinePulls`); git and `gh` stay this Mac's own |
 | `tickets` | `MachineTicketsDomain`, `MachineClient+Tickets`, `+Planner`, `TicketCalls`; `MachineBacking`, `MachineBoard` | the board, Today, Focus's tickets, the island, the scenes and the chat read the machine's board alone (`BoardStore`) |
-| `inbox` | `MachineInboxDomain`, `MachineClient+Inbox`, `InboxBook`; `InboxMachine`, `InboxSay`, `InboxMachineView` | what the machine reads, by `InboxMachine.Reads`: `InboxNeeds.snapshot`'s board items, `InboxDeck.liveSources`' pull requests; GitHub's buddy lines come from its notices (`ChatSay.saysOwn`) |
+| `inbox` | `MachineInboxDomain`, `MachineClient+Inbox`, `InboxBook`; `InboxMachine`, `InboxSay`, `InboxStore`, `InboxListView` | what the machine reads, by `InboxMachine.Reads`: `InboxNeeds.snapshot`'s board items, `InboxDeck.liveSources`' pull requests; also `GET /inbox?state=snoozed|done` and `GET /notices?since=` for What changed; it posts `POST /inbox/{key}/act`; GitHub's buddy lines come from its notices (`ChatSay.saysOwn`) |
 | `jira` | `MachineJiraDomain`, `MachineClient+Jira` | Jira's window, its Import sheet, a ticket's Jira link; a project's Jira settings come from the project's settings on the machine |
 | `ops` | `MachineOpsDomain`, `MachineClient+Ops`, `Features/Integrations/Machine/Window` | Harness mode, always in the window's switch |
 

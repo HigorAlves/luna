@@ -13,10 +13,10 @@ const READY = { tickets: true, prs: true, drafts: true, bases: true, mcp: true }
 function machine(options: { muted?: NoticeKind[] } = {}) {
   let open: Open = new Map();
   let clock = now.getTime();
-  return (f: Partial<InboxFacts>, more: { ready?: Partial<typeof READY>; first?: InboxSource[]; moves?: Array<{ taskId: string; eventId: string }> } = {}) => {
+  return (f: Partial<InboxFacts>, more: { ready?: Partial<typeof READY>; first?: InboxSource[]; moves?: Array<{ taskId: string; eventId: string }>; ended?: Array<{ id: string; state: "closed" | "archived"; at: string }> } = {}) => {
     clock += 1000;
     const at = new Date(clock);
-    const settled = settle(open, conditionsOf(facts(f), { now: at, moves: more.moves ?? [] }), { ready: { ...READY, ...more.ready }, now: at, muted: options.muted ?? [], silent: new Set(more.first ?? []) });
+    const settled = settle(open, conditionsOf(facts(f), { now: at, moves: more.moves ?? [], ended: more.ended }), { ready: { ...READY, ...more.ready }, now: at, muted: options.muted ?? [], silent: new Set(more.first ?? []) });
     open = new Map([...open].filter(([id]) => !settled.left.includes(id)).concat(settled.entered.map((e) => [e.id, e.at])));
     return settled.notices.map((n) => `${n.kind} ${n.ref.entity} ${n.ref.id}`);
   };
@@ -108,4 +108,43 @@ it("two Jira moves in one reading are two notices, each once", () => {
   const moves = [{ taskId: "a", eventId: "7" }, { taskId: "a", eventId: "8" }];
   expect(see({}, { moves })).toEqual(["jira_moved task a", "jira_moved task a"]);
   expect(see({}, { moves })).toEqual([]);
+});
+
+describe("a ticket that reached Ship or ended", () => {
+  const entered = (at: Date) => at.toISOString();
+  const recent = entered(new Date(now.getTime() - 60 * 60_000));
+  const ship = (state: string, updated = recent) => ({ tickets: [ticket("a", state, { updated })] });
+
+  it("entering Ship within a day is news once while it stays, and again after it left", () => {
+    const see = machine();
+    expect(see(ship("awaiting_ship"))).toEqual(["shipped task a"]);
+    expect(see(ship("shipping")), "shipping to pr_watch says nothing new").toEqual([]);
+    expect(see(ship("pr_watch"))).toEqual([]);
+    expect(see(ship("implementing"))).toEqual([]);
+    expect(see(ship("shipping"))).toEqual(["shipped task a"]);
+  });
+
+  it("a ticket that has been in Ship for two days is silent", () => {
+    const old = entered(new Date(now.getTime() - 2 * 86_400_000));
+    const see = machine();
+    expect(see(ship("pr_watch", old))).toEqual([]);
+    expect(see({ tickets: [ticket("a", "pr_watch")] }), "an unknown time is silent too").toEqual([]);
+    expect(see({ tickets: [{ ...ticket("b", "pr_watch"), stateSince: null }] })).toEqual([]);
+  });
+
+  it("an ended ticket is a closed notice for its moment, once", () => {
+    const see = machine();
+    const ended = [{ id: "a", state: "closed" as const, at: "2026-10-28T09:00:00Z" }];
+    expect(see({}, { ended })).toEqual(["closed task a"]);
+    expect(see({}, { ended })).toEqual([]);
+    expect(see({}, { ended: [{ id: "a", state: "archived", at: "2026-10-28T11:00:00Z" }] })).toEqual(["closed task a"]);
+    const read = settle(new Map(), conditionsOf(facts({}), { now, moves: [], ended }), { ready: READY, now, muted: [], silent: new Set() });
+    expect(read.notices.map((n) => n.episode)).toEqual(["2026-10-28T09:00:00Z"]);
+  });
+
+  it("a muted kind is not said, and both ids are kept as tickets' conditions", () => {
+    expect(machine({ muted: ["shipped", "closed"] })(ship("awaiting_ship"), { ended: [{ id: "b", state: "closed", at: recent }] })).toEqual([]);
+    const settled = settle(new Map([["shipped|a", now], ["closed|b|x", now]]), [], { ready: { ...READY, prs: false, drafts: false, bases: false, mcp: false }, now, muted: [], silent: new Set() });
+    expect(settled.left.sort()).toEqual(["closed|b|x", "shipped|a"]);
+  });
 });

@@ -41,12 +41,18 @@ struct InboxMachineSnapshot {
     private func id(_ n: Int) -> String { "0f8c1d1e-0000-4000-8000-0000000000" + String(format: "%02d", n) }
     private func ago(_ m: Double) -> String { Date().addingTimeInterval(-m * 60).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
 
+    private static func gate(_ id: String, _ number: Int, _ title: String, state: String, gate: String, confirm: String? = nil, reason: String? = nil) -> WireValue {
+        TicketJSON.wire(["id": .string(id), "number": .int(number), "title": .string(title), "state": .string(state), "column": "Plan", "waitingOnYou": true,
+                         "gate": ["id": .string(gate), "state": .string(state), "requested": ["question": "Approve?"]],
+                         "actions": [TicketJSON.action("approve", reason, confirm: confirm), TicketJSON.action("request_changes"), TicketJSON.action("reject")]])
+    }
+
     private var tickets: [WireValue] {
-        [InboxMachineViewTests.gate(id(48), 48, "Board: fixed stages", state: "awaiting_approval", gate: "g48"),
-         InboxMachineViewTests.gate(id(42), 42, "Multi-select question cards", state: "awaiting_design", gate: "g42", reason: "Two people approve this one."),
-         InboxMachineViewTests.gate(id(40), 40, "Claude control protocol", state: "awaiting_ship", gate: "g40", confirm: "This merges the pull request."),
-         InboxMachineViewTests.gate(id(44), 44, "API key path", state: "awaiting_answers", gate: "g44"),
-         InboxMachineViewTests.gate(id(43), 43, "Usage tracker", state: "escalated", gate: "g43"),
+        [Self.gate(id(48), 48, "Board: fixed stages", state: "awaiting_approval", gate: "g48"),
+         Self.gate(id(42), 42, "Multi-select question cards", state: "awaiting_design", gate: "g42", reason: "Two people approve this one."),
+         Self.gate(id(40), 40, "Claude control protocol", state: "awaiting_ship", gate: "g40", confirm: "This merges the pull request."),
+         Self.gate(id(44), 44, "API key path", state: "awaiting_answers", gate: "g44"),
+         Self.gate(id(43), 43, "Usage tracker", state: "escalated", gate: "g43"),
          TicketJSON.wire(["id": .string(id(50)), "number": 50, "title": "Read the day's meetings once", "state": "implementing", "actions": [], "column": "Build", "running": true])]
     }
 
@@ -72,8 +78,8 @@ struct InboxMachineSnapshot {
     }
 
     private func with(_ body: (MachineBoardRig, FakeInboxSource) async throws -> Void) async throws {
-        let nav = BoardNavigator.shared, inbox = InboxMachine.shared, was = (nav.band, nav.inboxTab, nav.ritual, inbox.readsNow)
-        defer { nav.band = was.0; nav.inboxTab = was.1; nav.ritual = was.2; nav.inboxDigest = false; inbox.take(nil); inbox.readsNow = was.3 }
+        let nav = BoardNavigator.shared, inbox = InboxMachine.shared, was = (nav.band, nav.ritual, inbox.readsNow)
+        defer { nav.band = was.0; nav.ritual = was.1; inbox.take(nil); inbox.readsNow = was.2 }
         let rig = MachineBoardRig(tickets: tickets)
         try await rig.live()
         inbox.readsNow = { .init(tickets: true, github: true) }
@@ -82,71 +88,8 @@ struct InboxMachineSnapshot {
         source.digest = digest
         inbox.take(source)
         nav.ritual = nil
-        nav.inboxTab = "all"
         await eventually("needs") { InboxNeeds.shared.snapshot.machine?.count == source.items.count }
         try await body(rig, source)
-    }
-
-    private func window(_ rig: MachineBoardRig, _ router: KeyRouter) -> some View {
-        BoardView(selectedTask: .constant(nil), filter: .constant(.init()), onOpenSession: { _ in }, inboxMode: true).environment(rig.store).keyRoot(router)
-    }
-
-    @Test func renderTheWindow() async throws {
-        let nav = BoardNavigator.shared
-        try await with { rig, source in
-            for tab in ["all", "tickets", "pulls", "setup"] {
-                nav.inboxTab = tab
-                try await write("inbox-A-\(tab)", width: 1440, height: 820) { window(rig, KeyRouter()) }
-            }
-            nav.inboxTab = "all"
-            try await write("inbox-wide-1950", width: 1950, height: 1100) { window(rig, KeyRouter()) }
-            try await write("inbox-wide-1300", width: 1300, height: 820) { window(rig, KeyRouter()) }
-            try await write("inbox-wide-narrow", width: 860, height: 620) { window(rig, KeyRouter()) }
-            try await write("inbox-A-narrow", width: 900, height: 620) { window(rig, KeyRouter()) }
-            var router = KeyRouter()
-            try await write("inbox-A-prompt-approve-all", width: 1440, height: 820, { router = KeyRouter(); return window(rig, router) }, then: {
-                let verbs = InboxMachineVerbs(inbox: .shared, refuse: { _ in })
-                if let prompt = verbs.approveAll(source.items, board: rig.store.board) { router.front?.ask(prompt) }
-            })
-            try await write("inbox-A-prompt-snooze", width: 1440, height: 820, { router = KeyRouter(); return window(rig, router) }, then: {
-                router.front?.ask(InboxMachineVerbs(inbox: .shared, refuse: { _ in }).snooze(source.items[0], name: "LUNA-40"))
-            })
-            InboxMachine.shared.show([.init(id: "a", name: "LUNA-48", why: nil), .init(id: "b", name: "LUNA-40", why: "the gate is not the open one")])
-            try await write("inbox-A-results", width: 1440, height: 820) { window(rig, KeyRouter()) }
-            InboxMachine.shared.show([])
-            nav.inboxDigest = true
-            // The view lets go of it as it leaves: set again for each appearance.
-            try await write("inbox-A-digest", width: 1440, height: 820) { nav.inboxDigest = true; return window(rig, KeyRouter()) }
-            nav.inboxDigest = false
-            source.refusal = "The Luna machine isn't running at 127.0.0.1:4318."
-            rig.down()
-            try await write("inbox-A-away", width: 1440, height: 820) { window(rig, KeyRouter()) }
-            source.refusal = nil
-            source.items = []
-            source.digest = nil
-        }
-        try await with { rig, source in
-            source.items = []
-            source.digest = nil
-            await eventually("empty") { InboxNeeds.shared.snapshot.machine?.isEmpty == true }
-            try await write("inbox-wide-empty", width: 1950, height: 820) { window(rig, KeyRouter()) }
-            try await write("inbox-A-empty", width: 1440, height: 820) { window(rig, KeyRouter()) }
-        }
-    }
-
-    /// The pane's five states at three pane widths (the list takes 720 pt beside it): a plan gate, a run that gave up, a pull request, a setup.
-    @Test func renderTheOptionOnePane() async throws {
-        let states: [(String, String)] = [("plan", "Board: fixed stages"), ("failed", "Usage tracker"), ("pr", "Warm agents keep"), ("setup", "linear")]
-        try await with { rig, source in
-            let all = source.items
-            for (name, match) in states {
-                source.items = all.filter { $0.title.contains(match) }
-                await eventually("one") { InboxNeeds.shared.snapshot.machine?.count == source.items.count }
-                for (suffix, width) in [("1950", 2710.0), ("1300", 2060), ("900", 1660)] {
-                    try await write("inbox-opt1-\(name)-\(suffix)", width: width, height: 1000) { window(rig, KeyRouter()) }
-                }
-            }
-        }
     }
 
     @Test func renderTheNotch() async throws {

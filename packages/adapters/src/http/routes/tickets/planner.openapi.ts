@@ -1,6 +1,5 @@
 // OpenAPI route definitions of the planner (RFC 0015): its entities, a ticket's plan fields, its comments and its subtasks.
-import { Comment, CommentAuthor, CommentKind, EditCommentInput, EditSubtaskInput, NewSubtaskInput, PlanFieldsInput, Subtask } from "@hardness/contracts";
-import { FocusQuery } from "@hardness/contracts/planner";
+import { Comment, CommentAuthor, CommentKind, EditCommentInput, EditSubtaskInput, FocusQuery, NewSubtaskInput, PlanFieldsInput, Subtask } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
 import { DaySummarySchema } from "../../openapi/day-summary.schema.ts";

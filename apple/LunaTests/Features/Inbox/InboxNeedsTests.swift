@@ -41,7 +41,7 @@ struct InboxNeedsTests {
         machine.take(source)
         await settle(needs, past: generation)
         #expect(needs.snapshot.machine?.count == 3 && needs.count == 3)
-        #expect(needs.upNext?.title == "acme/app#9 Fix the outage" && needs.upNext?.tab == "all")
+        #expect(needs.upNext?.title == "acme/app#9 Fix the outage")
         let moved = needs.generation
         source.items = []
         await settle(needs, past: moved)
@@ -54,10 +54,10 @@ struct InboxNeedsTests {
 
     // MARK: - One rule
 
-    @Test func upNextOpensTheOldestItemsTab() {
+    @Test func upNextNamesTheOldestItem() {
         let held = Inbox.Item(kind: .approval, taskId: UUID(), since: now, ticket: "LUNA-48", text: "wants to run xcodebuild test")
-        #expect(Inbox.upNext(items: [held], board: Board())?.tab == Inbox.Split.answer.rawValue, "this Mac has the oldest: its own split's tab")
-        #expect(Inbox.upNext(items: [], board: Board()) == nil, "nothing: no line, and the tab falls back to All")
+        #expect(Inbox.upNext(items: [held], board: Board())?.title == "LUNA-48", "this Mac has the oldest")
+        #expect(Inbox.upNext(items: [], board: Board()) == nil, "nothing: no line")
     }
 
     // MARK: - The words

@@ -14,7 +14,7 @@ import { StubStages } from "@hardness/application/pipeline";
 import { areaApp } from "@hardness/testing/area-app";
 import { freshTestDatabase } from "@hardness/testing/database";
 import { pr } from "@hardness/testing/inbox-facts";
-import { type InboxAreaDeps, inboxArea } from "../inbox.ts";
+import { type InboxAreaDeps, inboxArea, inboxReader } from "../inbox.ts";
 
 let db: DataSource;
 let pipeline: Pipeline;
@@ -123,6 +123,73 @@ describe("PATCH /inbox/{key}", () => {
   it("takes a key with slashes and a hash in it", async () => {
     const a = area({ pulls: { snapshot: { prs: [pr("ci_failed")], polledAt: "t", error: null } } });
     expect(await a.send("PATCH", `/inbox/${encodeURIComponent("pr:acme/app#12")}`, { seen: true }, { "if-match": "0" })).toMatchObject({ status: 200, body: { key: "pr:acme/app#12" } });
+  });
+});
+
+describe("GET /inbox?state=", () => {
+  it("lists what a person snoozed or marked done, and keeps the counts of the needs list", async () => {
+    const [one, two] = [await atPlan("one"), await atPlan("two")];
+    const a = area();
+    const path = (id: string) => `/inbox/${encodeURIComponent(`task:${id}`)}`;
+    await a.send("PATCH", path(one.id), { snoozedUntil: "2999-01-01T00:00:00.000Z" }, { "if-match": "0" });
+    await a.send("PATCH", path(two.id), { done: true }, { "if-match": "0" });
+    expect((await a.get("/inbox")).body).toMatchObject({ items: [], counts: { all: 0 } });
+    expect((await a.get("/inbox?state=snoozed")).body).toMatchObject({ state: "snoozed", items: [{ key: `task:${one.id}` }], counts: { all: 0 } });
+    expect((await a.get("/inbox?state=done")).body).toMatchObject({ state: "done", items: [{ key: `task:${two.id}` }] });
+    expect((await a.get("/inbox?state=needs")).body.items).toEqual([]);
+    expect((await a.get("/inbox?state=nope")).status).toBe(400);
+  });
+});
+
+describe("POST /inbox/{key}/act", () => {
+  const draftKey = "ticket_draft:PLAT-1:decline";
+  const tickets = { list: async () => [{ key: "PLAT-1", canonical: { title: "Export" }, drafts: [{ id: "PLAT-1:decline", kind: "decline", status: "waiting", history: [], hash: "h1" }] }] as never };
+  const act = (a: ReturnType<typeof area>, key: string, body: unknown) => a.send("POST", `/inbox/${encodeURIComponent(key)}/act`, body);
+
+  it("runs the hint of an item with the episode the person saw", async () => {
+    const approveTicketDraft = vi.fn(async () => {});
+    const a = area({ tickets, hints: { approveTicketDraft } });
+    const { episode } = (await a.get("/inbox")).body.items[0];
+    expect(await act(a, draftKey, { action: "approve", episode })).toMatchObject({ status: 200, body: { url: null } });
+    expect(approveTicketDraft).toHaveBeenCalledWith("PLAT-1", "PLAT-1:decline", "h1");
+  });
+
+  it("answers each refusal with its own code", async () => {
+    const { id } = await atPlan();
+    const a = area({ tickets, hints: { approveTicketDraft: async () => { throw new Error("the ticket moved"); } } });
+    const { episode } = (await a.get("/inbox")).body.items.find((i: { key: string }) => i.key === draftKey);
+    expect(await act(a, draftKey, { action: "approve", episode: "old" })).toMatchObject({ status: 409, body: { error: "stale_item", current: { key: draftKey } } });
+    expect(await act(a, draftKey, { action: "login", episode })).toMatchObject({ status: 400, body: { error: "not_allowed" } });
+    const task = (await a.get("/inbox")).body.items.find((i: { key: string }) => i.key === `task:${id}`);
+    expect(await act(a, `task:${id}`, { action: "approve", episode: task.episode })).toMatchObject({ status: 400, body: { error: "not_allowed" } });
+    expect(await act(a, draftKey, { action: "approve", episode })).toMatchObject({ status: 502, body: { error: "hint_failed", message: "the ticket moved" } });
+    expect(await act(a, draftKey, { action: "ignore", episode })).toMatchObject({ status: 503, body: { error: "hint_off" } });
+    expect(await act(a, "ticket_draft:nope", { action: "approve", episode: "x" })).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(await act(a, draftKey, { action: "approve" })).toMatchObject({ status: 400 });
+    expect(await act(a, draftKey, { action: "approve", episode, more: 1 })).toMatchObject({ status: 400 });
+  });
+});
+
+describe("the notices' words", () => {
+  it("says a notice in words, as its item stands now", async () => {
+    const a = area();
+    await a.loops[0]!.start();
+    const { id } = await atPlan("Login page");
+    bus.publish({ type: "task.deleted", id: "x", seq: 1 });
+    await vi.waitFor(async () => expect((await a.get("/notices")).body.notices).toHaveLength(1));
+    expect((await a.get("/notices")).body.notices[0]).toMatchObject({ kind: "needs_you", ref: { id }, title: "The plan for Login page is ready", key: "Login page", tone: "plain" });
+    await db.query("delete from tasks where id = $1", [id]);
+    expect((await a.get("/notices")).body.notices[0]).toMatchObject({ title: null, key: null });
+    await a.loops[0]!.stop();
+  });
+
+  it("the reader names the tickets that ended in the last day", async () => {
+    const [fresh, old, open] = [await atPlan("fresh"), await atPlan("old"), await atPlan("open")];
+    await db.query("update tasks set state = 'closed', state_since = now() where id = $1", [fresh.id]);
+    await db.query("update tasks set state = 'archived', state_since = now() - interval '3 days' where id = $1", [old.id]);
+    const { ended, tickets } = await inboxReader({ db, bus, pipeline, sla: new SlaClocks({ pipeline, defaults: { gate: 3600, cycle: null } }), ticketActions: () => [], repoOf: async () => null, news: { inbox: () => {}, notices: () => {} } }).tickets();
+    expect(ended).toMatchObject([{ id: fresh.id, state: "closed" }]);
+    expect(tickets.map((t) => t.task.id)).toEqual([open.id]);
   });
 });
 
@@ -257,12 +324,12 @@ describe("the direction", () => {
   /** The names a file exports with a declaration (`export class X`, `export const X`, `export type X`...). */
   const declaredIn = (key: string) => [...readFileSync(fileOf.get(key)!, "utf8").matchAll(/^export (?:abstract )?(?:declare )?(?:class|function|const|let|type|interface|enum) (\w+)/gm)].map((m) => m[1]!);
   const importsOf = (key: string) => [...readFileSync(fileOf.get(key)!, "utf8").matchAll(/import\s+(?:type\s+)?(?:\{([^}]*)\}|[^;]*?)\s+from "([^"]+)"/g)].map((m) => ({ spec: m[2]!, names: (m[1] ?? "").split(",").map((n) => n.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!).filter(Boolean) }));
-  const INBOX = /^(domain\/inbox\/(inbox|inbox-notices|index)|application\/inbox\/(inbox|inbox-store|index)|adapters\/persistence\/inbox\/inbox-store|adapters\/http\/routes\/inbox\/inbox\.(routes|openapi)|bootstrap\/areas\/inbox)\.ts$/;
+  const INBOX = /^(domain\/inbox\/(inbox|inbox-notices|notice-words|index)|application\/inbox\/(inbox|inbox-store|inbox-hints|index)|adapters\/persistence\/inbox\/inbox-store|adapters\/http\/routes\/inbox\/inbox\.(routes|openapi)|bootstrap\/areas\/inbox)\.ts$/;
 
   it("the inbox reads others, and nothing but the list of areas depends on it", () => {
-    // The two index.ts files are the feature folders' public API; the other eight are the inbox's own files (as before the move).
+    // The two index.ts files are the feature folders' public API; the other ten are the inbox's own files.
     const own = files.filter((f) => INBOX.test(f) && !f.endsWith("/index.ts"));
-    expect(own).toHaveLength(8);
+    expect(own).toHaveLength(10);
     // A feature's barrel is its public API: importing it for something else (the SLA clocks, say) is not depending on the inbox, so a barrel counts only for a name the inbox's own files declare.
     const names = new Set(own.flatMap(declaredIn));
     const dependsOnInbox = (f: string) =>

@@ -88,19 +88,10 @@ struct InboxTests {
         #expect(nav.band == .board && !nav.today)
         nav.today = true
         #expect(nav.band == .today)
-        nav.showInbox(tab: "failed")
-        #expect(nav.takeInbox() && !nav.takeInbox() && nav.inboxTab == "failed" && nav.ritual == nil, "the Inbox is a mode of the window, asked once")
+        nav.showInbox(view: .needsYou)
+        #expect(nav.takeInbox() && !nav.takeInbox() && nav.takeInboxView() == .needsYou && nav.ritual == nil, "the Inbox is a mode of the window, asked once")
         nav.today = false
         #expect(nav.band == .board)
-    }
-
-    // MARK: - Keys
-
-    @Test func theInboxRowWalk() {
-        #expect(InboxKeys.step(["a", "b", "c"], from: "b", down: true) == "c" && InboxKeys.step(["a", "b", "c"], from: "c", down: true) == "c")
-        #expect(InboxKeys.step(["a", "b"], from: nil, down: true) == "a" && InboxKeys.step(["a", "b"], from: "gone", down: false) == "b")
-        #expect(InboxKeys.step([], from: nil, down: true) == nil)
-        #expect(BoardKeys.worksInInbox(.todayMode) && BoardKeys.worksInInbox(.inboxMode) && !BoardKeys.worksInInbox(.delete))
     }
 
     @Test func theNotchCountsTheInbox() {

@@ -137,6 +137,8 @@ enum InboxQueue {
     struct Asker: Equatable, Sendable {
         var who: String
         var project: String? = nil
+        /// Which agent asks.
+        var agent: AgentKind? = nil
     }
 
     /// A proposal, as the queue shows it: its words and whose, never what it would send.

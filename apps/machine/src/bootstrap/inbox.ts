@@ -2,6 +2,8 @@
 import { DockerSettings, InboxSettings, isTerminal } from "@hardness/contracts";
 import { verifyCacheVolume } from "@hardness/adapters/docker";
 import { DOCKER_HOST } from "@hardness/application/ops";
+import { approveRepoBase } from "@hardness/application/sandbox";
+import type { InboxHints } from "@hardness/application/inbox";
 import { Container } from "../container.ts";
 import { originSlugOf } from "@hardness/adapters/git";
 import { createMcpApi } from "@hardness/adapters/http";
@@ -13,6 +15,24 @@ import { inboxArea } from "./areas/inbox.ts";
 import { opsArea } from "./areas/ops.ts";
 import type { Machine } from "./machine.ts";
 import { economyOf, repoHealth } from "./repo-health.ts";
+
+/** Each hint goes through the service's own path, as its route does. There is no MCP login here: its callback only finishes a login that the MCP routes started, so the item opens Harness mode. */
+function hintsOf(m: Machine): InboxHints {
+  return {
+    approveTicketDraft: (ticket, draft, hash) => m.ticketMachine.approve(ticket, { draft, hash }),
+    ignoreTicketDraft: (ticket, draft) => m.ticketMachine.ignore(ticket, { draft }),
+    approveComplianceDraft: async (id, hash) => void (await m.compliance.publisher.approve(id, hash, "board")),
+    ignoreComplianceDraft: async (id, hash) => void (await m.compliance.drafts.ignore(id, hash, "board")),
+    async approveBase(repo, ref) {
+      const { agentDeps: deps } = m;
+      if (!deps) throw new Error("repository images are off on this machine");
+      // The item names the repository as `owner/name`; the approval is kept by checkout.
+      const path = (await m.repoRefs.pathOf(repo)) ?? repo;
+      const result = await approveRepoBase({ knownRepos: m.knownRepos, policyOf: (r) => m.policies.for(r), sourceOf: (r) => deps.imageSource.for(r), approvals: deps.approvals, approved: (r) => deps.repoImages.approved(r) }, path, ref);
+      if (!result.ok) throw new Error(result.reason);
+    },
+  };
+}
 
 export function inboxOf(m: Machine) {
   const { config, mcpClients } = m;
@@ -41,6 +61,7 @@ export function inboxOf(m: Machine) {
     repoHealth: repoHealth(m),
     repoOf: (path) => originSlugOf(path),
     mcp: { servers: () => mcp.mcp.servers(), loggedIn: (server) => mcp.loggedIn(server) },
+    hints: hintsOf(m),
     news: invalidations(m.bus),
     settings: async () => InboxSettings.parse(m.settings.get("inbox").values),
   });

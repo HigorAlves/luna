@@ -1,9 +1,9 @@
 // The inbox, the digest and the notices.
 import type { Context } from "hono";
 
-import { type Inbox, NoInboxItemError, StaleInboxRevError } from "@hardness/application/inbox";
+import { HintFailedError, HintNotAllowedError, HintOffError, type Inbox, NoInboxItemError, StaleInboxItemError, StaleInboxRevError } from "@hardness/application/inbox";
 import { createOpenApiRouter } from "../../openapi/router.ts";
-import { NOTICES_MAX, approveAllRoute, digestRoute, digestSeenRoute, inboxPatchRoute, inboxRoute, noticesRoute, noticesSeenRoute } from "./inbox.openapi.ts";
+import { NOTICES_MAX, approveAllRoute, digestRoute, digestSeenRoute, inboxActRoute, inboxPatchRoute, inboxRoute, noticesRoute, noticesSeenRoute } from "./inbox.openapi.ts";
 import { BadRequest, fail } from "../kit.ts";
 
 function sinceOf(given: string | undefined): Date | null {
@@ -16,14 +16,18 @@ function sinceOf(given: string | undefined): Date | null {
 export function inboxRoutes({ inbox }: { inbox: Inbox }) {
   const app = createOpenApiRouter();
   app.openapi(inboxRoute, async (c) => {
-    const { split } = c.req.valid("query");
-    return c.json(await inbox.view(split === "all" ? undefined : split), 200);
+    const { split, state } = c.req.valid("query");
+    return c.json(await inbox.view(split === "all" ? undefined : split, state), 200);
   });
   app.openapi(inboxPatchRoute, async (c) => {
     const rev = c.req.header("if-match")?.trim();
     if (rev === undefined || rev === "") return fail(c, 428, "precondition_required", "send the item's rev: If-Match: <rev>");
     if (!/^\d{1,9}$/.test(rev)) throw new BadRequest("If-Match must be the rev, as a bare number");
     return c.json(await inbox.patch(c.req.valid("param").key, c.req.valid("json"), Number(rev)), 200);
+  });
+  app.openapi(inboxActRoute, async (c) => {
+    const { action, episode } = c.req.valid("json");
+    return c.json(await inbox.act(c.req.valid("param").key, action, episode), 200);
   });
   app.openapi(approveAllRoute, async (c) => {
     const { split, gates } = c.req.valid("json");
@@ -50,6 +54,10 @@ export function inboxRoutes({ inbox }: { inbox: Inbox }) {
 /** The area's own errors. */
 export function inboxErrors(error: Error, c: Context): Response | null {
   if (error instanceof StaleInboxRevError) return fail(c, 409, "stale_rev", error.message, { current: error.current });
+  if (error instanceof StaleInboxItemError) return fail(c, 409, "stale_item", error.message, { current: error.current });
+  if (error instanceof HintNotAllowedError) return fail(c, 400, "not_allowed", error.message);
+  if (error instanceof HintOffError) return fail(c, 503, "hint_off", error.message);
+  if (error instanceof HintFailedError) return fail(c, 502, "hint_failed", error.message);
   if (error instanceof NoInboxItemError) return fail(c, 404, "not_found", error.message);
   return null;
 }

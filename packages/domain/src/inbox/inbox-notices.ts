@@ -32,6 +32,9 @@ export interface Settled {
   notices: NewNotice[];
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+const SHIP_STATES: ReadonlySet<string> = new Set(["shipping", "awaiting_ship", "pr_watch"]);
+
 function ticketConditions(t: TicketFacts, now: Date): Condition[] {
   const { task } = t;
   const found: Condition[] = [];
@@ -43,6 +46,11 @@ function ticketConditions(t: TicketFacts, now: Date): Condition[] {
   if (look === "paused") say("paused", t.stateSince ?? "");
   if (task.sla?.gate?.overdue) say("gate_overdue", task.sla.gate.since);
   if (task.sla?.stage?.overdue) say("stage_overdue", `${task.sla.stage.stage}|${t.stateSince ?? ""}`);
+  // Silent after a day: a machine that upgrades must not say every ticket that is in Ship.
+  if (SHIP_STATES.has(task.state)) {
+    const since = t.stateSince ? Date.parse(t.stateSince) : Number.NaN;
+    found.push({ id: `shipped|${task.id}`, source: "tickets", notice: { kind: "shipped", ref: { entity: "task", id: task.id }, episode: null }, silent: !(now.getTime() - since <= DAY_MS) });
+  }
   return found;
 }
 
@@ -52,10 +60,18 @@ export interface JiraMove {
   eventId: string;
 }
 
-export function conditionsOf(facts: InboxFacts, { now, moves }: { now: Date; moves: readonly JiraMove[] }): Condition[] {
+/** A ticket that ended (closed or archived) in the last day: what a `closed` notice is made of. */
+export interface EndedTicket {
+  id: string;
+  state: "closed" | "archived";
+  at: string;
+}
+
+export function conditionsOf(facts: InboxFacts, { now, moves, ended = [] }: { now: Date; moves: readonly JiraMove[]; ended?: readonly EndedTicket[] }): Condition[] {
   return [
     ...facts.tickets.flatMap((t) => ticketConditions(t, now)),
     ...moves.map(({ taskId, eventId }): Condition => ({ id: `jira_moved|${taskId}|${eventId}`, source: "tickets", notice: { kind: "jira_moved", ref: { entity: "task", id: taskId }, episode: eventId }, silent: false })),
+    ...ended.map(({ id, at }): Condition => ({ id: `closed|${id}|${at}`, source: "tickets", notice: { kind: "closed", ref: { entity: "task", id }, episode: at }, silent: false })),
     ...facts.prs.filter(prNeedsYou).map((pr): Condition => ({ id: `pr|${prKey(pr)}|${pr.split}`, source: "prs", notice: { kind: "pr", ref: { entity: "pr", id: prKey(pr) }, episode: null, prefix: pr.split }, silent: false })),
     ...undated(facts).map(({ key, episode, source }): Condition => ({ id: `seen|${key}|${episode}`, source, notice: null, silent: true })),
   ];

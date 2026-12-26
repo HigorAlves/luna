@@ -47,16 +47,7 @@ extension BoardView {
     }
 
     private var viewFacts: BoardViewKeys.Facts {
-        BoardViewKeys.Facts(machine: store.board.hasMachine, git: GitStore.hasMachine, digest: inboxMachine.isOn)
-    }
-
-    /// The Inbox while the machine works it out: a ticket's keys act on the row picked, in place.
-    func machineInboxView(_ rows: [InboxMachine.Row], _ b: Board, _ facts: Inbox.Facts, tab: String) -> some View {
-        InboxMachineView(board: b, rows: rows, facts: facts, tab: Binding(get: { tab }, set: { nav.inboxTab = $0 }), focused: $inboxFocus, desk: keys, verbs: verbs,
-                         onOpen: { id in focused = id; selectedTask = id }, onOpenSession: onOpenSession,
-                         onPrompt: { action, id in verbs.flatMap { v in v.ticket(id).flatMap { v.prompt(action, $0) } } },
-                         onGate: { action, id in if let task = store.task(id), let ticket = ticket(task) { runGate(action, task, ticket) } },
-                         views: (viewFacts, runView), store: store, runs: runs)
+        BoardViewKeys.Facts(machine: store.board.hasMachine, git: GitStore.hasMachine, digest: store.board.hasMachine)
     }
 
     private func ticketFacts(_ b: Board) -> TicketKeyFacts {

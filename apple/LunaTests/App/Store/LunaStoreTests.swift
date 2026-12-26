@@ -12,22 +12,22 @@ import LunaDesign
 @Suite(.serialized)
 struct LunaStoreTests {
 
+    /// This suite's own folder in the temporary directory. The temporary directory can hold
+    /// hundreds of thousands of entries: a listing of it held the main actor for 15 s, and
+    /// other suites ran out of time.
+    private static let folder = FileManager.default.temporaryDirectory.appending(path: "LunaStoreTests")
+
     /// Folders left by earlier runs, removed once before this process opens
     /// its first store. A test never deletes its own: a ModelContainer has no
     /// close, so SQLite may still hold the file when the test ends, and
     /// unlinking an open database is what "vnode unlinked while in use" warns of.
     private static let sweptEarlierRuns: Void = {
-        let tmp = FileManager.default.temporaryDirectory
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path(percentEncoded: false))) ?? []
-        for name in names where name.hasPrefix("LunaStoreTests-") {
-            try? FileManager.default.removeItem(at: tmp.appending(path: name))
-        }
+        try? FileManager.default.removeItem(at: folder)
     }()
 
     private func tempURL() -> URL {
         Self.sweptEarlierRuns
-        return FileManager.default.temporaryDirectory
-            .appending(path: "LunaStoreTests-\(UUID().uuidString)/Luna.store")
+        return Self.folder.appending(path: "\(UUID().uuidString)/Luna.store")
     }
 
     @Test func theStoreLivesInLunasApplicationSupportFolder() {

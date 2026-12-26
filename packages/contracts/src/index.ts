@@ -11,6 +11,7 @@ export * from "./stage/stage-files.ts";
 export * from "./card/session.ts";
 export * from "./planner/planner.ts";
 export * from "./planner/budgets.ts";
+export * from "./planner/days.ts";
 export * from "./plan/coverage.ts";
 export * from "./plan/plan-check.ts";
 export * from "./plan/plan.ts";

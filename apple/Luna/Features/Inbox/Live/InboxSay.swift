@@ -94,6 +94,7 @@ final class InboxSay {
         case .stageOverdue: return who.map { "\($0)'s stage is past its time" }
         case .jiraMoved: return who.map { "\($0)'s issue was moved in Jira" }
         case .pr: return item.map { "\($0.title): \($0.why)" }
+        case .shipped, .closed: return nil
         case .unknown: return nil
         }
     }

@@ -26,7 +26,7 @@ extension InboxMachine {
         case .pull(let url): nav.open(pullRequest: url)
         case .machine(let view): nav.showMachine(view)
         case .machineSettings: island.openSettings(at: .machine)
-        case .nowhere: nav.showInbox(tab: Inbox.allTab)
+        case .nowhere: nav.showInbox(view: .needsYou)
         }
         seen(item, inbox: inbox)
     }

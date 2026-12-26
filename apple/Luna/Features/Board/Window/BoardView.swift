@@ -14,14 +14,10 @@ struct BoardView: View {
     let onOpenSession: (UUID) -> Void
     /// The window's inspector, toggled from the end of the board's band.
     var inspector: Binding<Bool>? = nil
-    /// The window's Inbox mode: what needs you, in place of the board's columns and Today.
-    var inboxMode = false
 
     @Environment(BoardStore.self) var store
     @Environment(RunController.self) var runs
     @Environment(BoardNavigator.self) var nav
-    @Environment(InboxNeeds.self) var inboxNeeds
-    @Environment(InboxMachine.self) var inboxMachine
     @Environment(IslandState.self) var island
     @Environment(PomodoroEngine.self) var pomodoro
     @State var focused: UUID?
@@ -54,8 +50,6 @@ struct BoardView: View {
     @State private var dayEvents: [CalendarEventItem] = []
     /// The band's quiet ritual button's list, when the hour offers none.
     @State private var showRituals = false
-    /// The Inbox's ringed item: the arrows walk it, A acts on it.
-    @State var inboxFocus: String?
     /// The machine's board's keys, held for it.
     @State var keys = KeyDesk()
     @State var heldVerbs = BoardVerbsHeld()
@@ -169,7 +163,7 @@ struct BoardView: View {
     var body: some View {
         // With no Harness, or one that can't be used, the screen is the one page (`HarnessGate`); the board's own
         // failure to read is that page too.
-        HarnessGate(subject: .init(name: inboxMode ? "The Inbox" : nav.today ? "Today" : "The board"), isSetUp: board.hasMachine,
+        HarnessGate(subject: .init(name: nav.today ? "Today" : "The board"), isSetUp: board.hasMachine,
                     screenProblem: board.machine?.failure, offersBoardExport: true) { connected }
     }
 
@@ -198,49 +192,33 @@ struct BoardView: View {
         // Only what the shown mode reads, once a draw: a streamed reply redraws
         // the window 30 times a second. A ritual reads the whole board; Today
         // the filtered cards; the board its groups too.
-        let showsColumns = !inboxMode && nav.ritual == nil && nav.band == .board
-        // What needs you: the band's count from the cache (worked out once per
-        // change, `InboxNeeds`), the Inbox's list only while it shows.
-        let needs = inboxNeeds.snapshot
-        let inInbox = inboxMode
-        let filtered = filter != BoardLogic.Filter()
-        // The machine's Inbox, the board's filter narrowing its tickets.
-        let machineRows = inInbox ? InboxMachine.rows(asks: needs.items, items: needs.machine ?? []).filter { row in
-            guard filtered else { return true }
-            return row.task.flatMap { id in b.tasks.first { $0.id == id } }.map { !BoardLogic.filtered([$0], board: b, filter: filter, waiting: waiting, running: running).isEmpty } ?? false
-        } : []
-        // The header's "N need you": the badge's.
-        let needsYou = needs.count
-        let shownNeedsYou = filtered && inInbox ? machineRows.count : needsYou
-        let inboxTab = InboxMachine.chip(nav.inboxTab)
+        let showsColumns = nav.ritual == nil && nav.band == .board
         let reading = BoardLogic.isReading(b)
         // Filtered once; the look narrows it after, so the strip can count what each look would show.
         let unlooked = nav.ritual == nil ? BoardLogic.filtered(b.tasks, board: b, filter: filter.unlooked, waiting: waiting, running: running) : []
         let matching = filter.look.map { k in unlooked.filter { BoardAttention.kinds($0).contains(k) } } ?? unlooked
         let groups = showsColumns ? Self.groups(board: b, shown: matching, reading: reading) : []
-        let dayLine = !inboxMode && nav.ritual == nil && nav.today ? daySummary(b, matching: matching, today: today, reading: reading) : ""
+        let dayLine = nav.ritual == nil && nav.today ? daySummary(b, matching: matching, today: today, reading: reading) : ""
         // Today's strip counts the shown day's open cards, before the look, as the board's counts its columns'.
-        let dayLooks = nav.today && !inboxMode && nav.ritual == nil ? looksOfDay(b, unlooked: unlooked, today: today) : []
+        let dayLooks = nav.today && nav.ritual == nil ? looksOfDay(b, unlooked: unlooked, today: today) : []
         let shown = matching.count
         let narrows = BoardFilterBar.shows(filter)
-        // The machine's board has the registry's keys; Today, the Inbox and the rituals keep theirs.
+        // The machine's board has the registry's keys; Today and the rituals keep theirs.
         let keyed = b.machine != nil && showsColumns
-        let machineKeyed = inInbox
-        let registryKeys = keyed || machineKeyed
         let page = VStack(spacing: 0) {
-          if !inboxMode, let r = nav.ritual {
+          if let r = nav.ritual {
             // A ritual is a mode of Today: its steps in place of the band and the columns.
             ritualView(r, b, today: today, running: running)
           } else {
             header(b, today: today, groups: groups, matching: matching.filter { !$0.isDone }.count, dayLine: dayLine,
-                   inbox: shownNeedsYou, needsYou: needsYou, reading: reading)
+                   reading: reading)
             if showsColumns {
                 let looks = BoardAttention.counts(unlooked.filter { !$0.isDone })
                 if BoardStrip.shows(counts: looks, filter: filter) {
                     BoardStrip(filter: $filter, board: b, counts: looks, reading: reading,
                                waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
                 }
-            } else if nav.today, !inboxMode {
+            } else if nav.today {
                 if BoardStrip.shows(counts: dayLooks, filter: filter) {
                     BoardStrip(filter: $filter, board: b, counts: dayLooks, reading: reading,
                                waiting: waiting, running: running, headerOpen: showFilter, onInbox: { nav.showInbox() })
@@ -250,8 +228,7 @@ struct BoardView: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                if inInbox { machineInboxView(machineRows, b, needs.facts, tab: inboxTab) }
-                else if nav.today, !inboxMode { todayView(b, matching: matching, today: today, running: running) }
+                if nav.today { todayView(b, matching: matching, today: today, running: running) }
                 else if !reading, b.tasks.isEmpty { emptyBoard }
                 else if b.view.layout == .list { list(groups, b) }
                 else { columns(groups, b, reading: reading) }
@@ -259,7 +236,7 @@ struct BoardView: View {
             }
             .overlay {
                 // Columns stay; the board says so once, with a way out.
-                if !inboxMode, shown == 0, narrows || !filter.query.isEmpty, !b.tasks.isEmpty { noMatch }
+                if shown == 0, narrows || !filter.query.isEmpty, !b.tasks.isEmpty { noMatch }
             }
             if showsColumns, !reading, !b.tasks.isEmpty {
                 let left = BoardLogic.hidden(b, filter: filter, shownOpen: matching.filter { !$0.isDone }.count)
@@ -268,35 +245,33 @@ struct BoardView: View {
           }
         }
         let m = Mode(b: b, today: today, groups: groups, waiting: waiting, running: running, showsColumns: showsColumns,
-                     keyed: keyed, machineKeyed: machineKeyed, registryKeys: registryKeys)
+                     keyed: keyed)
         lifecycle(sheets(keyboard(page, m), m), m)
     }
 
     /// What the draw worked out once, for the three layers around the page: each type-checks apart.
     private struct Mode {
         let b: Board, today: String, groups: [Group], waiting: Set<UUID>, running: Set<UUID>
-        let showsColumns: Bool, keyed: Bool, machineKeyed: Bool, registryKeys: Bool
+        let showsColumns: Bool, keyed: Bool
     }
 
     /// The keys: the registry's on the machine's board, the board's table elsewhere.
     private func keyboard<V: View>(_ page: V, _ m: Mode) -> some View {
         let (b, groups, waiting, running) = (m.b, m.groups, m.waiting, m.running)
-        let (keyed, machineKeyed, registryKeys, showsColumns) = (m.keyed, m.machineKeyed, m.registryKeys, m.showsColumns)
+        let (keyed, showsColumns) = (m.keyed, m.showsColumns)
         return page
         .modifier(BoardKeyed(onMachine: keyed, desk: keys, source: { machineKeys(groups, b) }))
-        // The machine's Inbox and its board have the registry's keys, which take them only from no one.
-        .focusable(!registryKeys).focusEffectDisabled().focused($hasFocus)
-        .onChange(of: registryKeys) { _, owns in hasFocus = !owns }
+        // The machine's board has the registry's keys, which take them only from no one.
+        .focusable(!keyed).focusEffectDisabled().focused($hasFocus)
+        .onChange(of: keyed) { _, owns in hasFocus = !owns }
         .onKeyPress(phases: .down) { press in
             // Typing in a field (quick add, a title, the search) is typing:
             // no letter, ⏎ or ⌫ is the board's while a field has the cursor.
-            guard inboxMode || nav.ritual == nil, !keyed, !machineKeyed, !Self.isTyping() else { return .ignored }
+            guard nav.ritual == nil, !keyed, !Self.isTyping() else { return .ignored }
             guard let action = BoardKeys.action(for: Self.key(press), command: press.modifiers.contains(.command), shift: press.modifiers.contains(.shift),
                                                 control: press.modifiers.contains(.control), option: press.modifiers.contains(.option)) else { return .ignored }
             // Today hides the board's grid: only the keys that need none act there.
-            guard inboxMode || !nav.today || BoardKeys.worksInToday(action) else { return .ignored }
-            // The Inbox takes its own keys (`InboxKeys`); the bands' and the search's stay.
-            guard !inboxMode || BoardKeys.worksInInbox(action) else { return .ignored }
+            guard !nav.today || BoardKeys.worksInToday(action) else { return .ignored }
             perform(action, groups: showsColumns ? groups : Self.groups(board: b, filter: filter, waiting: waiting, running: running), board: b)
             return .handled
         }
@@ -310,9 +285,9 @@ struct BoardView: View {
 
     /// The sheets, the start error and the toasts.
     private func sheets<V: View>(_ page: V, _ m: Mode) -> some View {
-        let (b, keyed, machineKeyed, registryKeys) = (m.b, m.keyed, m.machineKeyed, m.registryKeys)
+        let (b, keyed) = (m.b, m.keyed)
         return page
-        .modifier(BoardAnswers(store: store, desk: keyed || machineKeyed ? keys : nil, drawsRefusal: false, onAnswered: { hasFocus = !registryKeys }))
+        .modifier(BoardAnswers(store: store, desk: keyed ? keys : nil, drawsRefusal: false, onAnswered: { hasFocus = !keyed }))
         .sheet(item: $sheet) { d in NewTaskSheet(board: b, draft: d, onCreate: create) }
         .alert("Could not start", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorOffer = nil } })) {
             if let offer = errorOffer {
@@ -338,8 +313,8 @@ struct BoardView: View {
             if kept != selection { selection = kept }
         }
         // A day outside the calendar's window is read once, when it is shown.
-        .task(id: nav.today && !inboxMode ? shownDay(today) : nil) {
-            guard nav.today, !inboxMode, let date = BoardLogic.date(ofDay: shownDay(today)), !CalendarService.holds(date) else { dayEvents = []; return }
+        .task(id: nav.today ? shownDay(today) : nil) {
+            guard nav.today, let date = BoardLogic.date(ofDay: shownDay(today)), !CalendarService.holds(date) else { dayEvents = []; return }
             dayEvents = await nav.events(on: date)
         }
         // The sidebar's old "Waiting on you" is the Inbox now: a filter naming it opens the Inbox.
@@ -359,7 +334,7 @@ struct BoardView: View {
 
     private func load() {
         openInboxIfAsked()
-        hasFocus = !(store.board.machine != nil && nav.ritual == nil && (!inboxMode && nav.band == .board || inboxMode && inboxMachine.isOn))
+        hasFocus = !(store.board.machine != nil && nav.ritual == nil && nav.band == .board)
         if let id = nav.openTask { focused = id; selectedTask = id; nav.openTask = nil }
     }
 
@@ -373,16 +348,14 @@ struct BoardView: View {
     // MARK: - Pieces
 
     private func header(_ b: Board, today: String, groups: [Group], matching: Int, dayLine: String,
-                        inbox: Int, needsYou: Int, reading: Bool) -> some View {
+                        reading: Bool) -> some View {
         let open = BoardLogic.open(b, filter: filter)
         let filtering = filter.activeCount > 0 || !filter.query.isEmpty
-        let inInbox = inboxMode
         return WindowBand {
             VStack(alignment: .leading, spacing: 1) {
-                Text(inInbox ? "Inbox" : nav.today ? TodayPlan.title(day: shownDay(today), today: today) : Self.title(filter: filter, board: b))
+                Text(nav.today ? TodayPlan.title(day: shownDay(today), today: today) : Self.title(filter: filter, board: b))
                     .font(.system(size: 13, weight: .semibold))
-                Text(inInbox ? Inbox.summary(count: inbox, of: filtering ? needsYou : nil)
-                             : nav.today ? dayLine
+                Text(nav.today ? dayLine
                              : reading ? "Reading the board…"
                              : filtering ? Self.summary(matching: matching, open: open.count)
                              : BoardLogic.summary(open: open.count, working: open.filter { $0.machine?.running == true }.count,
@@ -392,18 +365,15 @@ struct BoardView: View {
             Spacer(minLength: 8)
             controls(b, groups: groups)
         } trailing: {
-            // The Inbox acts in place, as the study draws it: no inspector toggle (Open still opens it).
-            if !inInbox, let inspector { InspectorToggle(isOn: inspector) }
+            if let inspector { InspectorToggle(isOn: inspector) }
         }
     }
 
-    /// Board | Today, Filter, Display, the rituals, New task; the Inbox has Filter only.
+    /// Board | Today, Filter, Display, the rituals, New task.
     @ViewBuilder private func controls(_ b: Board, groups: [Group]) -> some View {
-        if !inboxMode {
-            ThemedSegments(segments: Self.bands, selection: Binding(get: { nav.band }, set: { nav.band = $0 }), raised: true)
-                .fixedSize()
-                .help("Board · Today (\(BoardKeySurface.keycap(.byToday) ?? "")). Board: every ticket by its stage. Today: the days, every ticket on the day you put it.")
-        }
+        ThemedSegments(segments: Self.bands, selection: Binding(get: { nav.band }, set: { nav.band = $0 }), raised: true)
+            .fixedSize()
+            .help("Board · Today (\(BoardKeySurface.keycap(.byToday) ?? "")). Board: every ticket by its stage. Today: the days, every ticket on the day you put it.")
         filterAndModes(b, groups: groups)
     }
 
@@ -425,9 +395,7 @@ struct BoardView: View {
             BoardFilterMenu(filter: $filter, board: b, waiting: runs.waiting(in: b), running: runs.running(in: b),
                             start: BoardFilterCategory.active(filter).first ?? .project)
         }
-        if inboxMode {
-            // The Inbox's band: Filter only.
-        } else if nav.today {
+        if nav.today {
             // Today's Display is saved at once: it has no draft and no saved views.
             ComposerChip(open: showDisplay, help: "Not planned, hours, free time, weekends, done", chevron: false, action: { showDisplay.toggle() }) {
                 Label("Display", systemImage: "line.3.horizontal")
@@ -454,12 +422,12 @@ struct BoardView: View {
                                  onSave: { store.saveViewOptions(shownOptions, to: filter.view); viewDraft = nil })
             }
         }
-        if !inboxMode, !nav.today {
+        if !nav.today {
             ComposerChip(open: showInsights, help: "Insights", chevron: false, action: toggleInsights) {
                 Image(systemName: "chart.bar").accessibilityLabel("Insights")
             }
         }
-        if b.settings.rituals, !inboxMode {
+        if b.settings.rituals {
             // One ritual button, the one that fits the hour (the study's Rituals);
             // its right-click holds both. With none offered (between noon and the
             // shutdown hour, or once done), a quiet button still reaches both.
@@ -494,7 +462,7 @@ struct BoardView: View {
                 .popover(isPresented: $showRituals, arrowEdge: .bottom) { ritualList }
             }
         }
-        if !inboxMode { newTaskButton }
+        newTaskButton
     }
 
     private var newTaskButton: some View {
@@ -844,7 +812,7 @@ struct BoardView: View {
             selection = []
             focused = id; selectedTask = id
         }
-        if board.machine != nil, !inboxMode, nav.band == .board { keys.refocus() } else { hasFocus = true }
+        if board.machine != nil, nav.band == .board { keys.refocus() } else { hasFocus = true }
     }
 
     /// No card left: one line, and Clear.
@@ -903,7 +871,7 @@ struct BoardView: View {
         return BoardCardView(task: t, context: .init(t, in: b), view: view, session: runs.liveSession(for: t), runState: runs.state(of: t),
                       focused: focused == t.id, selected: selection.contains(t.id), open: selectedTask == t.id,
                       ghost: look.ghost, canStart: canStart,
-                      statusColumn: nav.today && !inboxMode ? BoardLogic.stage(of: t) : nil,
+                      statusColumn: nav.today ? BoardLogic.stage(of: t) : nil,
                       suggested: look.suggested,
                       onToggleDone: { store.setDone(t.id, !t.isDone) },
                       onStart: { start(t.id) }, onApprove: { store.approve(t.id) },
@@ -1233,7 +1201,7 @@ struct BoardView: View {
         case .moveToToday:
             // Today has no focused card: t shows today itself.
             if nav.today { day = nil } else if let f = focused { store.schedule(f, on: store.today) }
-        case .todayMode: if inboxMode { nav.showToday() } else { nav.today.toggle() }
+        case .todayMode: nav.today.toggle()
         case .inboxMode: nav.showInbox()
         case .search: nav.focusSearch()
         case .priority(let p):

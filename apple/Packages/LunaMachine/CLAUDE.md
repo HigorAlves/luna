@@ -10,7 +10,7 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `DockerCleanup.swift` — `/docker/usage`, `/docker/cleanup` and `settings/docker`'s values: the wire types, `DockerValues`, and `DockerDesk` (the usage, a cleanup that is a dry run first, its job read until it ends)
 - `GitHubSettingsValues.swift` — `settings/github`'s values, typed: the review bots (`trustedBots`)
 - `GitHubWire.swift` — the PR wire types, with `MyReview`, `updatedSinceMyReview`, the cheap facts and the blocker
-- `InboxBook.swift`
+- `InboxBook.swift` — the machine's list with a person's marks on top, the snoozed and done lists, which notices were heard
 - `JiraMapping.swift`
 - `JiraMappingDesk.swift`
 - `Lenient.swift`
@@ -19,7 +19,7 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `MachineDate.swift` — the backend's times, with or without a fraction
 - `MachineDate.swift` — the backend's times, with or without a fraction
 - `MachineClient+GitHub.swift`
-- `MachineClient+Inbox.swift`
+- `MachineClient+Inbox.swift` — the inbox (`?state=`), its item's facts, the hints (`act`), the digest, the notices with their words
 - `MachineClient+Jira.swift`
 - `MachineClient+Ops.swift`
 - `MachineClient+Planner.swift`

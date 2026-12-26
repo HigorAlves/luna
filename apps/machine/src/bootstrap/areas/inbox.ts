@@ -8,13 +8,13 @@ import { inboxErrors, inboxRoutes } from "@hardness/adapters/http";
 import { toTask } from "@hardness/adapters/http";
 import { PgInboxStore, PgTicketFacts } from "@hardness/adapters/persistence";
 import type { ComplianceDrafts } from "@hardness/application/compliance";
-import { Inbox, type InboxNews, type InboxReader } from "@hardness/application/inbox";
+import { Inbox, type InboxHints, type InboxNews, type InboxReader } from "@hardness/application/inbox";
 import type { InboxStore } from "@hardness/application/inbox";
 import type { Pipeline } from "@hardness/application/pipeline";
 import type { PullsPort } from "@hardness/application/github";
 import type { SlaClocks } from "@hardness/application/inbox";
 import type { TicketMachine } from "@hardness/application/tickets";
-import type { TicketFacts } from "@hardness/domain/inbox";
+import { type EndedTicket, type NoticeSubject, type TicketFacts, prKey } from "@hardness/domain/inbox";
 import type { TaskRow } from "@hardness/domain/tasks";
 
 export interface InboxAreaDeps {
@@ -32,6 +32,8 @@ export interface InboxAreaDeps {
   /** A checkout's `owner/name`; null for one with no GitHub remote. */
   repoOf(path: string): Promise<string | null>;
   mcp?: { servers(): readonly McpServerConfig[]; loggedIn(server: McpServerConfig): Promise<boolean> };
+  /** What runs an item's hint; a part that is absent is off (503 `hint_off`). */
+  hints?: InboxHints;
   /** The stream's `invalidations(bus)`. */
   news: InboxNews;
   settings?: () => Promise<InboxSettings>;
@@ -43,6 +45,8 @@ export interface InboxAreaDeps {
 
 /** A move in Jira this far back is still said after a restart. */
 const MOVES_MS = 24 * 60 * 60 * 1000;
+/** A ticket that ended this far back is still said as closed. */
+const ENDED_MS = MOVES_MS;
 const basename = (path: string): string => path.replace(/\/+$/, "").split("/").at(-1) ?? path;
 
 /** What the inbox reads, over the machine's parts; one that is off reads as empty. */
@@ -52,7 +56,13 @@ export function inboxReader(deps: InboxAreaDeps): InboxReader {
   return {
     ticketsSignature: () => facts.signature(),
     async tickets() {
-      const rows = (await deps.pipeline.list()).filter((row) => !isTerminal(row.state));
+      const all = await deps.pipeline.list();
+      const rows = all.filter((row) => !isTerminal(row.state));
+      const since = now().getTime() - ENDED_MS;
+      const ended = all.flatMap((row): EndedTicket[] => {
+        const at = row.stateSince ?? row.updatedAt;
+        return (row.state === "closed" || row.state === "archived") && at.getTime() >= since ? [{ id: row.id, state: row.state, at: at.toISOString() }] : [];
+      });
       const ids = rows.map((row) => row.id);
       const [glances, slas, holds, moves] = await Promise.all([
         deps.pipeline.glances(ids),
@@ -64,6 +74,7 @@ export function inboxReader(deps: InboxAreaDeps): InboxReader {
       const heard = await facts.lastEvents(tasks.filter(({ task }) => task.running).map(({ row }) => row.id));
       return {
         moves,
+        ended,
         tickets: tasks.map(({ row, task }): TicketFacts => {
           const hold = holds.get(row.id);
           return { task, stateSince: row.stateSince?.toISOString() ?? null, lastEventAt: heard.get(row.id)?.toISOString() ?? null, actions: deps.ticketActions(row, task.gate), hold: hold ? { why: hold.why, at: hold.at.toISOString() } : null };
@@ -95,6 +106,24 @@ export function inboxReader(deps: InboxAreaDeps): InboxReader {
   };
 }
 
+/** What the notices are about as the machine holds it now; a ticket or a PR that is gone has no entry, so its notice has no words. */
+function noticeSubjectsOf(deps: InboxAreaDeps) {
+  return async (refs: ReadonlyArray<{ entity: "task" | "pr"; id: string }>): Promise<Map<string, NoticeSubject>> => {
+    const subjects = new Map<string, NoticeSubject>();
+    const taskIds = new Set(refs.filter((r) => r.entity === "task").map((r) => r.id));
+    if (taskIds.size > 0) {
+      const rows = (await deps.pipeline.list()).filter((row) => taskIds.has(row.id));
+      const glances = await deps.pipeline.glances(rows.filter((row) => !isTerminal(row.state)).map((row) => row.id));
+      for (const row of rows) subjects.set(`task:${row.id}`, { task: toTask(row, null, null, glances.get(row.id) ?? null), pr: null });
+    }
+    if (refs.some((r) => r.entity === "pr")) {
+      const prs = new Map((deps.pulls?.snapshot.prs ?? []).map((pr) => [prKey(pr), pr]));
+      for (const { entity, id } of refs) if (entity === "pr" && prs.has(id)) subjects.set(`pr:${id}`, { task: null, pr: prs.get(id)! });
+    }
+    return subjects;
+  };
+}
+
 export function inboxArea(deps: InboxAreaDeps) {
   const inbox = new Inbox({
     reader: inboxReader(deps),
@@ -107,6 +136,8 @@ export function inboxArea(deps: InboxAreaDeps) {
       const glances = await deps.pipeline.glances(rows.filter((row) => !isTerminal(row.state)).map((row) => row.id));
       return rows.map((row) => toTask(row, null, null, glances.get(row.id) ?? null));
     },
+    ...(deps.hints ? { hints: deps.hints } : {}),
+    noticeSubjects: noticeSubjectsOf(deps),
     decide: async (taskId, gate) => void (await deps.pipeline.decide(taskId, "approved", undefined, undefined, { gate })),
     ...(deps.settings ? { settings: deps.settings } : {}),
     ...(deps.now ? { now: deps.now } : {}),

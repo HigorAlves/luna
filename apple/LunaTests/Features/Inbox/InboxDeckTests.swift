@@ -1,5 +1,6 @@
 import Testing
 import AppKit
+import LunaMachine
 @testable import Luna
 import LunaCore
 import LunaDesign
@@ -39,9 +40,10 @@ struct InboxDeckTests {
     }
 
     private func make(reviews: [Int] = [212], held: HookServer.HeldRequests = .init(), clock: Clock = Clock(),
-                      drafts: IslandDrafts? = nil) -> (InboxDeck, Stub) {
+                      drafts: IslandDrafts? = nil, machine: InboxMachine? = nil) -> (InboxDeck, Stub) {
         var collaborators = InboxDeck.Collaborators()
         if let drafts { collaborators.drafts = drafts }
+        if let machine { collaborators.machine = machine }
         // The closing beat waits no real seconds: a test waits on its end, not on the clock.
         let deck = InboxDeck(held: held, collaborators: collaborators, sleep: { _ in }, now: { clock.now })
         let stub = Stub()
@@ -313,6 +315,85 @@ struct InboxDeckTests {
         #expect(es.map(\.kind) == [.question, .review])
         #expect(es[0].question?.question == "Which one?")
     }
+
+    // MARK: - The window's answers
+
+    @Test func aRequestSnoozesHereLeavesTheQueueAndWakes() throws {
+        let clock = Clock()
+        let (deck, _) = make(reviews: [1, 2], clock: clock)
+        let e = try #require(deck.entries().first)
+        let until = clock.now.addingTimeInterval(3600)
+        deck.snooze(e, until: until)
+        #expect(deck.entries(now: clock.now).count == 1 && !deck.entries(now: clock.now).contains { $0.id == e.id })
+        #expect(deck.heldHere(now: clock.now).map(\.entry.id) == [e.id] && deck.heldHere(now: clock.now).map(\.until) == [until])
+        #expect(deck.visit.answered.isEmpty, "the window is no visit")
+        deck.wake(e.id)
+        #expect(deck.entries(now: clock.now).count == 2)
+        #expect(deck.heldHere(now: clock.now).isEmpty)
+    }
+
+    @Test func whatIsHeldHereComesSoonestFirst() {
+        let clock = Clock()
+        let (deck, _) = make(reviews: [1, 2], clock: clock)
+        let es = deck.entries()
+        deck.snooze(es[0], until: clock.now.addingTimeInterval(7200))
+        deck.snooze(es[1], until: clock.now.addingTimeInterval(60))
+        #expect(deck.heldHere(now: clock.now).map(\.entry.id) == [es[1].id, es[0].id])
+        #expect(deck.heldHere(now: clock.now.addingTimeInterval(3600)).map(\.entry.id) == [es[0].id], "one that woke is no longer held")
+    }
+
+    @Test func aDeniedRequestGoesBackWithTheNote() {
+        let collaborators = InboxDeck.Collaborators()
+        let hooks = collaborators.hooks
+        hooks.releaseAllHeldReplies()
+        let sent = HeldReplyTests.Sent()
+        hooks.processPermissionRequest(reply: HookServer.Reply.stream(HookServer.StreamReply { sent.add($0) }),
+                                       payload: ["session_id": "deck-deny", "cwd": "/tmp/demo", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
+        let deck = InboxDeck(collaborators: collaborators, sleep: { _ in })
+        let held = hooks.held.approvals.filter { $0.sessionId == "deck-deny" }
+        #expect(held.count == 1)
+        deck.source = { now in var s = InboxQueue.Sources(now: now); s.approvals = held; return s }
+        let e = deck.entries()[0]
+        deck.deny(e, note: "  Use the test script.  ")
+        #expect(sent.all.first?["behavior"] as? String == "deny")
+        #expect(sent.all.first?["message"] as? String == "Use the test script.")
+        hooks.releaseAllHeldReplies()
+    }
+
+    @Test func aTerminalAskerNamesItsAgent() {
+        let c = InboxDeck.Collaborators()
+        #expect(InboxDeck.asker("deck-no-such-session", state: c.state, c).agent == .claudeCode)
+    }
+
+    #if !APPSTORE
+    @Test func aCardTakesTheItemsOwnState() throws {
+        guard case .object(var fields) = InboxJSON.item("task:a", split: "approve") else { throw Failure.shape }
+        fields["state"] = .string("awaiting_ship")
+        let item = InboxJSON.read(.object(fields))
+        let c = InboxDeck.Collaborators()
+        var ready = Set<String>()
+        let cards = InboxDeck.machineCards([item], inbox: InboxNeeds.Snapshot(board: Board(), facts: .init(), items: []), state: c.state, c, ready: &ready)
+        #expect(cards.first?.state == "awaiting_ship")
+        #expect(InboxQueue.machineEntry(try #require(cards.first), git: false, ready: []).kind == .ship)
+    }
+
+    private enum Failure: Error { case shape }
+
+    @Test func aMachineItemSnoozesOnTheMachineWithItsTime() async throws {
+        let machine = InboxMachine(reads: { .init(tickets: true, github: true) })
+        let source = FakeInboxSource([InboxJSON.item(InboxJSON.taskKey)])
+        machine.take(source)
+        let (deck, _) = make(reviews: [], machine: machine)
+        let item = InboxJSON.read(InboxJSON.item(InboxJSON.taskKey))
+        let e = InboxQueue.machineEntry(.init(item: item), git: false, ready: [])
+        let until = Date().addingTimeInterval(3600)
+        deck.snooze(e, until: until)
+        await eventually("the machine is told") { !source.marks.isEmpty }
+        #expect(source.marks.map(\.0) == [item.key])
+        #expect(source.marks.first?.1 == .snooze(until: until))
+        #expect(deck.snoozes.isEmpty, "nothing is held on this Mac")
+    }
+    #endif
 }
 
 /// When the Inbox's card holds the island's keys, pure.
@@ -357,4 +438,5 @@ struct InboxCardKeysTests {
         #expect(InboxCardKeys.handles(.skip, at: .inbox))
         #expect(!InboxCardKeys.handles(.primary, at: .none))
     }
+
 }

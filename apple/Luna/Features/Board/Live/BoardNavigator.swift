@@ -79,8 +79,6 @@ final class BoardNavigator {
         get { band == .today }
         set { band = newValue ? .today : .board }
     }
-    /// The Inbox's chip: a source (`InboxMachine.Source`), or All.
-    var inboxTab: String = Inbox.allTab
     /// What a drag picked up: a card or a template. Set by every drag that can
     /// reach Today's timeline (so a cancelled one is overwritten by the next),
     /// cleared by a drop; the timeline's preview takes its title and length.
@@ -247,12 +245,14 @@ final class BoardNavigator {
         WindowOpener.openBoard()
     }
 
-    /// The Inbox mode, in front of a task's page, a ritual or Sessions: from the notch's Up next, the sidebar's old view, or a tab.
-    func showInbox(tab: String? = nil, sendingBack: UUID? = nil) {
+    /// The Inbox asked for on a view, taken once by the window (`takeInboxView`).
+    private(set) var inboxView: InboxView? = nil
+
+    /// The Inbox mode on a view, in front of a task's page, a ritual or Sessions: from the notch's Up next and digest strip, the sidebar's old view or Harness mode.
+    func showInbox(view: InboxView = .needsYou) {
         pageTask = nil
         ritual = nil
-        if let tab { inboxTab = tab }
-        inboxSendBack = sendingBack
+        inboxView = view
         gitPending = false
         jiraPending = false
         machinePending = false
@@ -261,18 +261,28 @@ final class BoardNavigator {
         WindowOpener.openBoard()
     }
 
-    /// The window's Inbox on the machine's digest.
-    func showDigest() {
-        showInbox(tab: Inbox.allTab)
-        inboxDigest = true
+    /// The view the Inbox was asked for on, once.
+    func takeInboxView() -> InboxView? {
+        defer { inboxView = nil }
+        return inboxView
     }
 
-    /// The Inbox shows the digest in place of its list.
-    var inboxDigest = false
+    /// A ticket's full page on the board, with no card picked. The board is asked for as `show(task:)` asks for it.
+    func showPage(_ id: UUID, on section: TicketSection? = nil) {
+        openPage(id, on: section)
+        openTask = nil
+        gitPending = false
+        jiraPending = false
+        machinePending = false
+        inboxPending = false
+        asks += 1
+        WindowOpener.openBoard()
+    }
 
-    /// The notch's Send back…: the plan whose Send back… the window's Inbox
-    /// puts up, asking why before anything goes. Taken once by the Inbox.
-    var inboxSendBack: UUID? = nil
+    /// The window's Inbox on the machine's digest.
+    func showDigest() {
+        showInbox(view: .changed)
+    }
 
     /// A session asked for from the notch (its window id, or a terminal's
     /// `claude_<id>`), taken once by the window's Sessions.

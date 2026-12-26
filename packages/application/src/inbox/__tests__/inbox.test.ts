@@ -5,16 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StaleGateError } from "@application/pipeline/pipeline.ts";
 import { memoryInboxStore } from "@hardness/testing/memory-inbox-store";
 import { pr, ticket } from "@hardness/testing/inbox-facts";
-import type { InboxFacts } from "@hardness/domain/inbox";
-import { Inbox, type InboxReader, NoInboxItemError, StaleInboxRevError } from "../inbox.ts";
+import type { EndedTicket, InboxFacts, NoticeSubject } from "@hardness/domain/inbox";
+import { HintFailedError, HintNotAllowedError, HintOffError, type InboxHints } from "../inbox-hints.ts";
+import { Inbox, type InboxReader, NoInboxItemError, StaleInboxItemError, StaleInboxRevError } from "../inbox.ts";
 
 const T0 = new Date("2026-10-28T10:00:00Z");
 const TASK = "0d3b8a4e-6f61-4f0e-9d8d-0c9d1b3f0001";
 const OTHER = "0d3b8a4e-6f61-4f0e-9d8d-0c9d1b3f0002";
 const gateTicket = (id = TASK, gate = "g1") => ticket(id, "awaiting_approval", { waiting: true, gate: { id: gate, state: "awaiting_approval", requested: {} } });
 
-function world(options: { store?: ReturnType<typeof memoryInboxStore>; settings?: InboxSettings; decide?: (id: string, gate: string) => Promise<void> } = {}) {
-  const facts: Partial<InboxFacts> & { prsReady?: boolean; moves?: Array<{ taskId: string; eventId: string }>; signature?: string } = {};
+interface WorldOptions {
+  store?: ReturnType<typeof memoryInboxStore>;
+  settings?: InboxSettings;
+  decide?: (id: string, gate: string) => Promise<void>;
+  hints?: InboxHints;
+  noticeSubjects?: (refs: ReadonlyArray<Notice["ref"]>) => Promise<Map<string, NoticeSubject>>;
+}
+
+function world(options: WorldOptions = {}) {
+  const facts: Partial<InboxFacts> & { prsReady?: boolean; moves?: Array<{ taskId: string; eventId: string }>; ended?: EndedTicket[]; signature?: string } = {};
   const reads: string[] = [];
   const broken = new Set<string>();
   const clock = { at: T0.getTime() };
@@ -26,7 +35,7 @@ function world(options: { store?: ReturnType<typeof memoryInboxStore>; settings?
   const reader: InboxReader = {
     // Every reading differs unless a test says what the rows are.
     ticketsSignature: async () => broken.has("signature") ? Promise.reject(new Error("down")) : facts.signature ?? String(reads.length + Math.random()),
-    tickets: () => read("tickets", { tickets: facts.tickets ?? [], moves: facts.moves ?? [] }),
+    tickets: () => read("tickets", { tickets: facts.tickets ?? [], moves: facts.moves ?? [], ended: facts.ended ?? [] }),
     prs: () => read("prs", facts.prsReady === false ? null : (facts.prs ?? [])),
     drafts: () => read("drafts", { ticketDrafts: facts.ticketDrafts ?? [], complianceDrafts: facts.complianceDrafts ?? [] }),
     bases: () => read("bases", facts.bases ?? []),
@@ -47,6 +56,8 @@ function world(options: { store?: ReturnType<typeof memoryInboxStore>; settings?
       decided.push(`${id} ${gate}`);
     },
     settings: async () => options.settings ?? { muted: [] },
+    ...(options.hints ? { hints: options.hints } : {}),
+    ...(options.noticeSubjects ? { noticeSubjects: options.noticeSubjects } : {}),
     now: () => new Date(clock.at),
     pokeMs: 50,
     warn: (line) => warned.push(line),
@@ -73,7 +84,7 @@ describe("GET /inbox", () => {
     expect(all.seq).toBe(42);
     expect(all.counts).toMatchObject({ all: 3, approve: 1, failed: 1 });
     expect(all.items[0]).toMatchObject({ rev: 0, seenAt: null, snoozedUntil: null, doneAt: null });
-    expect(all.items[0]).not.toHaveProperty("episode");
+    expect(all.items[0], "the episode is what a hint is acted on").toHaveProperty("episode", "approve|g1");
     expect((await w.inbox.view("failed")).items.map((i) => i.taskId)).toEqual([OTHER]);
     expect((await w.inbox.view("failed")).counts.all, "the counts are of everything").toBe(3);
   });
@@ -506,5 +517,166 @@ describe("the digest", () => {
     const w = world();
     await w.inbox.digestSeen(new Date("2030-01-01T00:00:00Z"));
     expect((await w.inbox.digest(null)).since).toBe(T0.toISOString());
+  });
+});
+
+describe("GET /inbox?state=", () => {
+  const key = `task:${TASK}`;
+  const week = (days: number) => new Date(T0.getTime() + days * 86_400_000).toISOString();
+
+  it("lists what is snoozed, soonest to wake first, and not what is done", async () => {
+    const w = world();
+    w.facts.tickets = [gateTicket(), gateTicket(OTHER, "g2"), ticket("c", "awaiting_approval", { waiting: true, gate: { id: "g3", state: "awaiting_approval", requested: {} } })];
+    await w.inbox.patch(key, { snoozedUntil: week(3) }, 0);
+    await w.inbox.patch(`task:${OTHER}`, { snoozedUntil: week(1) }, 0);
+    await w.inbox.patch("task:c", { done: true }, 0);
+    const view = await w.inbox.view(undefined, "snoozed");
+    expect(view.items.map((i) => i.key)).toEqual([`task:${OTHER}`, key]);
+    expect(view).toMatchObject({ state: "snoozed", seq: 42 });
+    expect(view.counts, "the counts stay the needs list's").toMatchObject({ all: 0 });
+  });
+
+  it("lists what is done, newest first; a snooze that ended is in neither list", async () => {
+    const w = world();
+    w.facts.tickets = [gateTicket(), gateTicket(OTHER, "g2"), ticket("c", "awaiting_approval", { waiting: true, gate: { id: "g3", state: "awaiting_approval", requested: {} } })];
+    await w.inbox.patch(key, { done: true }, 0);
+    w.clock.at += 60_000;
+    await w.inbox.patch(`task:${OTHER}`, { done: true }, 0);
+    await w.inbox.patch("task:c", { snoozedUntil: new Date(T0.getTime() + 90_000).toISOString() }, 0);
+    expect((await w.inbox.view(undefined, "done")).items.map((i) => i.key)).toEqual([`task:${OTHER}`, key]);
+    w.clock.at += 120_000;
+    expect((await w.inbox.view(undefined, "snoozed")).items).toEqual([]);
+    expect((await w.inbox.view(undefined, "done")).items).toHaveLength(2);
+    expect((await w.inbox.view(undefined, "needs")).items.map((i) => i.key)).toEqual(["task:c"]);
+  });
+
+  it("leaves out an item whose mark was made at another episode", async () => {
+    const w = world();
+    w.facts.tickets = [gateTicket()];
+    await w.inbox.patch(key, { done: true }, 0);
+    w.facts.tickets = [gateTicket(TASK, "g2")];
+    expect((await w.inbox.view(undefined, "done")).items).toEqual([]);
+    expect((await w.inbox.view(undefined, "snoozed")).items).toEqual([]);
+    expect((await w.inbox.view()).items).toHaveLength(1);
+  });
+
+  it("keeps a split filter, and answers `needs` when no state is asked", async () => {
+    const w = world();
+    w.facts.tickets = [gateTicket(), ticket(OTHER, "escalated")];
+    await w.inbox.patch(key, { done: true }, 0);
+    await w.inbox.patch(`task:${OTHER}`, { done: true }, 0);
+    expect((await w.inbox.view("failed", "done")).items.map((i) => i.key)).toEqual([`task:${OTHER}`]);
+    expect((await w.inbox.view()).state).toBe("needs");
+  });
+});
+
+describe("POST /inbox/{key}/act", () => {
+  const draft = { ticket: "LUNA-41", id: "d1", kind: "plan", status: "waiting", title: "Plan", summary: "", since: T0.toISOString(), hash: "h1" };
+  const calls: string[] = [];
+  const hints: InboxHints = {
+    approveTicketDraft: async (ticketId, id, hash) => void calls.push(`approve ${ticketId} ${id} ${hash}`),
+    mcpLogin: async (server) => ({ url: `https://login.example/${server}` }),
+  };
+  beforeEach(() => void (calls.length = 0));
+
+  it("runs a draft's approve with its hash, reads the drafts again and answers the item as it stands", async () => {
+    const w = world({ hints: { approveTicketDraft: async (...args) => (await hints.approveTicketDraft!(...args), void (w.facts.ticketDrafts = [{ ...draft, status: "posted" }])) } });
+    w.facts.ticketDrafts = [draft];
+    await w.started();
+    w.reads.length = 0;
+    const acted = await w.inbox.act("ticket_draft:d1", "approve", "h1");
+    expect(calls).toEqual(["approve LUNA-41 d1 h1"]);
+    expect(acted).toEqual({ item: null, url: null });
+    expect(w.reads, "only the source the target came from").toEqual(["drafts"]);
+    await w.inbox.stop();
+  });
+
+  it("answers the page a login opens", async () => {
+    const w = world({ hints });
+    w.facts.mcp = [{ server: "figma", loggedIn: false }];
+    const acted = await w.inbox.act("mcp:figma", "login", "logged out");
+    expect(acted.url).toBe("https://login.example/figma");
+    expect(acted.item).toMatchObject({ key: "mcp:figma" });
+  });
+
+  it("refuses an episode that moved, with the item as it is, and sends nothing", async () => {
+    const w = world({ hints });
+    w.facts.ticketDrafts = [draft];
+    const error = await w.inbox.act("ticket_draft:d1", "approve", "old").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(StaleInboxItemError);
+    expect(error).toMatchObject({ current: { key: "ticket_draft:d1", episode: "h1" } });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an action the item has, a ticket's item, and a key that is not listed", async () => {
+    const w = world({ hints });
+    w.facts.mcp = [{ server: "figma", loggedIn: false }];
+    w.facts.tickets = [gateTicket()];
+    await expect(w.inbox.act("mcp:figma", "approve", "logged out")).rejects.toThrow(HintNotAllowedError);
+    await expect(w.inbox.act(`task:${TASK}`, "approve", "approve|g1")).rejects.toThrow(HintNotAllowedError);
+    await expect(w.inbox.act("mcp:nope", "login", "x")).rejects.toThrow(NoInboxItemError);
+  });
+
+  it("acts on an item that is marked done or snoozed: it is listed whatever its marks", async () => {
+    const w = world({ hints });
+    w.facts.mcp = [{ server: "figma", loggedIn: false }];
+    await w.inbox.patch("mcp:figma", { done: true }, 0);
+    expect((await w.inbox.act("mcp:figma", "login", "logged out")).url).toBe("https://login.example/figma");
+  });
+
+  it("says a hint that is absent is off, and keeps the service's message when it fails", async () => {
+    const off = world({ hints: {} });
+    off.facts.mcp = [{ server: "figma", loggedIn: false }];
+    await expect(off.inbox.act("mcp:figma", "login", "logged out")).rejects.toThrow(HintOffError);
+    const none = world();
+    none.facts.mcp = [{ server: "figma", loggedIn: false }];
+    await expect(none.inbox.act("mcp:figma", "login", "logged out")).rejects.toThrow(HintOffError);
+    const broken = world({ hints: { mcpLogin: async () => Promise.reject(new Error("server refused")) } });
+    broken.facts.mcp = [{ server: "figma", loggedIn: false }];
+    await expect(broken.inbox.act("mcp:figma", "login", "logged out")).rejects.toThrow(HintFailedError);
+    await expect(broken.inbox.act("mcp:figma", "login", "logged out")).rejects.toThrow("server refused");
+  });
+});
+
+describe("notices in words", () => {
+  const subject = (title: string): NoticeSubject => ({ task: { id: TASK, title, identifier: "LUNA-41", state: "awaiting_approval", resumeTo: null, reason: null, lastRun: null, jira: null, failedCheck: null }, pr: null });
+
+  async function made(options: WorldOptions) {
+    const w = world(options);
+    await w.started();
+    w.facts.tickets = [gateTicket()];
+    w.inbox.poke({ type: "task.updated" });
+    await vi.advanceTimersByTimeAsync(60);
+    return w;
+  }
+
+  it("carry the machine's words when noticeSubjects is given, asked once for the page", async () => {
+    const asked: Array<ReadonlyArray<Notice["ref"]>> = [];
+    const w = await made({ noticeSubjects: async (refs) => (asked.push(refs), new Map([[`task:${TASK}`, subject("Export CSV")]])) });
+    const [notice] = await w.inbox.notices(null, 50);
+    expect(notice).toMatchObject({ kind: "needs_you", title: "The plan for LUNA-41 is ready", key: "LUNA-41", tone: "plain", actor: null });
+    expect(asked).toEqual([[{ entity: "task", id: TASK }]]);
+  });
+
+  it("carry null words when what they are about is gone", async () => {
+    const w = await made({ noticeSubjects: async () => new Map() });
+    expect((await w.inbox.notices(null, 50))[0]).toMatchObject({ kind: "needs_you", title: null, key: null, line: null, tone: null, actor: null });
+  });
+
+  it("carry no words without noticeSubjects", async () => {
+    const w = await made({});
+    const [notice] = await w.inbox.notices(null, 50);
+    expect(notice).toBeDefined();
+    expect(notice).not.toHaveProperty("title");
+  });
+
+  it("are made of the tickets that ended", async () => {
+    const w = world();
+    await w.started();
+    w.facts.ended = [{ id: TASK, state: "closed", at: "2026-10-28T09:00:00.000Z" }];
+    w.inbox.poke({ type: "task.updated" });
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await w.kinds()).toEqual([`closed ${TASK}`]);
+    await w.inbox.stop();
   });
 });

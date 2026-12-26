@@ -18876,6 +18876,14 @@
           },
           "seq": {
             "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "needs",
+              "snoozed",
+              "done"
+            ]
           }
         },
         "required": [
@@ -19064,6 +19072,199 @@
               "string",
               "null"
             ]
+          },
+          "ref": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "repo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "number": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "repo",
+              "number",
+              "url",
+              "host"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "hue": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "hue"
+            ]
+          },
+          "who": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "login": {
+                "type": "string"
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "login",
+              "host"
+            ]
+          },
+          "lastRun": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "stage": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage",
+              "outcome",
+              "summary",
+              "at"
+            ]
+          },
+          "tries": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pr": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checks": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "pending",
+                      "success",
+                      "failure"
+                    ]
+                  },
+                  "passed": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  },
+                  "failed": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "state",
+                  "passed",
+                  "total",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "repo",
+              "number",
+              "url",
+              "host",
+              "checks"
+            ]
+          },
+          "episode": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -19082,6 +19283,34 @@
           "seenAt",
           "snoozedUntil",
           "doneAt"
+        ]
+      },
+      "InboxActed": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InboxItem"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "url"
         ]
       },
       "Digest": {
@@ -19141,7 +19370,9 @@
               "gate_overdue",
               "stage_overdue",
               "jira_moved",
-              "pr"
+              "pr",
+              "shipped",
+              "closed"
             ]
           },
           "ref": {
@@ -19167,6 +19398,43 @@
             "type": "string"
           },
           "seenAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plain",
+              "warn",
+              "bad",
+              "good",
+              null
+            ]
+          },
+          "actor": {
             "type": [
               "string",
               "null"
@@ -51570,7 +51838,7 @@
           "Inbox"
         ],
         "summary": "What needs a person",
-        "description": "Every item that waits, oldest first: tickets at a gate, escalated, silent or paused; PRs and drafts that wait on you; and what the machine itself waits for (a base image, a budget, a Jira transition, an MCP login). `split` keeps one split; `counts` are of everything. `taskId` is null for an item that is about no ticket. A ticket that a session holds is in no split. `gate.auto` says when the machine answers the gate by itself. Items a person snoozed or marked done are left out until they are something else (a new gate, a thread that moved). The client merges in what only it knows: the requests of its own local sessions. They are not here. `inbox.changed` on the stream says when to read it again.",
+        "description": "Every item that waits, oldest first: tickets at a gate, escalated, silent or paused; PRs and drafts that wait on you; and what the machine itself waits for (a base image, a budget, a Jira transition, an MCP login). `split` keeps one split (`all` and nothing are every item); `counts` are of everything. `taskId` is null for an item that is about no ticket. A ticket that a session holds is in no split. `gate.auto` says when the machine answers the gate by itself. The needs list leaves out items a person snoozed or marked done until they are something else (a new gate, a thread that moved). `state=snoozed` and `state=done` list what a person marked that still stands as it was then; `counts` stay the needs list's. The client merges in what only it knows: the requests of its own local sessions. They are not here. `inbox.changed` on the stream says when to read it again.",
         "parameters": [
           {
             "schema": {
@@ -51583,12 +51851,23 @@
                 "stale",
                 "pr",
                 "machine"
-              ],
-              "description": "One split; `all` and nothing are every item"
+              ]
             },
             "required": false,
-            "description": "One split; `all` and nothing are every item",
             "name": "split",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "needs",
+                "snoozed",
+                "done"
+              ]
+            },
+            "required": false,
+            "name": "state",
             "in": "query"
           }
         ],
@@ -51796,6 +52075,160 @@
           },
           "500": {
             "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/inbox/{key}/act": {
+      "post": {
+        "operationId": "actOnInboxItem",
+        "tags": [
+          "Inbox"
+        ],
+        "summary": "Run an item's hint",
+        "description": "A draft posted or kept back, an image approved, an MCP login started, each through its own service. A ticket's item is answered on its own routes.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The item's `key`, percent-encoded"
+            },
+            "required": true,
+            "description": "The item's `key`, percent-encoded",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "ignore",
+                      "login"
+                    ]
+                  },
+                  "episode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "action",
+                  "episode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The item as it stands after, and the page a login opens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxActed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model gave no valid answer, or GitHub refused (`github_failed`, `github_unauthorized`, in GitHub's words), or Jira did (`jira_failed`, `jira_unauthorized`, `jira_forbidden`, `jira_unreachable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The feature is off on this machine (no agents, no sandbox, no compliance…)",
             "content": {
               "application/json": {
                 "schema": {
@@ -52133,7 +52566,7 @@
           "Inbox"
         ],
         "summary": "What was worth saying out loud",
-        "description": "Ids and a kind, oldest first, 500 at most: ask again with the last one's `at` as `since` and its `id` as `after`. Each was made once, for the moment its item entered the condition, and lives 30 days. The client builds the sentence from the item. `notices.changed` on the stream says there are new ones. What already waited when a part was first read is not said. Made only while `settings/inbox` is enabled.",
+        "description": "Ids, a kind and the machine's words for it as it stands now (null when what it is about is gone), oldest first, 500 at most: ask again with the last one's `at` as `since` and its `id` as `after`. Each was made once, for the moment its item entered the condition, and lives 30 days. `notices.changed` on the stream says there are new ones. What already waited when a part was first read is not said. Made only while `settings/inbox` is enabled.",
         "parameters": [
           {
             "schema": {

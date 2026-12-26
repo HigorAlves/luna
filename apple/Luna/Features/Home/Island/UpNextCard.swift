@@ -114,7 +114,7 @@ struct UpNextCard: View {
         case .tab(let tab): state.open(tab)
         case .integration(let integration): state.openIntegration(integration)
         case .plan: state.setView(.plan)
-        case .inbox: navigator.showInbox(tab: Inbox.upNextTab())
+        case .inbox: navigator.showInbox(view: .needsYou)
         case .board(let task):
             if let task { navigator.show(task: task) } else { navigator.showToday() }
         case .coach:

@@ -11,13 +11,18 @@ import LunaDesign
 enum InboxJSON {
     static func item(_ key: String, kind: String = "ticket", split: String = "approve", task: String? = TicketJSON.id.uuidString.lowercased(), title: String = "Resume sessions", why: String = "approve plan",
                      since: String = "2026-12-01T10:00:00.000Z", gate: String? = "g1", together: Bool = true, priority: String? = nil, overdue: Bool = false, actions: [WireValue] = [TicketJSON.action("approve")],
-                     rev: Int = 0, seen: String? = nil, done: String? = nil, snoozed: String? = nil) -> WireValue {
+                     rev: Int = 0, seen: String? = nil, done: String? = nil, snoozed: String? = nil, refURL: String? = nil, episode: String? = nil) -> WireValue {
         func text(_ s: String?) -> WireValue { s.map(WireValue.string) ?? .null }
         let g: WireValue = gate.map { ["id": .string($0), "auto": .null, "autoOff": .null, "together": .bool(together)] } ?? .null
-        return ["key": .string(key), "kind": .string(kind), "taskId": text(task), "split": .string(split), "title": .string(title), "why": .string(why), "since": .string(since), "overdue": .bool(overdue),
+        var fields: [String: WireValue] = ["key": .string(key), "kind": .string(kind), "taskId": text(task), "split": .string(split), "title": .string(title), "why": .string(why), "since": .string(since), "overdue": .bool(overdue),
                 "priority": text(priority), "gate": g, "actions": .array(actions), "rev": .int(rev), "seenAt": text(seen), "snoozedUntil": text(snoozed), "doneAt": text(done)]
+        if let refURL { fields["ref"] = ["label": .string(title), "url": .string(refURL)] }
+        if let episode { fields["episode"] = .string(episode) }
+        return .object(fields)
     }
     static func view(_ items: [WireValue]) -> String { TicketJSON.text(["items": .array(items), "counts": ["all": .int(items.count)], "seq": 100]) }
+    /// A marked list: it says which one it is, as a newer machine does.
+    static func marked(_ state: String, _ items: [WireValue]) -> String { TicketJSON.text(["items": .array(items), "counts": ["all": .int(items.count)], "seq": 100, "state": .string(state)]) }
     static func read(_ value: WireValue) -> MachineInbox.Item { try! value.decoded() }
     static func notice(_ id: String, _ kind: String = "needs_you", entity: String = "task", ref: String = TicketJSON.id.uuidString.lowercased(), at: String = "2026-12-01T10:00:00.000Z", seen: String? = nil) -> WireValue {
         ["id": .string(id), "kind": .string(kind), "ref": ["entity": .string(entity), "id": .string(ref)], "at": .string(at), "seenAt": seen.map(WireValue.string) ?? .null]
@@ -55,6 +60,10 @@ struct MachineInboxTests {
         try await domain.readAfterReady(nil)
     }
 
+    /// What the list and the ledger read, not the marked lists or the feed.
+    private func needsReads() -> Int { machine.calls.filter { $0.key == "GET /inbox" && $0.query["state"] == nil }.count }
+    private func ledgerReads() -> Int { machine.calls.filter { $0.key == "GET /notices" && ($0.query["since"] == nil || $0.query["after"] != nil) }.count }
+
     private func settled(_ what: String, _ done: () -> Bool) async { await eventually(what) { done() } }
     private func changed(_ domain: MachineInboxDomain, _ name: String) { domain.heard(StreamMessage.read(ServerSentEvent(event: "\(name).changed", data: #"{"type":"\#(name).changed"}"#))) }
 
@@ -64,7 +73,7 @@ struct MachineInboxTests {
         try await live(r.domain)
         #expect(r.inbox.items?.map(\.key) == [InboxJSON.taskKey] && r.inbox.digestLine == "1 shipped" && !r.inbox.makesNoNotices)
         r.domain.statusChanged(.down("The Luna machine isn't running."))
-        #expect(r.inbox.items?.count == 1 && r.domain.refusal == "The Luna machine isn't running.", "what was read stays, and nothing local comes back")
+        #expect(r.inbox.items == [] && r.domain.refusal == "The Luna machine isn't running.", "down shows nothing of the machine")
         r.domain.forget()
         #expect(r.inbox.items == nil && !r.inbox.isOn)
     }
@@ -107,7 +116,7 @@ struct MachineInboxTests {
         #expect(await r.inbox.done(r.inbox.items![0], name: "x") == nil && r.inbox.lastDone?.rev == 1)
         machine.answer("GET /inbox", 200, InboxJSON.view([]))
         changed(r.domain, "inbox")
-        await settled("gone") { machine.count("GET /inbox") == 2 && r.domain.rev(of: "pr:acme/app#7") == nil }
+        await settled("gone") { needsReads() == 2 && r.domain.rev(of: "pr:acme/app#7") == nil }
         machine.answer("GET /inbox", 200, InboxJSON.view([InboxJSON.pr]))
         machine.answer(path, 200, TicketJSON.text(InboxJSON.item("pr:acme/app#7", kind: "pr", split: "pr", task: nil, gate: nil, rev: 2)))
         #expect(await r.inbox.undoDone() == nil && machine.last(path)?.headers["If-Match"] == "1" && machine.last(path)?.json == ["done": false])
@@ -142,7 +151,7 @@ struct MachineInboxTests {
         #expect(gates.map(\.ticket.id) == ["t1", "t2"], "only what one yes answers")
         await r.inbox.approveAll(gates)
         #expect(machine.last("POST /inbox/approve-all")?.json == ["split": "approve", "gates": [["taskId": "t1", "gate": "g1"], ["taskId": "t2", "gate": "g2"]]])
-        #expect(r.inbox.results.map(\.why) == [nil, "the gate is not the open one"] && InboxResultsCard.title(r.inbox.results) == "Approved 1 of 2")
+        #expect(r.inbox.results.map(\.why) == [nil, "the gate is not the open one"])
     }
 
     @Test func theDigestIsSeenUpToWhenItWasRead() async throws {
@@ -167,7 +176,7 @@ struct MachineInboxTests {
             }
         }
         try await live(r.domain)
-        await settled("caught up") { machine.count("GET /notices") == 3 }
+        await settled("caught up") { ledgerReads() == 3 }
         #expect(heard.notices.isEmpty && machine.count("POST /notices/seen") == 0)
 
         machine.respond("GET /notices") { call in (200, call.query["after"] == "n3" ? InboxJSON.notices([InboxJSON.notice("n4", at: "2026-12-01T10:02:00.000Z"), InboxJSON.notice("n5", "gate_overdue", at: "2026-12-01T10:02:00.000Z")]) : InboxJSON.notices([])) }
@@ -176,8 +185,8 @@ struct MachineInboxTests {
         #expect(heard.notices == [["n4"]], "both are about one ticket: one line")
         #expect(machine.last("POST /notices/seen")?.json == ["ids": ["n4", "n5"]])
         changed(r.domain, "notices")
-        let asked = machine.count("GET /notices")
-        await settled("asked again") { machine.count("GET /notices") > asked }
+        let asked = ledgerReads()
+        await settled("asked again") { ledgerReads() > asked }
         #expect(heard.notices.count == 1)
     }
 
@@ -186,7 +195,7 @@ struct MachineInboxTests {
         let r = rig()
         heard.says = false
         try await live(r.domain)
-        await settled("caught up") { machine.count("GET /notices") == 1 }
+        await settled("caught up") { ledgerReads() == 1 }
         machine.respond("GET /notices") { call in (200, call.query["after"] == nil ? InboxJSON.notices([InboxJSON.notice("n1")]) : InboxJSON.notices([])) }
         changed(r.domain, "notices")
         await settled("heard") { heard.notices.count == 1 }
@@ -201,7 +210,7 @@ struct MachineInboxTests {
         let r = rig(ledgers: ledgers)
         machine.respond("GET /notices") { call in (200, call.query["after"] == nil ? InboxJSON.notices([InboxJSON.notice("n1")]) : InboxJSON.notices([])) }
         try await live(r.domain)
-        await settled("caught up") { machine.count("GET /notices") == 2 }
+        await settled("caught up") { ledgerReads() == 2 }
         let again = rig(ledgers: ledgers)
         machine.respond("GET /notices") { call in (200, call.query["after"] == "n1" ? InboxJSON.notices([InboxJSON.notice("n2")]) : InboxJSON.notices([])) }
         try await live(again.domain)

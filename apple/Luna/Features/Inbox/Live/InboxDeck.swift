@@ -555,6 +555,45 @@ final class InboxDeck {
 
     // MARK: - Doing
 
+    /// Held back until then: the machine's item on the machine, anything else on this Mac, as S does.
+    /// The window is no visit, so nothing is recorded in it.
+    func snooze(_ e: InboxQueue.Entry, until: Date) {
+        if let item = e.machine {
+            Task { [weak self] in if let why = await self?.c.machine.mark(item.key, .snooze(until: until)) { self?.say(why, on: e) } }
+        } else {
+            snoozes[e.id] = until
+            wakeSnoozes(now: now())
+        }
+    }
+
+    /// Back now: what this Mac held back.
+    func wake(_ id: String) {
+        guard snoozes.removeValue(forKey: id) != nil else { return }
+        wakeSnoozes(now: now())
+    }
+
+    /// What this Mac holds back, soonest first. It reads the queue before the snoozes are applied.
+    func heldHere(now: Date = Date()) -> [(entry: InboxQueue.Entry, until: Date)] {
+        _ = generation
+        guard !snoozes.isEmpty else { return [] }
+        return cachedEntries().compactMap { e in
+            guard let until = snoozes[e.id], until > now else { return nil }
+            return (entry: e, until: until)
+        }.sorted { $0.until < $1.until }
+    }
+
+    /// Deny… with the person's note. A request gone meanwhile answers nothing, and nothing is recorded.
+    func deny(_ e: InboxQueue.Entry, note: String?, now: Date = Date()) {
+        guard let a = e.approval else { return }
+        let es = entries(now: now)
+        answering = true
+        defer { answering = false }
+        let text = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wasHeld = held.approvals.contains { $0.id == a.id }
+        c.hooks.decide(.deny, for: a.id, message: text?.isEmpty == false ? text : nil)
+        if wasHeld { record(e, .denied, es) }
+    }
+
     /// A button or its key, on one entry. Each is a path Luna already has.
     func perform(_ action: InboxQueue.Action, on e: InboxQueue.Entry, now: Date = Date()) {
         let es = entries(now: now)
@@ -739,9 +778,10 @@ final class InboxDeck {
         var out: [InboxQueue.MachineCard] = []
         for item in items {
             var card = InboxQueue.MachineCard(item: item)
+            card.state = item.state
             if let id = item.taskId.flatMap(UUID.init(uuidString:)), let t = inbox.board.tasks.first(where: { $0.id == id }) {
                 card.ticket = ticket(t, board: inbox.board, c.runs)
-                card.state = t.machine?.state
+                card.state = item.state ?? t.machine?.state
             }
             if item.kind == .pr, let url = InboxMachine.pullURL(item.key) {
                 card.pr = (gh?.reviewRequests ?? []).first { $0.url == url } ?? (gh?.myPullRequests ?? []).first { $0.url == url }
@@ -765,10 +805,10 @@ final class InboxDeck {
     /// Who asks: a session Luna runs ("Codex in the assistant"), else the terminal's.
     static func asker(_ sessionId: String, state: IslandState, _ c: Collaborators) -> InboxQueue.Asker {
         if let own = c.sessions.sessions.first(where: { $0.agentSessionId == sessionId }) {
-            return InboxQueue.Asker(who: "\(own.kind.displayName) in \(own.title)", project: own.cwd.lastPathComponent)
+            return InboxQueue.Asker(who: "\(own.kind.displayName) in \(own.title)", project: own.cwd.lastPathComponent, agent: own.kind)
         }
         let task = state.tasks.first { $0.id == HookServer.taskId(forSession: sessionId) }
-        return InboxQueue.Asker(who: "Claude Code", project: task?.name)
+        return InboxQueue.Asker(who: "Claude Code", project: task?.name, agent: .claudeCode)
     }
 
     /// A proposal as the queue shows it.
