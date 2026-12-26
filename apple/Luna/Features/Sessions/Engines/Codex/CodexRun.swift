@@ -138,8 +138,9 @@ final class CodexRun: @unchecked Sendable {
                 continue
             }
             let step = lock.withLock { stopped ? CodexStep() : stream.receive(incoming) }
-            // What the turn never took is said before its end, so it is the next turn.
-            if step.done { for id in lock.withLock({ stream.undelivered() }) { continuation.yield(.steer(id: id, delivered: false)) } }
+            // Over before its end is told: what the turn never took is said first, so it is the next turn,
+            // and a message or a name sent on that end goes to the next run, never to this one.
+            if step.done { end(failing: nil, said: true) }
             for event in step.events {
                 if case .started = event {
                     guard lock.withLock({ () -> Bool in defer { announced = true }; return !announced }) else { continue }
@@ -159,7 +160,6 @@ final class CodexRun: @unchecked Sendable {
                 onAsk?(ask)
             }
             for id in step.withdrawn where lock.withLock({ pending.removeValue(forKey: id) }) != nil { onWithdrawn?(id) }
-            if step.done { end(failing: nil, said: true) }
         }
         for id in lock.withLock({ stream.undelivered() }) { continuation.yield(.steer(id: id, delivered: false)) }
         let (finished, asked, quiet) = lock.withLock { (done, interrupted, stopped) }

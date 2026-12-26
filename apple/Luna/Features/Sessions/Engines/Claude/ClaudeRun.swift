@@ -138,11 +138,12 @@ final class ClaudeRun: @unchecked Sendable {
             }
             // A run already ended (a failure, a stop) has nothing more to say to Claude.
             if isLive { write(step.writes) }
+            // Over before its end is told: a message sent on that end starts the next run, never joins this one.
+            if step.done { end(failing: nil, said: true) }
             for event in step.events { continuation.yield(event) }
             for ask in step.permissions { onPermission?(ask) }
             for form in step.forms { continuation.yield(.form(form)) }
             for id in step.withdrawn { onWithdrawn?(id) }
-            if step.done { end(failing: nil, said: true) }
         }
         // The process is gone: what it never took waits for the next turn.
         for id in lock.withLock({ proto.undelivered() }) { continuation.yield(.steer(id: id, delivered: false)) }
