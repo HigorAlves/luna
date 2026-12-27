@@ -6,7 +6,7 @@ import LunaCore
 ///
 /// Claude is sent only the words and the names it may use (the apps on screen
 /// or parked, the saved desks): never a window's title, frame or text. It answers with one
-/// forced call of the `luna_request` tool, whose input is a `LunaRequest`.
+/// call of the `luna_request` tool, whose input is a `LunaRequest`.
 /// Not behind `#if !APPSTORE`: the Messages API is open to the sandbox, as the
 /// chat's is.
 @MainActor
@@ -38,9 +38,9 @@ final class ClaudeRequestModel: RequestModel {
     nonisolated static let toolName = "luna_request"
 
     /// The request: the utterance as the one user turn, and `luna_request`
-    /// forced, its `app`, `apps` and `desk` limited to the vocabulary. The
-    /// chat's model, on which a forced tool call is accepted; short, since
-    /// the answer is one small tool call.
+    /// asked for in the instructions (the chat's model refuses a forced call),
+    /// its `app`, `apps` and `desk` limited to the vocabulary. The answer is
+    /// one small tool call; the rest of `max_tokens` is room to think first.
     nonisolated static func body(for utterance: String, vocabulary: RequestVocabulary) -> JSONValue {
         typealias F = AppleRequestModel.Field
         // Plain strings when there are no names: the planner then finds no such window.
@@ -75,11 +75,12 @@ final class ClaudeRequestModel: RequestModel {
         ]
         return [
             "model": .string(ClaudeService.model),
-            "max_tokens": 300,
-            "system": .string(AppleRequestModel.instructions),
+            "max_tokens": 2048,
+            "output_config": ["effort": "low"],
+            "system": .string(AppleRequestModel.instructions + " Always answer with exactly one \(toolName) call, and no text."),
             "messages": [["role": "user", "content": [.text(utterance)]]],
             "tools": [tool],
-            "tool_choice": ["type": "tool", "name": .string(toolName)],
+            "tool_choice": ["type": "auto"],
         ]
     }
 
