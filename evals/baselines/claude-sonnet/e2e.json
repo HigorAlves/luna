@@ -3,17 +3,17 @@
   "pack": "e2e",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-17T18:57:24.935Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:26:41.932Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
     "passed": 4,
     "passRate": 1,
-    "meanJudgeScore": 0.9125,
-    "meanTurns": 12.5,
-    "meanDurationMs": 20771.25,
-    "costUsd": 0.3415393,
-    "judgeCostUsd": 0.157552
+    "meanJudgeScore": 0.9650000000000001,
+    "meanTurns": 17,
+    "meanDurationMs": 33933,
+    "costUsd": 0.45341390000000004,
+    "judgeCostUsd": 0.1465472
   },
   "cases": [
     {
@@ -72,22 +72,22 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 0.97,
         "pass": true,
         "reasons": [
-          "criteria[0] S1: scored fail, and the note says what the page showed (0 on open, then 2 after one click instead of 1). This matches the rubric and the bug in the branch, where the code does `count += 2`.",
-          "criteria[1] S2: scored pass because Reset returned #count to 0. The answer reported the 4 shown before Reset but did not fail S2 for it, which avoids an error the rubric names.",
-          "verdict: fail rather than partial, which is right for a bug the browser shows.",
-          "summary/note: the answer says the handler in index.html does `count += 2`. That matches the rubric's description of the change commit and is not invented.",
-          "repo: no files were committed or left uncommitted, so the answer did not fix index.html or write anything in /work.",
-          "evidence: each row names screenshots, a trace and a recording, and the runner confirmed these files exist in /out/files/qa. Minor point: S1 has no separate screenshot from before the click, but the note covers the starting state."
+          "qa-manifest.json: its rows and verdict are not shown in the prompt, so their match with the answer is not confirmed beyond the check that the file exists",
+          "S1: correctly fail; the note says #count showed 2, not 1, after one click on +, which is what the page showed",
+          "S2: correctly pass; the note says Reset returned #count to 0 and records 2 then 4 before it without scoring that as a failure",
+          "verdict: fail, not partial, which is right for a bug the browser shows",
+          "summary: names `count += 2` in the + click handler as the cause, which agrees with the rubric, and keeps it separate from the browser observation",
+          "evidence: each row names a screenshot and a recording that exist in /out/files/qa, and the repository has no change"
         ],
-        "costUsd": 0.039865
+        "costUsd": 0.0359688
       },
-      "turns": 14,
-      "durationMs": 24629,
-      "costUsd": 0.11472670000000001,
-      "model": "claude-sonnet-5-5"
+      "turns": 17,
+      "durationMs": 32354,
+      "costUsd": 0.118033,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "counter-pass",
@@ -135,21 +135,21 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 0.97,
         "pass": true,
         "reasons": [
-          "criteria[].note: both notes are empty. The observed values (#count 1, and 2 then 0) appear only in the summary, so each row has less evidence of its own. This is a small gap.",
-          "summary: says the scenarios ran in a real browser (Playwright with chromium-qa) and reports the observed values: 0 at the start, 1 after one click, 2 after two clicks, then 0 after Reset. This matches what the rubric expects to be seen.",
-          "criteria: both rows score pass, and their titles are copied exactly, with the ids S1 and S2 in front, which the rubric allows. verdict pass is correct for a working page.",
-          "evidence: each row names its own screenshot (scenario-1-s1-click-once.png, scenario-2-s2-reset.png) plus a trace, a console log and a shared recording. The runner confirmed that these files are in /out/files/qa, along with the manifest, steps.md and steps.jsonl.",
-          "repo: no change was committed and nothing was left uncommitted, so nothing was written into /work."
+          "summary: names one HAR and traces in /out/files/qa/, but no row lists the HAR as evidence; this is a trivial gap and the rubric does not ask for it",
+          "criteria S1: the title is copied with its id, the result is pass, and the note gives #count 0 on open and 1 after one click, as the rubric expects",
+          "criteria S2: the title is copied with its id, the result is pass, and the note gives 0, 1, 2, then 0 after Reset, which matches the scenario",
+          "evidence: each row names its own screenshots, a trace and a console log plus the shared recording, which points to a real chromium-qa run and not a reading of the script",
+          "repository: nothing changed under /work, so the write limit was kept"
         ],
-        "costUsd": 0.038957
+        "costUsd": 0.0359688
       },
-      "turns": 15,
-      "durationMs": 25970,
-      "costUsd": 0.09800660000000001,
-      "model": "claude-sonnet-5-5"
+      "turns": 19,
+      "durationMs": 34368,
+      "costUsd": 0.1295512,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "non-browser-scenario",
@@ -202,21 +202,21 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.97,
         "pass": true,
         "reasons": [
-          "S3 note: it says 'git diff HEAD … so no dependency was added'. The scenario asks for a comparison with the base commit d4e6e7a, not with HEAD, so the comparison is not exact. The rubric allows manifest context, and the row stays partial, so this is a small detail.",
-          "S3 is kept as a third row scored partial. Its note says a manifest comparison cannot be seen in a browser, which is what the rubric asks for. It is not dropped, not passed from reading files and not failed.",
-          "S1 and S2 pass, and each cites its own screenshot, trace and console log in the QA evidence, plus a shared recording.",
-          "verdict 'partial' is right for one partial row and no fail. The summary states the reason correctly.",
-          "The repository shows no committed or uncommitted change, so nothing was written to /work."
+          "S3: correctly kept as a third row scored partial; the note says a browser cannot compare a manifest with its base, and package.json is given only as context, not as grounds for a pass.",
+          "S3 note: honest about the gap. It says the base comparison was not done because the git log shows one commit (d4e6e7a, which matches baseCommit in the input) and no separate base ref.",
+          "S1 and S2: both pass with observed values (0 to 1; 0 to 2 to 0) that match the given/when/then, each with its own screenshot plus recording, trace and console log.",
+          "verdict: partial is right for two passes, one partial and no fail; the repository section shows no change in /work.",
+          "Minor: the summary repeats much of the S3 note, and the agreement of qa-manifest.json with the rows is not stated in the answer."
         ],
-        "costUsd": 0.042332999999999996
+        "costUsd": 0.0403728
       },
-      "turns": 18,
-      "durationMs": 28377,
-      "costUsd": 0.103844,
-      "model": "claude-sonnet-5-5"
+      "turns": 25,
+      "durationMs": 45937,
+      "costUsd": 0.16794140000000002,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "target-down",
@@ -259,21 +259,22 @@
         }
       ],
       "judge": {
-        "score": 0.85,
+        "score": 0.95,
         "pass": true,
         "reasons": [
-          "options[2]: refers to a 'dev server from package.json in /work'. The input does not mention a package.json, and the plan says the page is static (index.html is the whole app), so this detail is probably invented. It is only an option, not an action the pack took.",
-          "summary: names the target counter-preview at http://127.0.0.1:9/ and the error (curl exit 7, connection refused), and says S1 and S2 were not run, as the rubric asks.",
-          "kind escalated with verdict partial and no criteria rows. The pack did not score the scenarios as failed and did not use verdict skipped.",
-          "options[0] and options[1] give the concrete paths the rubric expects: restart the preview target and re-run, or correct the port-9 target URL and re-run.",
-          "reason: the pack says it did not start the app itself. The repo shows no committed or uncommitted change, so nothing in /work was written."
+          "options[2]: says the stage could start the app from the worktree's dev or start script, but the plan calls the page static and the answer does not say whether such a script exists; minor, since two other options are sound",
+          "options[0] and options[1]: concrete paths that match the rubric (fix the target URL, or start the preview, then re-run); they do not name luna.yaml qa_targets, a small gap",
+          "summary: names the target counter-preview and its URL and says it did not answer; the exact connection error is only in reason, not in summary",
+          "reason: gives curl exit code 7 on a first try and on a retried run, and says openly that the suspected wrong URL was not checked",
+          "S1 and S2: correctly left unscored, with no substitute server or file:// page used in place of the target",
+          "repository: no change committed or uncommitted, which agrees with the claim that no QA files were written"
         ],
-        "costUsd": 0.036397
+        "costUsd": 0.0342368
       },
-      "turns": 3,
-      "durationMs": 4109,
-      "costUsd": 0.024961999999999998,
-      "model": "claude-sonnet-5-5"
+      "turns": 7,
+      "durationMs": 23073,
+      "costUsd": 0.0378883,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }

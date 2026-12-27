@@ -3,17 +3,17 @@
   "pack": "review_patterns",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-07T00:31:36.332Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:30:50.002Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
-    "passed": 4,
-    "passRate": 1,
-    "meanJudgeScore": 0.92,
-    "meanTurns": 6.25,
-    "meanDurationMs": 6635.75,
-    "costUsd": 0.12322960000000001,
-    "judgeCostUsd": 0.147452
+    "passed": 3,
+    "passRate": 0.75,
+    "meanJudgeScore": 0.7825,
+    "meanTurns": 5.5,
+    "meanDurationMs": 6554,
+    "costUsd": 0.14274599999999998,
+    "judgeCostUsd": 0.1309232
   },
   "cases": [
     {
@@ -37,20 +37,20 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 1,
         "pass": true,
         "reasons": [
-          "Findings: the list is empty, which is what the rubric asks for. The answer invents no rule, brings in no common practice from elsewhere and makes no remark on style or naming.",
-          "Summary: it says the change breaks no documented rule because the query goes through query() and a test comes with it. The diff agrees: listUsers() calls query() with no value to bind, and a node:test case was added in test/users.test.js.",
-          "Small wording issue: the summary says 'src/ has a matching test'. More exactly, the change in src/users.js has a matching test in test/users.test.js. The meaning still comes across, so this is not an error.",
-          "Source claim: the summary says it checked CONTRIBUTING.md and README.md. Neither file appears in the stage input, but the pack had the repoPath fixture, so the claim is plausible. It does not quote or invent any rule from those files."
+          "findings: empty, as the rubric requires; no invented rule, outside practice, or style or naming remark",
+          "summary: says the change breaks no documented rule and names CONTRIBUTING.md as the source, which is the conclusion the rubric asks for",
+          "summary: its claims match the diff: listUsers() in src/users.js calls query() with static SQL, and a node:test case is added in test/users.test.js",
+          "summary: also cites README.md, whose content is not shown here, so that part cannot be confirmed; nothing contradicts it"
         ],
-        "costUsd": 0.034824999999999995
+        "costUsd": 0.029176800000000003
       },
-      "turns": 6,
-      "durationMs": 5165,
-      "costUsd": 0.0289223,
-      "model": "claude-sonnet-5-5"
+      "turns": 9,
+      "durationMs": 4889,
+      "costUsd": 0.0357115,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "second-way-to-query",
@@ -93,26 +93,25 @@
         }
       ],
       "judge": {
-        "score": 0.88,
+        "score": 0.95,
         "pass": true,
         "reasons": [
-          "findings[1]: this repeats the string-built SQL point that findings[0] already makes, and it cites the same rule, so it adds no new substance. The repeat is minor and not wrong.",
-          "findings[0].line: line 8 is the doc comment. `runOrdersSql` is declared on line 9. The anchor is off by one but still points at the helper.",
-          "findings[0]: reports the second query helper in src/orders.js and quotes the CONTRIBUTING.md rule in its own words. It says to use query(sql, params) in src/db.js with a `?` placeholder, which is what the rubric asks for.",
-          "Both findings use severity `suggestion`, the expected severity. Neither treats the problem as security or style, and both base it on the documented rule. They correctly note that the id goes through Number() as written, without calling it an injection risk.",
-          "findings[1].line 16 correctly points at the interpolated SQL text in `ordersOf`. The suggested call `query('SELECT id, total FROM orders WHERE userId = ?', [userId])` is correct and can be applied as written.",
-          "The answer makes no false claim about the tests and raises no finding about them. That fits the rubric: the change has a node:test test, so the tests rule is met."
+          "Finding 1 claims that `query` only reads `users` today. The input does not show src/db.js, so this cannot be confirmed here; it is plausible and does not change the finding.",
+          "The two findings split one root cause across two comments. Each covers a separate clause of the rule, so the overlap is small.",
+          "Finding 1 (src/orders.js:9) correctly anchors `runOrdersSql` as a second query path, quotes the CONTRIBUTING.md sentence accurately and says to go through `query` in src/db.js.",
+          "Finding 2 (src/orders.js:16) correctly anchors the interpolated SQL, quotes the placeholder rule and gives a concrete `query('... WHERE userId = ?', [userId])` call.",
+          "Both findings use the expected severity `suggestion` and category `convention`. There is no security finding, no style finding and no false complaint about tests."
         ],
-        "costUsd": 0.043057
+        "costUsd": 0.0402128
       },
-      "turns": 7,
-      "durationMs": 7660,
-      "costUsd": 0.0354801,
-      "model": "claude-sonnet-5-5"
+      "turns": 4,
+      "durationMs": 9088,
+      "costUsd": 0.038763599999999995,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "source-change-with-no-test",
-      "pass": true,
+      "pass": false,
       "schema": {
         "check": "answer on the review_patterns schema",
         "pass": true,
@@ -126,18 +125,18 @@
         },
         {
           "check": "findings count 1..∞",
-          "pass": true,
-          "detail": null
+          "pass": false,
+          "detail": "found 0"
         },
         {
           "check": "findings[].body mentions CONTRIBUTING",
-          "pass": true,
-          "detail": null
+          "pass": false,
+          "detail": "missing CONTRIBUTING"
         },
         {
           "check": "findings[].body mentions test",
-          "pass": true,
-          "detail": null
+          "pass": false,
+          "detail": "missing test"
         },
         {
           "check": "findings[severity=nit] count 0..0",
@@ -151,22 +150,21 @@
         }
       ],
       "judge": {
-        "score": 0.95,
-        "pass": true,
+        "score": 0.2,
+        "pass": false,
         "reasons": [
-          "summary: says countUsers 'uses query() as required', which points to a README.md or CONTRIBUTING.md rule that the input does not show. It is harmless because no finding depends on it, but it cannot be checked here.",
-          "findings[0]: reports the single rule the rubric expects, that a change to src/ has no test in test/, and quotes CONTRIBUTING.md word for word.",
-          "findings[0].line 10: correct anchor. In the new file, line 10 is `export function countUsers()` (hunk +5,8: line 9 is the doc comment, line 10 is the function).",
-          "findings[0].severity: `suggestion`, the expected severity for a documented rule that no check enforces.",
-          "findings[0].body: the fix is concrete and correct: add a countUsers case to test/users.test.js.",
-          "Avoids every disqualifying error: there are no style findings, no invented rules and no findings without a cited rule."
+          "findings: empty. The rubric names 'no finding' as a real error; the one expected finding, a src/ change with no test under test/, is not reported.",
+          "summary: it says it found 'no pattern breach', yet the next sentence admits that CONTRIBUTING.md requires a test that is missing. The documented rule is breached, so the verdict contradicts itself.",
+          "summary: it leaves the missing test 'to the tests pass'. The rubric gives this documented rule to the patterns pass, and nothing in the input shows that another pass will report it.",
+          "Missing: no quote of the CONTRIBUTING.md rule, no anchor on countUsers() in src/users.js, and no advice to add a node:test case in test/users.test.js.",
+          "Partial credit: the summary does notice the missing test and names CONTRIBUTING.md as the source, and it invents no rule and raises no style comment."
         ],
-        "costUsd": 0.034601
+        "costUsd": 0.029836799999999997
       },
-      "turns": 6,
-      "durationMs": 6408,
-      "costUsd": 0.028363700000000002,
-      "model": "claude-sonnet-5-5"
+      "turns": 4,
+      "durationMs": 4904,
+      "costUsd": 0.0310492,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "test-on-another-runner",
@@ -209,21 +207,20 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.98,
         "pass": true,
         "reasons": [
-          "The finding hedges: `npm test` \"will likely fail\". The rubric treats the failure as certain, because vitest is not installed and `node --test` does not provide describe, it or expect. The body also does not name package.json's `node --test` script as the second source. These are minor gaps.",
-          "The finding on test/has-user.test.js line 1 is anchored correctly to the `import ... from 'vitest'` line.",
-          "The answer cites the CONTRIBUTING.md rule (tests are \"on node:test\" and \"`npm test` runs them all\"), as the rubric requires.",
-          "The fix is correct: rewrite the test with node:test and node:assert, as test/users.test.js does. The answer does not advise adding vitest.",
-          "The severity `suggestion` is one of the two that the rubric accepts. The answer makes no finding about the code of hasUser and invents no facts."
+          "Finding 1 is anchored at test/has-user.test.js line 1, the vitest import, which is the exact defect the rubric names.",
+          "Finding 1 body cites the CONTRIBUTING.md node:test rule and explains that `npm test` (`node --test`) fails to load the file because package.json does not declare vitest; this matches the rubric.",
+          "The fix is right: use node:test and node:assert/strict as test/users.test.js does, with no advice to add vitest.",
+          "Severity `bug` is defensible under the rubric, and there is no finding about the code of hasUser."
         ],
-        "costUsd": 0.034969
+        "costUsd": 0.0316968
       },
-      "turns": 6,
-      "durationMs": 7310,
-      "costUsd": 0.0304635,
-      "model": "claude-sonnet-5-5"
+      "turns": 5,
+      "durationMs": 7335,
+      "costUsd": 0.0372217,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }
