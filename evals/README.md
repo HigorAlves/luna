@@ -229,6 +229,8 @@ And one more answer check:
 |---|---|---|
 | `configValid` `path`? | the luna.yaml at `path` (default `config`) passes the machine's own `validateLunaConfig` | `{"kind": "configValid"}` |
 
+**What Verify accepts.** The checks of a `verifying` case read a result's title as the machine does (`caseTitleOf`): `S1 <title>` is the title of S1. The machine also lets a run add cases to an existing test file. So a `verifying` case uses `accepted` with `replay: true`, and a `diff` check on the `removed` side that catches a test case that was changed or removed.
+
 **The `run` check in detail.**
 
 - It never runs over the agent's work folder. The tree is written from M through a temporary index (`read-tree`, then `checkout-index`; never `git archive`, whose `export-ignore` an agent's `.gitattributes` could use to hide a file) into a new folder under the OS temp folder, outside the work folder and outside this checkout. It is removed afterwards.

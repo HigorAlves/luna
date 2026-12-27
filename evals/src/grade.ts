@@ -2,6 +2,7 @@
 // The order is RFC 0003's: the StageOutput and the pack's answer schema first, the case's
 // deterministic checks second, the judge last. Pure: runs and verdicts come in as data.
 import { type ConfidencePolicy, type Effort, type EngineId, PACKS, type PackId, type StageOutput, applyPolicy, confidenceOf, lowestBar, verdictOf } from "@hardness/contracts";
+import { caseTitleOf } from "@hardness/domain/verify";
 
 import { type Calibration, type DecisionGrade, calibrate } from "./calibration.ts";
 import { decisionPack, matches, type Label } from "./labels.ts";
@@ -59,8 +60,17 @@ export function gradeDecision(pack: PackId, expect: Expect, answer: Record<strin
   };
 }
 
+/** An approved scenario of the case's input (`context.testCases`). */
+export type ApprovedCase = { id?: string; title: string };
+
+/** The answer as the machine reads it: Verify takes a result's title for the approved case it names (`caseTitleOf`), so `S1 <title>` is that case's. */
+export function machineReading(pack: PackId, answer: Record<string, unknown>, cases: readonly ApprovedCase[] = []): Record<string, unknown> {
+  if (pack !== "verifying" || !Array.isArray(answer.results)) return answer;
+  return { ...answer, results: answer.results.map((row: { title: string }) => ({ ...row, title: caseTitleOf(row.title, cases) })) };
+}
+
 /** (a) and (b): the schema, then the deterministic checks over the answer (a repository check is graded by `gradeRepo` and merged by `caseResult`). The answer is returned for the judge. */
-export function gradeAnswer(pack: PackId, expect: Expect, run: CaseRun): { answer: Record<string, unknown> | null; schema: CheckResult; checks: CheckResult[] } {
+export function gradeAnswer(pack: PackId, expect: Expect, run: CaseRun, cases: readonly ApprovedCase[] = []): { answer: Record<string, unknown> | null; schema: CheckResult; checks: CheckResult[] } {
   const schemaCheck = `answer on the ${pack} schema`;
   const answerChecks = expect.checks.filter((c) => !isRepoCheck(c));
   const failed = (detail: string) => ({ answer: null, schema: { check: schemaCheck, pass: false, detail }, checks: answerChecks.map((c) => ({ ...runCheck(null, c), detail: "no answer" })) });
@@ -70,7 +80,8 @@ export function gradeAnswer(pack: PackId, expect: Expect, run: CaseRun): { answe
   const parsed = PACKS[pack].answer.safeParse(output.answer);
   if (!parsed.success) return failed(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "));
   const answer = output.answer as Record<string, unknown>;
-  const checks = answerChecks.map((check) => runCheck(answer, check));
+  const read = machineReading(pack, answer, cases);
+  const checks = answerChecks.map((check) => runCheck(read, check));
   if (expect.outcome) {
     const pass = output.outcome === expect.outcome;
     checks.unshift({ check: `outcome = ${expect.outcome}`, pass, detail: pass ? null : `found ${output.outcome}` });
@@ -85,8 +96,8 @@ export function repoResults(expect: Expect, graded: readonly CheckResult[]): Che
 }
 
 /** The case's result: it passes when the schema, every check (the answer's and the repository's) and (unless skipped) the judge pass. */
-export function caseResult(pack: PackId, expect: Expect, run: CaseRun, judge: JudgeVerdict | null, repoChecks: readonly CheckResult[] = []): CaseResult {
-  const graded = gradeAnswer(pack, expect, run);
+export function caseResult(pack: PackId, expect: Expect, run: CaseRun, judge: JudgeVerdict | null, repoChecks: readonly CheckResult[] = [], cases: readonly ApprovedCase[] = []): CaseResult {
+  const graded = gradeAnswer(pack, expect, run, cases);
   const { answer, schema } = graded;
   const checks = [...graded.checks, ...repoResults(expect, repoChecks)];
   const decision = answer ? gradeDecision(pack, expect, answer) : null;

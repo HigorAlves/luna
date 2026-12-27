@@ -3,9 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "vitest": "^3.0.0"
+    "test": "node --test \"test/ui/*.test.ts\""
   }
 }

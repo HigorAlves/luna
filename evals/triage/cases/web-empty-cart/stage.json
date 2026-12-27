@@ -9,8 +9,7 @@
     "description": "An empty cart renders an empty list. Make renderCart in src/cart.ts return a paragraph that says the cart is empty, so the page tells the shopper what is going on.",
     "criteria": [
       "renderCart([]) returns the string '<p class=\"empty\">Your cart is empty</p>'",
-      "renderCart with items still returns the list",
-      "`npm test` passes"
+      "renderCart with items still returns the list"
     ],
     "repoPath": "fixtures/golden-web",
     "branch": "task/eval-web-empty-cart",

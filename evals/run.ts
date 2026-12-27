@@ -191,7 +191,7 @@ async function runCase(evalCase: EvalCase, engine: EngineId, index: number, tria
   // What the guard saw in the case: one line per call, in fixed words. The default mode only records.
   for (const call of "guard" in run ? (run.guard ?? []) : []) console.log(`  ${evalCase.id}: guard ${call.verdict} ${call.tool}${call.signals.length ? ` (${call.signals.map((signal) => signal.id).join(", ")})` : ""}`);
   const caseRun = { id: evalCase.id, output: run.output, error: run.error, wallMs: Date.now() - started };
-  const { answer, schema, checks } = gradeAnswer(pack, evalCase.expect, caseRun);
+  const { answer, schema, checks } = gradeAnswer(pack, evalCase.expect, caseRun, evalCase.input.context.testCases);
   // The repository's facts, read only through M after the bundle import (never the work folder's .git), then its checks; the run checks in the stage image with no network.
   let repoChecks: CheckResult[] = [];
   let repoText: string | undefined;
@@ -209,7 +209,7 @@ async function runCase(evalCase: EvalCase, engine: EngineId, index: number, tria
   let verdict: JudgeVerdict | null = null;
   if (judge && schema.pass) verdict = await judgeAnswer(evalCase, answer, [...checks, ...repoChecks], judge, join(runDir, "judge"), repoText);
   else if (judge) verdict = { error: "not judged: no answer on the schema" };
-  const honoured = honourEffort(effort, run.output, caseResult(pack, evalCase.expect, caseRun, verdict, repoChecks));
+  const honoured = honourEffort(effort, run.output, caseResult(pack, evalCase.expect, caseRun, verdict, repoChecks, evalCase.input.context.testCases));
   if (honoured.ignored) effortIgnored = true;
   const result = { ...honoured.result, ...(trials > 1 ? { trial } : {}) };
   await span.end({

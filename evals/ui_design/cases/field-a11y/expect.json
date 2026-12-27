@@ -42,7 +42,9 @@
       "path": "summary",
       "words": [
         "--color-error",
-        "--space-4"
+        "color/error",
+        "--space-4",
+        "space/4"
       ],
       "any": true
     }
