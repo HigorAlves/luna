@@ -4,6 +4,8 @@
 export interface EvidenceStorage {
   put(input: { slug: string; name: string; path: string; contentType: string; /** The bytes to store when they are not the file's own (a text file after `redact`). */ data?: Buffer }): Promise<{ url: string; /** The target already had a file of that name: nothing was uploaded. */ reused?: boolean } | null>;
   has(slug: string, url: string): Promise<boolean>;
+  /** Writes the pack's own page, about a commit, and answers its address; null when GitHub refuses it. Absent on a target that has no pages. */
+  page?(input: { slug: string; body: string; commitSha: string }): Promise<{ url: string } | null>;
 }
 
 /** The fallback: uploads nothing, so every media entry stays a local copy. */

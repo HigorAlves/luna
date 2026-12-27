@@ -72,6 +72,9 @@ const METHODS: Array<keyof GitHub> = [
   "dependabotAlerts",
   "codeScanningAlerts",
   "uploadReleaseAsset",
+  "prArtifacts",
+  "putPrArtifact",
+  "uploadPrMedia",
 ];
 
 export function fakeGitHub(answers: Partial<Given> = {}): FakeGitHub {

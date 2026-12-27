@@ -93,7 +93,7 @@ function setup(over: { addressed?: StageResult; commit?: boolean; checks?: Stage
     github,
     loop: { decide, runPack, checks, exec, ...(fresh ? { fresh } : {}) },
     policies: { for: async () => ({ decisions: {} }) },
-    evidence: over.noSave ? { load: async () => pack() } : { load: async () => pack(), save: async (_id: string, p: EvidencePack) => void saved.push(p), publish, store: { dirFor: (id: string, sha: string) => `/ev/${id}/${sha}` } },
+    evidence: over.noSave ? { load: async () => pack() } : { load: async () => pack(), save: async (_id: string, p: EvidencePack) => void saved.push(p), publish, store: { taskDir: (id: string) => `/ev/${id}` } },
   };
   const context = { task: { id: "t1", repoPath: "/repo", worktreePath: "/wt", branch: "hardness/t1" }, stage: "shipping", attempt: 1, runId: "run1", approvals: [], signal: new AbortController().signal } as unknown as StageContext;
   const input = (extra: Partial<FixInput> = {}): FixInput => ({ slug: "o/a", number: 3, threads: [thread], scope: "in_place", threadSummary: "rename x in the export", label: "1", postReplies: true, pack: pack(), ...extra });
@@ -161,7 +161,7 @@ describe("a fix round on the shipped PR", () => {
     expect(s.decide).toHaveBeenCalledWith("evidence_valid", { kind: "fix", fix: expect.objectContaining({ changed: ["src/export.ts", "src/other.ts"], threadSummary: "rename x in the export", pack: { summary: "Adds the export.", howToVerify: "h", findings: [] } }) }, "/repo");
     expect(s.saved).toHaveLength(1);
     expect(s.saved[0]).toMatchObject({ commitSha: N, fixes: [{ sha: N, scope: "in_place", summary: "rename x in the export" }] });
-    expect(s.publish).toHaveBeenCalledWith(expect.objectContaining({ slug: "o/a", number: 3, localDir: `/ev/t1/${B}` }));
+    expect(s.publish).toHaveBeenCalledWith(expect.objectContaining({ slug: "o/a", number: 3, localDir: "/ev/t1" }));
     expect(s.resets()).toEqual([N]);
   });
 

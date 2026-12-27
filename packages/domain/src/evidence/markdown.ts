@@ -57,7 +57,15 @@ function findingLines(pack: EvidencePack): string[] {
 
 export interface SectionOptions {
   maxChars?: number;
+  /** The pack's page on the Artifacts tab, when it has one. */
+  page?: string;
 }
+
+/** The page of a PR's artifact: GitHub's API answers its number and not its address. */
+export const artifactPage = (slug: string, pr: number, artifact: number): string => `https://github.com/${slug}/pull/${pr}/artifacts/${artifact}`;
+export const isArtifactPage = (url: string): boolean => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/artifacts\/\d+$/.test(url);
+/** A file that GitHub keeps as an attachment: it shows such a picture, and plays such a video, in place. */
+export const isAttachment = (url: string): boolean => /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/.test(url);
 
 /** The pack as the section a PR body carries, between its markers. The scenario table gives way first when it is over `maxChars`. */
 export function renderEvidenceSection(pack: EvidencePack, options: SectionOptions = {}): string {
@@ -93,6 +101,7 @@ export function renderEvidenceSection(pack: EvidencePack, options: SectionOption
       "",
       `**Rollback.** ${safe(pack.rollback).slice(0, 300)}`,
       `**How to verify.** ${safe(pack.howToVerify).slice(0, 300)}`,
+      ...(options.page ? ["", `**Pictures, videos and output.** [Evidence artifact](${options.page})`] : []),
       ...(pack.media.length ? ["", ...pack.media.map((m) => mediaLine(pack, m))] : []),
       ...(folded.length ? ["", "<details><summary>Details</summary>", "", ...folded, "", "</details>"] : []),
       SECTION_END,
@@ -141,5 +150,38 @@ export function mergeSection(body: string, section: string): string {
 
 /** The comment Ship upserts: the section plus a marker to find it by. */
 export function renderEvidenceComment(pack: EvidencePack, options: SectionOptions = {}): string {
-  return `${renderEvidenceSection(pack, { maxChars: (options.maxChars ?? BODY_CAP) - COMMENT_MARKER.length - 1 })}\n${COMMENT_MARKER}`;
+  return `${renderEvidenceSection(pack, { ...options, maxChars: (options.maxChars ?? BODY_CAP) - COMMENT_MARKER.length - 1 })}\n${COMMENT_MARKER}`;
+}
+
+/** A text as a code block that nothing in it can end. */
+function block(text: string): string[] {
+  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (run) => run[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  // GitHub refuses a body with a NUL in it.
+  return [fence, text.replaceAll("\u0000", "").replace(/\n+$/, ""), fence];
+}
+
+/** The pack as the page of an artifact: what the section says, then the pictures and the videos in place and the text output. `texts`: the output to print, by
+ *  its index in the pack's media, already redacted and checked. */
+export function renderEvidencePage(pack: EvidencePack, texts: ReadonlyMap<number, string>): string {
+  const videos: string[] = [];
+  const pictures: string[] = [];
+  const output: string[] = [];
+  const files: string[] = [];
+  for (const [i, m] of pack.media.entries()) {
+    const text = texts.get(i);
+    if (text !== undefined) output.push("", `<details><summary>${safe(m.label)}</summary>`, "", ...block(text), "", "</details>");
+    // An output an earlier version of this page printed, and whose file is gone since.
+    else if (isArtifactPage(m.url)) continue;
+    // GitHub plays a video whose address is a whole paragraph.
+    else if (m.kind === "video" && isAttachment(m.url)) videos.push("", mediaLine(pack, m), "", m.url);
+    else if (isAttachment(m.url)) pictures.push("", `**${safe(m.label)}**`, "", `![${safe(m.label.replace(/[[\]]/g, ""))}](${m.url})`);
+    else files.push(mediaLine(pack, m));
+  }
+  const part = (title: string, lines: string[]) => (lines.length ? ["", `### ${title}`, ...lines] : []);
+  const shown = [...part("Video", videos), ...part("Pictures", pictures), ...part("Output", output), ...part("Files", files.length ? ["", ...files] : [])].join("\n");
+  const section = renderEvidenceSection({ ...pack, media: [] }, { maxChars: BODY_CAP - shown.length - 1 });
+  // The artifact has a name of its own, and only the PR body needs the markers.
+  const said = section.slice(SECTION_START.length, -SECTION_END.length).replace("## Evidence", "").trim();
+  return `${said}\n${shown}`.trimEnd();
 }
