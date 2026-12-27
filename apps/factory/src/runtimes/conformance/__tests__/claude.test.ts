@@ -26,7 +26,7 @@ it("the Claude runtime's transcript of the golden run", async () => {
   try {
     const { transcript, events } = await runScenario(claudeRuntime(scriptedQuery(GOLDEN)), "claude:sonnet", root);
     expect(masked(transcript)).toEqual([
-      "session <id> · model claude-sonnet-5-5 · skills 0 · plugins none",
+      "session <id> · model claude-sonnet-5-6 · skills 0 · plugins none",
       "Looking around first.",
       "→ mcp__luna__step reading the code",
       "· reading the code (1/3)",

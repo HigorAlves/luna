@@ -132,7 +132,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("grade one answer to case incident");
     expect(prompt).toContain("P0 for the outage");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: "eval-judge", model: "claude-opus-5-5", tools: [], allowedTools: [] });
+    expect(options).toMatchObject({ agent: "eval-judge", model: "claude-opus-5-6", tools: [], allowedTools: [] });
     expect(StageOutput.safeParse(result).error).toBeUndefined();
   });
 
@@ -241,7 +241,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("| ## Compliance/Controls/PRIV-LOG-01.md");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
     expect(options.agents).toEqual(["compliance-lead", "soc2-reviewer", "hipaa-reviewer", "gdpr-reviewer", "lgpd-reviewer", "us-privacy-reviewer"]);
-    expect(options).toMatchObject({ agent: "compliance-lead", model: "claude-sonnet-5-5", effort: "medium" });
+    expect(options).toMatchObject({ agent: "compliance-lead", model: "claude-sonnet-5-6", effort: "medium" });
     expect(StageOutput.safeParse(result).error).toBeUndefined();
   });
 
@@ -256,7 +256,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("`access-reviewer` role. You run the `access_review` stage");
     expect(prompt).toContain("| org_owner:ann:- · org_owner · new · ann · organization owner");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: "access-reviewer", agents: ["access-reviewer"], model: "claude-sonnet-5-5", effort: "low", tools: [], allowedTools: [] });
+    expect(options).toMatchObject({ agent: "access-reviewer", agents: ["access-reviewer"], model: "claude-sonnet-5-6", effort: "low", tools: [], allowedTools: [] });
   });
 
   it("postmortem: runs over an empty /work with no tools, renders the incident as data and leaves a valid result", async () => {
@@ -273,7 +273,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("2026-11-10T09:00:00.000Z [jira] Jira signal: Export bucket public");
     expect(prompt).toContain("gdpr: notify by 2026-11-13T09:00:00.000Z");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: "incident-writer", agents: ["incident-writer"], model: "claude-sonnet-5-5", effort: "medium", tools: [], allowedTools: [] });
+    expect(options).toMatchObject({ agent: "incident-writer", agents: ["incident-writer"], model: "claude-sonnet-5-6", effort: "medium", tools: [], allowedTools: [] });
   });
 
   it("questionnaire: runs over an empty /work with no tools on sonnet, renders the file and the pages as data and leaves a valid result", async () => {
@@ -286,7 +286,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("`questionnaire-drafter` role. You run the `questionnaire` stage");
     expect(prompt).toContain("| 1. Do you encrypt?");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: "questionnaire-drafter", agents: ["questionnaire-drafter"], model: "claude-sonnet-5-5", effort: "medium", tools: [], allowedTools: [] });
+    expect(options).toMatchObject({ agent: "questionnaire-drafter", agents: ["questionnaire-drafter"], model: "claude-sonnet-5-6", effort: "medium", tools: [], allowedTools: [] });
   });
 
   it("vuln_triage: runs over an empty /work with no tools, renders the alert as data and leaves a valid result", async () => {
@@ -347,7 +347,7 @@ describe("factory main (dry run)", () => {
     expect(prompt).toContain("- Marta: please");
     expect(prompt).toContain("Keep it small.");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: "jira-triager", agents: ["jira-triager"], model: "claude-sonnet-5-5", effort: "low", tools: ["Read", "Glob", "Grep"], allowedTools: ["Read", "Glob", "Grep"] });
+    expect(options).toMatchObject({ agent: "jira-triager", agents: ["jira-triager"], model: "claude-sonnet-5-6", effort: "low", tools: ["Read", "Glob", "Grep"], allowedTools: ["Read", "Glob", "Grep"] });
     expect(StageOutput.safeParse(result).error).toBeUndefined();
     expect(result).toMatchObject({ schema: 3, ok: true, outcome: "pass", summary: "dry-run" });
   });
@@ -417,9 +417,9 @@ describe("factory main (dry run)", () => {
   });
 
   it("design_parity on a blind engine: refused before any model call", async () => {
-    const { code, result } = await run(stageInput("design_parity", { engine: "openai:sol" }));
+    const { code, result } = await run(stageInput("design_parity", { engine: "jev" }));
     expect(code).toBe(0);
-    expect(result).toMatchObject({ ok: false, outcome: "fail", error: "invalid stage input: openai:sol cannot read images, which design_parity needs" });
+    expect(result).toMatchObject({ ok: false, outcome: "fail", error: "invalid stage input: jev cannot read images, which design_parity needs" });
   });
   it("fails the stage as invalid input on an effort the engine does not support", async () => {
     // A decision engine supports no effort.
@@ -434,7 +434,7 @@ describe("factory main (dry run)", () => {
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
     expect(options).toMatchObject({
       agent: expect.stringMatching(/\.eve-agents\/triage$/),
-      model: "chatgpt(gpt-5.6-terra)",
+      model: "chatgpt(gpt-6.2-sol)",
       reasoning: "high",
       tools: ["bash", "read_file", "glob", "grep", "web_fetch", "step", "decision_get", "card_search", "delegate"],
       guard: { writable: false, commands: expect.arrayContaining(["gh issue view"]), roots: { scratch: expect.stringMatching(/luna-scratch-/), read: [expect.stringMatching(/\/in$/), "/graph"] } },
@@ -447,7 +447,7 @@ describe("factory main (dry run)", () => {
     expect(code).toBe(0);
     expect(readFileSync(join(out, "prompt.md"), "utf8")).not.toContain("{{");
     const options = JSON.parse(stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1));
-    expect(options).toMatchObject({ agent: expect.stringMatching(/\.eve-agents\/council_second$/), model: "chatgpt(gpt-5.6-terra)", guard: { writable: false } });
+    expect(options).toMatchObject({ agent: expect.stringMatching(/\.eve-agents\/council_second$/), model: "chatgpt(gpt-6.2-sol)", guard: { writable: false } });
     expect(result).toMatchObject({ ok: true, summary: "dry-run" });
   });
 

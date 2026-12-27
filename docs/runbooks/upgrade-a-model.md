@@ -16,7 +16,7 @@ Everything here runs on your machine. Evals and live runs need a model credentia
 
 No pack names the candidate yet.
 
-For a `codex:*` engine, check that a ChatGPT login serves the model at all. `gpt-6-sol` is API-only there, so `codex:sol` runs `gpt-5.6-terra`. Jev's entry is `jev-latest`, TypeSafe's own alias. It can change under the harness. The only check is the `triage_signals` cases (step 4).
+For a `codex:*` engine, check that a ChatGPT login serves the model at all. `codex app-server` lists what the login serves (`model/list`). `codex:sol` and `openai:sol` both run `gpt-6.2-sol`. Jev's entry is `jev-latest`, TypeSafe's own alias. It can change under the harness. The only check is the `triage_signals` cases (step 4).
 
 ## 2. Contract test
 

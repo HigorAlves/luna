@@ -19,18 +19,18 @@ describe("agent definitions", () => {
   });
 
   it("gives reviewing no subagents, review_security its own read-only role, and addressing a reply drafter", () => {
-    const review = agentDefinitions(PACKS.reviewing, ROLES, "claude-opus-5-5");
+    const review = agentDefinitions(PACKS.reviewing, ROLES, "claude-opus-5-6");
     expect(Object.keys(review)).toEqual(["pr-reviewer"]);
     expect(review["pr-reviewer"]!.tools).toBeUndefined();
-    expect(review["pr-reviewer"]!.model).toBe("claude-opus-5-5");
+    expect(review["pr-reviewer"]!.model).toBe("claude-opus-5-6");
     expect(review["pr-reviewer"]!.description).toMatch(/pull request/);
-    const pass = agentDefinitions(PACKS.review_security, ROLES, "claude-sonnet-5-5");
+    const pass = agentDefinitions(PACKS.review_security, ROLES, "claude-sonnet-5-6");
     expect(Object.keys(pass)).toEqual(["security-reviewer"]);
     const security = pass["security-reviewer"]!;
-    expect(security.model).toBe("claude-sonnet-5-5");
+    expect(security.model).toBe("claude-sonnet-5-6");
     expect(security.prompt).toMatch(/exploit/i);
 
-    const address = agentDefinitions(PACKS.addressing, ROLES, "claude-sonnet-5-5");
+    const address = agentDefinitions(PACKS.addressing, ROLES, "claude-sonnet-5-6");
     expect(Object.keys(address)).toEqual(["code-fixer", "reply-drafter"]);
     const drafter = address["reply-drafter"]!;
     expect(drafter.model).toBe("claude-haiku-5-5");
@@ -39,9 +39,9 @@ describe("agent definitions", () => {
   });
 
   it("gives verifying a read-only migration and infrastructure reviewer, and names both with their globs in its prompts; reviewing no longer dispatches them", () => {
-    const defs = agentDefinitions(PACKS.verifying, ROLES, "claude-opus-5-5");
+    const defs = agentDefinitions(PACKS.verifying, ROLES, "claude-opus-5-6");
     for (const helper of ["migration-reviewer", "iac-reviewer"]) {
-      expect(defs[helper]!.model, helper).toBe("claude-sonnet-5-5");
+      expect(defs[helper]!.model, helper).toBe("claude-sonnet-5-6");
       expect(defs[helper]!.tools).toEqual(["Read", "Glob", "Grep"]);
     }
     // The globs have one home: the verifying prompt's steps (the role keeps no copy).
@@ -58,12 +58,12 @@ describe("agent definitions", () => {
   });
 
   it("a pack without helpers defines only its own role", () => {
-    expect(Object.keys(agentDefinitions(PACKS.implementing, ROLES, "claude-sonnet-5-5"))).toEqual(["implementer"]);
+    expect(Object.keys(agentDefinitions(PACKS.implementing, ROLES, "claude-sonnet-5-6"))).toEqual(["implementer"]);
   });
 
   it("never defines the implementer's writable ui-designer as a subagent: it runs as its own pack, in its own container", () => {
     expect(PACKS.implementing.helpers.map((h) => h.role)).toContain("ui-designer");
-    expect(Object.keys(agentDefinitions(PACKS.implementing, ROLES, "claude-sonnet-5-5"))).not.toContain("ui-designer");
-    expect(Object.keys(agentDefinitions(PACKS.ui_design, ROLES, "claude-sonnet-5-5"))).toEqual(["ui-designer"]);
+    expect(Object.keys(agentDefinitions(PACKS.implementing, ROLES, "claude-sonnet-5-6"))).not.toContain("ui-designer");
+    expect(Object.keys(agentDefinitions(PACKS.ui_design, ROLES, "claude-sonnet-5-6"))).toEqual(["ui-designer"]);
   });
 });
