@@ -27,6 +27,7 @@ import {
   isTerminal,
 } from "@hardness/contracts";
 
+import { isEpic } from "@hardness/domain/changes";
 import { commentFactsOf, historyOf, screenFields, splitLinkType, textVersion } from "@hardness/domain/jira";
 import { canonicalTicketOf, cardText, screenedIssue } from "@hardness/domain/tickets";
 import { jiraOf } from "@hardness/domain/jira";
@@ -455,6 +456,15 @@ export class JiraIssues {
 
   async issueTypes(site: string, project: string): Promise<Array<{ id: string; name: string; subtask: boolean; level?: number }>> {
     return this.options.sites.resolve(site).jira.issueTypes(project);
+  }
+
+  /** The open epics of a project, the last changed first. */
+  async epics(site: string, project: string): Promise<Array<{ key: string; summary: string; status: string | null }>> {
+    const { jira } = this.options.sites.resolve(site);
+    const types = (await jira.issueTypes(project)).filter((t) => isEpic({ type: t.name, level: t.level ?? null }));
+    if (types.length === 0) return [];
+    const { issues } = await jira.search(`project = "${jqlText(project)}" AND issuetype in (${types.map((t) => `"${jqlText(t.name)}"`).join(", ")}) AND statusCategory != Done ORDER BY updated DESC`, { maxResults: LIST_MAX });
+    return issues.map(({ key, summary, status }) => ({ key, summary, status }));
   }
 
   async createFields(site: string, project: string, issueType: string): Promise<JiraFieldView[]> {

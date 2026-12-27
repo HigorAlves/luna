@@ -9,6 +9,7 @@ import { jiraIssuesRoutes } from "@hardness/adapters/http";
 import { BadCursorError } from "@hardness/application/jira";
 import { keptSends } from "@hardness/application/jira";
 import { keptSendOnce } from "@hardness/application/ops";
+import { agentArea } from "./agent.ts";
 import { changesArea } from "./changes.ts";
 import { githubArea } from "./github.ts";
 import { sessionPrReader } from "@hardness/application/tickets";
@@ -50,6 +51,7 @@ export const AREAS: readonly AreaFactory[] = [
     onError: (error, c) => (error instanceof BadCursorError ? null : jiraFailure(c, error)),
   }),
   changesArea,
+  agentArea,
   inboxOf,
   opsOf,
   // The planner's entities reach the stream through its change feed; a budget has no row there, and is said at once.

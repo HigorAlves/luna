@@ -54,6 +54,7 @@ export * from "./github/github.ts";
 export * from "./jira/jira.ts";
 export * from "./jira/jira-settings.ts";
 export * from "./changes/changes.ts";
+export * from "./session-tools/agent-tokens.ts";
 export * from "./compliance/compliance.ts";
 export * from "./compliance/compliance-review.ts";
 export * from "./compliance/docs-drift.ts";

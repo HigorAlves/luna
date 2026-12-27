@@ -453,6 +453,21 @@ describe("what a change set asks of an issue", () => {
   });
 });
 
+describe("the epics that a new issue can go under", () => {
+  it("lists the open ones, by the types that the site puts above a story", async () => {
+    const issueTypes = [{ id: "1", name: "Initiative", subtask: false, level: 1 }, { id: "2", name: "Story", subtask: false, level: 0 }];
+    const { issues, fakes } = wire({ options: { [ACME]: { issues: [{ key: "PLAT-9", summary: "Reports", issueType: "Initiative", level: 1 }], issueTypes } } });
+    expect(await issues.epics(ACME, "PLAT")).toEqual([{ key: "PLAT-9", summary: "Reports", status: "To Do" }]);
+    expect(fakes[ACME]!.searches).toEqual(['project = "PLAT" AND issuetype in ("Initiative") AND statusCategory != Done ORDER BY updated DESC']);
+  });
+
+  it("asks nothing of a project that has no such type", async () => {
+    const { issues, fakes } = wire({ options: { [ACME]: { issueTypes: [{ id: "2", name: "Task", subtask: false, level: 0 }] } } });
+    expect(await issues.epics(ACME, "PLAT")).toEqual([]);
+    expect(fakes[ACME]!.searches).toEqual([]);
+  });
+});
+
 describe("the mapping in force", () => {
   it("is luna.yaml with the settings over it, per repository, with no host path", async () => {
     const { issues } = wire({ repos: { "github.com/acme/app": { site: BETA, project: "OPS", on: { closed: "Shipped" } } } });

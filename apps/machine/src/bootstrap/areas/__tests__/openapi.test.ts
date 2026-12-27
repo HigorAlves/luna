@@ -69,7 +69,8 @@ describe("GET /openapi.json", () => {
         expect(op.tags?.length, `${method} ${path} tags`).toBeGreaterThan(0);
         expect(op.summary, `${method} ${path} summary`).toBeTruthy();
         for (const [status, response] of Object.entries(op.responses)) {
-          if (status === "204") continue;
+          // MCP acknowledges a notification with a 202 that has no body.
+          if (status === "204" || (status === "202" && path === "/agent/mcp")) continue;
           expect((response as { content?: unknown }).content, `${method} ${path} ${status} content`).toBeDefined();
         }
       }

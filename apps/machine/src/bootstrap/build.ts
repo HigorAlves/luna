@@ -1,6 +1,7 @@
 // The whole machine, built in order and started by nobody: `main.ts` serves it and starts its loops, a test only looks at it.
 // Each module builds one part; `machine.ts` says how a part reads one that is built later.
 import type { Config } from "../config.ts";
+import { buildAgentMcp } from "./agent-mcp.ts";
 import { buildAreas } from "./areas/index.ts";
 import { buildBase } from "./base.ts";
 import { buildChanges } from "./changes.ts";
@@ -31,6 +32,7 @@ export async function buildMachine(config: Config, options: { seams?: Seams; bef
   Object.assign(m, buildTickets(m));
   Object.assign(m, buildCompliance(m));
   Object.assign(m, buildChanges(m));
+  Object.assign(m, buildAgentMcp(m));
   m.areas = buildAreas(m);
   return { m, domains: buildDomains(m) };
 }

@@ -305,6 +305,28 @@ A change set is what a session and a person agreed on about tickets ([RFC 0018](
 
 A set is `open`, `applying`, `partial`, `applied`, `dismissed` or `replaced`. A `partial` one has rows that did not go through: apply it again with the same `hash`. A row that was sent and whose answer never came is `unknown`, and the machine never sends it again. The stream sends `changes.changed` with the set's id. A set of an agent in a terminal is also an item of the inbox (`kind: changes`).
 
+### The MCP server for agents
+
+The machine serves its tickets, their pull requests and Jira to agents over MCP ([RFC 0018](./rfcs/0018-discuss-tickets-in-a-session.md)). An agent reads, and proposes change sets. No tool applies one.
+
+| Method | Path | Does |
+|---|---|---|
+| POST | `/agent/tokens` | Makes a limited token. Body `{ label, session?, hours? }`. The answer is the one time that `token` is shown: the machine keeps its SHA-256. Without `hours` it lives for a day with a `session`, and for 90 days without one. |
+| GET | `/agent/tokens` | The tokens that work now, newest first, without their values. |
+| DELETE | `/agent/tokens/{id}` | Revokes a token. What was proposed with it stays. |
+| POST | `/agent/mcp` | The MCP server: Streamable HTTP with no session. It takes an agent's token and never the machine's own, also on a machine that asks for none. GET and DELETE are 405. |
+
+| Tool | Gives |
+|---|---|
+| `luna_search`, `ticket_list`, `pr_list`, `pr_read`, `backlog_list` | The board, the open pull requests and the backlog. |
+| `ticket_read` | One ticket, by section: text, triage, plan, progress, tests, pull request, timeline, parts, spend, comments, diff. |
+| `work_status` | What is in progress: the stage, the time in it, what stops it, what comes next, the pull request and the cost. |
+| `jira_search`, `jira_read`, `jira_options` | Issues with their comments. For a project: its types, its epics, the fields that a new issue needs, and the moves that an issue can make. |
+| `changes_propose` | Makes one change set. It waits 4 minutes at most for the person, on a stream that stays open. The card waits longer. |
+| `changes_status` | What became of the caller's own proposals. |
+
+Each token makes 120 calls a minute at most, and 20 of them can reach Jira or GitHub. Text from people and services is between marks that say it is data. The machine takes known secrets out of every answer.
+
 ### Inbox, digest and notices
 
 | Method | Path | Does |
@@ -334,7 +356,7 @@ The machine's clients are the board, Luna Notch and scripts. None is a web page.
 
 - **Host**: while `MACHINE_HOST` is a loopback address, a `Host` header must be `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`. Any other host gets 403 `forbidden_host`. This stops a DNS name that rebinds to 127.0.0.1. Beyond loopback, the machine skips the check and requires the token instead.
 - **Origin**: only browsers send one. Any origin but the machine's own gets 403 `forbidden_origin`. The machine's own origins are `http://127.0.0.1:<port>` and `http://localhost:<port>`, and the same on `MACHINE_PUBLIC_PORT`, the port compose publishes it on (4318), so Swagger at `/docs` can call the API.
-- **Token**: when you set `MACHINE_API_TOKEN` (env, else `~/.config/hardness/machine-api-token`), each request needs `Authorization: Bearer <token>`. Without it, the response is 401 `unauthorized`. `GET /openapi.json` and `GET /docs` are the exception: they describe the API and hold no data. A machine that binds beyond loopback with no token refuses to start. The board and the golden scripts read the same variable and file.
+- **Token**: when you set `MACHINE_API_TOKEN` (env, else `~/.config/hardness/machine-api-token`), each request needs `Authorization: Bearer <token>`. Without it, the response is 401 `unauthorized`. `GET /openapi.json` and `GET /docs` are the exception: they describe the API and hold no data. `/agent/mcp` asks for an agent's limited token in place of this one, always. Every other route refuses that token while the machine has one of its own. A machine with no token asks for none on those routes, so there a limited token limits nothing. A machine that binds beyond loopback with no token refuses to start. The board and the golden scripts read the same variable and file.
 - **Body**: a request that sends a body must say `Content-Type: application/json`. A `; charset=…` is fine. Any other type gets 415 `unsupported_media_type`. A page can send that type across sites only after a CORS preflight. The machine never allows a CORS preflight. So a cross-site form or `no-cors` fetch cannot create, start, merge or close anything.
 
 ## What a run was refused

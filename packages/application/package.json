@@ -72,6 +72,10 @@
       "development": "./src/sandbox/index.ts",
       "default": "./dist/sandbox/index.mjs"
     },
+    "./session-tools": {
+      "development": "./src/session-tools/index.ts",
+      "default": "./dist/session-tools/index.mjs"
+    },
     "./shared": {
       "development": "./src/shared/index.ts",
       "default": "./dist/shared/index.mjs"
@@ -140,6 +144,7 @@
       "./projects": "./dist/projects/index.mjs",
       "./review": "./dist/review/index.mjs",
       "./sandbox": "./dist/sandbox/index.mjs",
+      "./session-tools": "./dist/session-tools/index.mjs",
       "./shared": "./dist/shared/index.mjs",
       "./ship": "./dist/ship/index.mjs",
       "./tasks": "./dist/tasks/index.mjs",

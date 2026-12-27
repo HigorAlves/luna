@@ -23,8 +23,6 @@ export const PING_EVERY_MS = 15_000;
 /** Every `source.kind` a task may carry, for `GET /events?source=`. */
 export const SOURCE_KINDS: string[] = TaskSource.options.map((option) => option.shape.kind.value);
 export const IDEMPOTENCY_KEY_MAX = 200;
-/** Activity entries returned with one task. */
-export const RECENT_EVENTS = 50;
 
 /** `POST /foreman`: the question and the last turns of the talk. */
 export const ForemanInput = z.object({ question: ForemanContext.shape.question, history: ForemanContext.shape.history.optional() });

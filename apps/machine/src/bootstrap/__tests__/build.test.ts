@@ -635,3 +635,64 @@ describe("the change sets", () => {
     await vi.waitFor(async () => expect((await next.call("GET", `/changes/${set.id}`)).body).toMatchObject({ state: "open", rows: [{ state: "open" }] }));
   });
 });
+
+describe("the MCP server for agents", () => {
+  /** One tool's answer to whoever holds `token`. */
+  const tool = async (call: Awaited<ReturnType<typeof machine>>["call"], token: string, name: string, args: Record<string, unknown> = {}) => {
+    const answer = await call("POST", "/agent/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream" });
+    expect(answer.status).toBe(200);
+    return (answer.body as unknown as { result: { content: Array<{ text: string }>; isError?: boolean } }).result;
+  };
+
+  it("reads the machine's own tickets, and its token opens no other route", async () => {
+    const { m, call } = await machine();
+    expect((await call("GET", "/capabilities")).body).toMatchObject({ areas: expect.arrayContaining([{ id: "agentMcp", enabled: true }]) });
+    const { id } = await m.pipeline.createTask({ title: "Login", description: `The key is ${API}`, repoPath: "/r/a" });
+    await m.db.query("update tasks set state = 'awaiting_approval' where id = $1", [id]);
+    const { token } = (await call("POST", "/agent/tokens", { label: "Codex" })).body as unknown as { token: string };
+
+    const sections = ["text", "triage", "plan", "progress", "tests", "pr", "timeline", "parts", "spend", "comments", "diff"];
+    const whole = await tool(call, token, "ticket_read", { ticket: id, sections });
+    expect(whole.isError).toBe(false);
+    expect(whole.content[0]!.text).toContain("# Login");
+    expect(whole.content[0]!.text).toContain("Not read:");
+    expect(whole.content[0]!.text).not.toContain(API);
+    expect((await tool(call, token, "work_status")).content[0]!.text).toContain("1 ticket in progress.");
+    for (const [name, args] of [["ticket_list", {}], ["backlog_list", {}], ["changes_status", {}], ["luna_search", { query: "login" }]] as const) expect((await tool(call, token, name, args)).isError, name).toBe(false);
+    expect(await tool(call, token, "jira_read", { issue: "PLAT-1" })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Jira is not configured") }] });
+
+    const { paths } = (await call("GET", "/openapi.json")).body as unknown as { paths: Record<string, Record<string, unknown>> };
+    const opened: string[] = [];
+    let tried = 0;
+    for (const [path, methods] of Object.entries(paths)) {
+      for (const method of Object.keys(methods).filter((name) => ["get", "post", "put", "patch", "delete"].includes(name))) {
+        // A browser reaches the callback with no token at all: it takes only a login that the machine started.
+        if (path === "/agent/mcp" || path === "/mcp/{server}/callback") continue;
+        tried += 1;
+        const { status } = await call(method.toUpperCase(), path.replace(/\{\w+\}/g, id), undefined, { authorization: `Bearer ${token}` });
+        if (status !== 401) opened.push(`${method} ${path}`);
+      }
+    }
+    expect(tried).toBeGreaterThan(100);
+    expect(opened).toEqual([]);
+  });
+
+  it("keeps a proposal of a terminal for the person, and answers once they decided", async () => {
+    const { m, call } = await machine();
+    const { id } = await m.pipeline.createTask({ title: "Login", repoPath: "/r/a" });
+    const { token } = (await call("POST", "/agent/tokens", { label: "Codex" })).body as unknown as { token: string };
+    const response = await buildApp(m).request("/agent/mcp", {
+      method: "POST", headers: { host: "127.0.0.1:4317", authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "changes_propose", arguments: { title: "Better words", why: "Agreed", rows: [{ kind: "edit", on: id, title: "Login page" }] } } }),
+    });
+    const answer = response.text();
+    const set = await vi.waitFor(async () => {
+      const [found] = await m.changes.list();
+      expect(found).toMatchObject({ from: { kind: "terminal", label: "Codex" }, state: "open" });
+      return found!;
+    });
+    await call("POST", `/changes/${set.id}/apply`, { hash: set.hash, rows: ["1"] });
+    expect(await answer).toContain("the user applied it");
+    expect((await m.pipeline.get(id)).title).toBe("Login page");
+  });
+});

@@ -11,4 +11,5 @@ export * from "./run-outcome.ts";
 export * from "./task-timeline.ts";
 export * from "./task-view.ts";
 export * from "./task.ts";
+export * from "./ticket-facts.ts";
 export * from "./transition.ts";
