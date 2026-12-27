@@ -9,7 +9,8 @@ import { intakeCheckouts } from "@hardness/application/jira";
 import type { JiraCredential } from "@hardness/application/jira";
 import { keptClassifier, keptSends } from "@hardness/application/jira";
 import { mainSecret } from "@hardness/application/projects";
-import { GIT } from "@hardness/application/shared";
+import { EvidenceStore, publishedFiles } from "@hardness/application/evidence";
+import { FS, GIT } from "@hardness/application/shared";
 import { Container } from "../container.ts";
 import { createJiraTriager } from "@hardness/application/jira";
 import { JiraSettings } from "@hardness/contracts";
@@ -29,6 +30,8 @@ export function buildJira(m: Machine): JiraArea {
       .then(([sla, glance, usage]) => bus.publish({ type: "task.updated", task: toTask(task, usage, sla, glance, m.pipeline.budgetOf(task)), seq: Number(task.seq) }))
       .catch((error: unknown) => console.error("could not publish task update", error));
   const known = (id: string) => m.serviceCredentials.active("jira").find((c) => c.id === id);
+  const evidence = new EvidenceStore(config.stateDir, Container.get(FS));
+  const filesOf = publishedFiles({ fs: Container.get(FS) });
   return jiraArea({
     credentials: { list: () => jiraCredentials(m) },
     settings: {
@@ -59,6 +62,7 @@ export function buildJira(m: Machine): JiraArea {
     },
     ticketEvents: later(() => m.ticketEvents),
     boardUrl: `http://${config.host}:${config.port}`,
+    evidenceOf: async (task) => (task.evidence ? filesOf(task.evidence, evidence.dirFor(task.id, task.evidence.commitSha)) : []),
     // What a call said of a credential: nothing is kept of one that was replaced meanwhile (`noteIdentity`, `note`).
     noted: (id, what) => {
       const credential = known(id);

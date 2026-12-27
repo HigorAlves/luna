@@ -63,6 +63,8 @@ export interface JiraAreaDeps {
   /** The Ticket Machine's events on each linked issue. */
   ticketEvents?: JiraWatchOptions["tickets"];
   boardUrl?: string | null;
+  /** The files of a ticket's published evidence, which its Jira issue gets. */
+  evidenceOf?: JiraSyncOptions["evidenceOf"];
   /** What a call said about a credential, for the store. */
   noted?(credentialId: string, what: { identity: JiraIdentity & { site: string } } | { problem: { code: JiraProblemCode; message: string } | null }): void;
   /** Tests pass a fake. */
@@ -134,7 +136,7 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
   const locks = new KeyedLock();
   const pipeline = { ...bound(deps.pipeline), policyFor: (repoPath: string | null) => mapping.for(repoPath) };
 
-  const sync = new JiraSync({ pipeline, sites, enabled: deps.settings.ticketsEnabled, publish: deps.publish.task, boardUrl: deps.boardUrl ?? null, ...now });
+  const sync = new JiraSync({ pipeline, sites, enabled: deps.settings.ticketsEnabled, publish: deps.publish.task, boardUrl: deps.boardUrl ?? null, ...(deps.evidenceOf ? { evidenceOf: deps.evidenceOf } : {}), ...now });
   const watch = new JiraWatch({ pipeline, sites, enabled, intervalMs: WATCH_EVERY_MS, publish: deps.publish.task, retryBlocked: (task) => sync.retry(task), ...(deps.ticketEvents ? { tickets: deps.ticketEvents } : {}), ...now });
   // The projects whose settings ask for a Jira intake.
   const intakeRepos = async () => intakeCandidates(await deps.repos.checkouts(), async (repoPath) => (await mapping.for(repoPath)).jira?.intake ?? null, deps.repos.active);
@@ -202,7 +204,6 @@ function bound(pipeline: JiraAreaDeps["pipeline"]) {
     list: () => pipeline.list(),
     events: (id: string) => pipeline.events(id),
     stageRuns: (id: string) => pipeline.stageRuns(id),
-    artifacts: (id: string) => pipeline.artifacts(id),
     record: (id: string, kind: string, payload: Record<string, unknown>) => pipeline.record(id, kind, payload),
     setJira: (...args: Parameters<JiraAreaDeps["pipeline"]["setJira"]>) => pipeline.setJira(...args),
     createTask: (input: Parameters<JiraAreaDeps["pipeline"]["createTask"]>[0]) => pipeline.createTask(input),

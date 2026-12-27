@@ -151,7 +151,7 @@ See `apps/machine/.env.example`. The defaults match `compose.yaml`. You need a `
 | `MACHINE_INCIDENT_JIRA_PROJECT` | unset | the Jira project key where a postmortem's action items are filed as tasks when you approve it |
 | `MACHINE_JIRA_SITE` / `MACHINE_JIRA_EMAIL` / `MACHINE_JIRA_TOKEN` | unset | Jira Cloud: the site (`https://acme.atlassian.net`), your Atlassian account's email and an API token from [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens) (basic auth, up to a year). All three or none. Set, tickets link to issues (a `PLAT-123` in a new ticket's text, `J` on the board, intake), the linked issue follows the task per the repo's `luna.yaml` `jira` block, and the `/jira/*` routes exist. Unset: every Jira call says so and repos with a `jira` block still run |
 | `MACHINE_JIRA_TOKEN_EXPIRES` | unset | when the API token expires, as an ISO date (`2027-01-31`), copied from id.atlassian.com when you make it: Jira never tells the machine ahead of time, so this is what drives the once-a-day warning in the last two weeks and `tokenExpiresAt` in `GET /jira/status`. A 401 that names a date overrides it once the token has gone |
-| `MACHINE_JIRA_CLOUD_ID` | unset | for a *scoped* API token only: calls go through `https://api.atlassian.com/ex/jira/<cloud id>` instead of the site (the site is still where issue urls point). Find the id at `https://<site>/_edge/tenant_info`. An unscoped token needs nothing here |
+| `MACHINE_JIRA_CLOUD_ID` | unset | for a *scoped* API token only: calls go through `https://api.atlassian.com/ex/jira/<cloud id>` instead of the site (the site is still where issue urls point). Find the id at `https://<site>/_edge/tenant_info`. A scoped token also needs a scope that lets it add attachments (`write:jira-work`), or the test evidence on an issue is links to GitHub. An unscoped token needs nothing here |
 | `MACHINE_JIRA` | on | `off` turns everything Jira off even when the three variables are set |
 | `MACHINE_DATADOG_API_KEY` / `MACHINE_DATADOG_APP_KEY` | unset | a Datadog API key and an application key (scopes: `incident_read`, `monitors_read`, `error_tracking_read`). Both or neither. They feed incident detection (RFC 0008, wave 5); unset, every Datadog call says so |
 | `MACHINE_DATADOG_SITE` | `datadoghq.com` | your Datadog site: `datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `uk1.datadoghq.com`, `ddog-gov.com`; a scheme and an `api.`/`app.` prefix are stripped. Links go to `app.<site>` (the regional `us3`/`us5`/`ap1`/`ap2`/`uk1` sites are their own app host) |
@@ -245,7 +245,7 @@ jira:                                     # how this repo's tasks talk to Jira (
     awaiting_ship: In Review
     closed:        Done
     escalated:     Blocked                # optional; states left out are never touched
-  comments: milestones                    # none | milestones (picked up, PR opened, closed) | gates (every "needs you" too)
+  comments: milestones                    # none | milestones (picked up, PR opened, merged with the test evidence attached, closed) | gates (every "needs you" too)
   branch: "{type}/{key}"                  # a linked task's branch; {type} is the issue type lowercased: bug/PLAT-123, story/PLAT-124
                                           # a part of a split adds its number, and with this default starts with the kind of the work: feat/PLAT-123-part-1
   fields:                                 # optional: Jira fields set with the transition into a state

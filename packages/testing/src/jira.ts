@@ -136,6 +136,13 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       fake.writes.push(["createIssue", project, issueType, summary, description]);
       return { key, url: `${site}/browse/${key}` };
     },
+    async attach(key, file) {
+      fail("attach");
+      find(key);
+      fake.writes.push(["attach", key, file.name, file.contentType, Buffer.from(file.data).toString()]);
+      const id = String(fake.writes.filter((w) => w[0] === "attach").length);
+      return { id, url: `${site}/rest/api/3/attachment/content/${id}` };
+    },
     async attachments(key) {
       fail("attachments");
       find(key);

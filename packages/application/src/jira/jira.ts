@@ -187,6 +187,8 @@ export interface Jira {
   createFields(projectKey: string, issueTypeId: string): Promise<JiraField[]>;
   /** Every field of the site. */
   fields(): Promise<JiraField[]>;
+  /** Attaches a file to the issue. `url` is where a person opens it. */
+  attach(key: string, file: { name: string; contentType: string; data: Uint8Array }): Promise<{ id: string; url: string }>;
   /** The issue's attachments, as references. */
   attachments(key: string): Promise<JiraAttachment[]>;
   /** A text attachment (md, txt, csv; 1 MB at most) as text; any other file is refused. */
@@ -233,6 +235,7 @@ export function noTokenJira(): Jira {
     issueTypes: refuse,
     createFields: refuse,
     fields: refuse,
+    attach: refuse,
     attachments: refuse,
     downloadAttachment: refuse,
     avatar: refuse,

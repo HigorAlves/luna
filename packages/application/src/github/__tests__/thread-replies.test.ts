@@ -82,7 +82,7 @@ describe("ThreadReplies", () => {
     expect(comments.at(-1)![2]).toBe("Still waiting on you: approve the plan.");
     await pipeline.archive(task.id, "sla_expired");
     await replies.idle();
-    expect(comments.at(-1)![2]).toBe("Archived: sla_expired.");
+    expect(comments.at(-1)![2]).toBe("Archived: nobody answered in time.");
   });
 
   it("says at the source that the plan waited and was escalated to the code owners, naming no one and counting none", async () => {
@@ -206,7 +206,7 @@ describe("ThreadReplies: a reply and triage's questions go to the card's own sou
   it("posts the questions of a GitHub card on its issue", async () => {
     const { pipeline, replies, comments } = wire();
     const gh = await pipeline.createTask({ title: "G", repoPath: "/r/a", source });
-    await replies.handle(event(gh.id, "task.questions", "Luna needs your answers to go on: 1) Which one?"));
+    await replies.handle(event(gh.id, "task.questions", "To go on, this needs your answers: 1) Which one?"));
     expect(comments).toHaveLength(1);
   });
 });
@@ -216,9 +216,9 @@ describe("ThreadReplies: a question flagged secret is refused", () => {
     const { pipeline, replies, comments } = wire();
     const task = await pipeline.createTask({ title: "Q", repoPath: "/r/a", source });
     const event = (payload: Record<string, unknown>) => ({ id: "e", taskId: task.id, kind: "task.questions", payload, at: new Date(), stageRunId: null }) as never;
-    await replies.handle(event({ body: "Luna needs your answers to go on: 1) Is [redacted] yours?", secret: true, hash: "a" }));
+    await replies.handle(event({ body: "To go on, this needs your answers: 1) Is [redacted] yours?", secret: true, hash: "a" }));
     expect(comments).toEqual([]);
-    await replies.handle(event({ body: "Luna needs your answers to go on: 1) Which one?", secret: false, hash: "b" }));
+    await replies.handle(event({ body: "To go on, this needs your answers: 1) Which one?", secret: false, hash: "b" }));
     expect(comments).toHaveLength(1);
   });
 
@@ -244,7 +244,7 @@ describe("ThreadReplies: a domain that is off", () => {
     on = true;
     await pipeline.archive(task.id, "sla_expired");
     await replies.idle();
-    expect(comments.map((c) => c[2])).toEqual(["Archived: sla_expired."]);
+    expect(comments.map((c) => c[2])).toEqual(["Archived: nobody answered in time."]);
   });
 
   it("still posts what a person tapped", async () => {

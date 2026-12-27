@@ -6,8 +6,9 @@ import { PREVIEW_ON, previewOn } from "@hardness/testing/policies";
 import { DEFAULT_POLICY, type JiraPolicy } from "@hardness/domain/projects";
 import { freshTestDatabase } from "@hardness/testing/database";
 import { WORKFLOW, fakeJira } from "@hardness/testing/jira";
+import { JiraError } from "../jira.ts";
 import { oneSite } from "../jira-sites.ts";
-import { JiraSync } from "../jira-sync.ts";
+import { JiraSync, type JiraSyncOptions } from "../jira-sync.ts";
 import { Pipeline } from "@application/pipeline/pipeline.ts";
 import { StubStages } from "@application/pipeline/stages/stubs.ts";
 
@@ -37,7 +38,7 @@ const jiraPolicy = (over: Partial<JiraPolicy> = {}): JiraPolicy => ({
 });
 
 /** A pipeline whose events feed the sync, over a fake Jira with one issue. */
-function wire(policy: JiraPolicy | null = jiraPolicy(), issue: Partial<Parameters<typeof fakeJira>[0]> = {}) {
+function wire(policy: JiraPolicy | null = jiraPolicy(), issue: Partial<Parameters<typeof fakeJira>[0]> = {}, evidenceOf?: JiraSyncOptions["evidenceOf"]) {
   const jira = fakeJira({ issues: [{ key: "PLAT-123", status: "To Do", statusCategory: "new", issueType: "Bug" }], transitions: WORKFLOW, ...issue });
   let sync: JiraSync;
   const pipeline = new TestPipeline(db, stubs.runnerFor, {
@@ -47,7 +48,7 @@ function wire(policy: JiraPolicy | null = jiraPolicy(), issue: Partial<Parameter
     policies: { for: async () => ({ ...PREVIEW_ON, jira: policy }) },
     onEvent: (event) => void sync.handle(event),
   });
-  sync = new JiraSync({ pipeline, sites: oneSite(SITE, jira), enabled: () => true, boardUrl: "http://board.local", now: () => new Date("2026-10-28T12:00:00Z") });
+  sync = new JiraSync({ pipeline, sites: oneSite(SITE, jira), enabled: () => true, boardUrl: "http://board.local", now: () => new Date("2026-10-28T12:00:00Z"), ...(evidenceOf ? { evidenceOf } : {}) });
   return { pipeline, jira, sync };
 }
 
@@ -60,7 +61,7 @@ describe("JiraSync", () => {
     expect(task.jira).toMatchObject({ key: "PLAT-123", url: `${SITE}/browse/PLAT-123`, status: null });
     await pipeline.start(task.id);
     await sync.idle();
-    expect(jira.comments["PLAT-123"]).toEqual([`Picked up as task #${task.id.slice(0, 8)} on the Luna board.`]);
+    expect(jira.comments["PLAT-123"]).toEqual(["Picked up. Progress is posted here."]);
     // No status is declared for triage or the plan gate: the issue stays put.
     expect(jira.issues.get("PLAT-123")!.status).toBe("To Do");
 
@@ -75,9 +76,9 @@ describe("JiraSync", () => {
     await sync.idle();
     expect(jira.issues.get("PLAT-123")!.status).toBe("Done");
     const closing = jira.comments["PLAT-123"]!.at(-1)!;
-    expect(closing).toContain(`Closed on the Luna board as task #${task.id.slice(0, 8)}.`);
+    expect(closing).toMatch(/^Done\.\n/);
     expect(closing).toContain("PR: https://github.com/o/a/pull/7");
-    expect(closing).toContain("Criteria:\n- bad password shows an error");
+    expect(closing).toContain("Acceptance criteria:\n- bad password shows an error");
     const events = await kinds(pipeline, task.id);
     expect(events).toEqual([
       ["jira.commented", { kind: "picked_up" }],
@@ -155,7 +156,7 @@ describe("JiraSync", () => {
     await gates.pipeline.start(t1.id);
     await gates.pipeline.record(t1.id, "sla.reminder", { gate: "awaiting_approval", dueAt: "2026-10-28T13:00:00.000Z" });
     await gates.sync.idle();
-    expect(gates.jira.comments["PLAT-123"]!.at(-1)).toMatch(/^Reminder: waiting at awaiting_approval since /);
+    expect(gates.jira.comments["PLAT-123"]!.at(-1)).toBe(`Reminder: a person still has to approve the plan. Waiting since ${(await gates.pipeline.get(t1.id)).stateSince!.toISOString().slice(0, 16).replace("T", " ")} UTC.`);
     await gates.pipeline.archive(t1.id, "duplicate");
     await gates.sync.idle();
     expect(gates.jira.comments["PLAT-123"]!.at(-1)).toBe("Archived: duplicate.");
@@ -187,7 +188,7 @@ describe("JiraSync", () => {
     const t1 = await gates.pipeline.createTask({ title: "PLAT-123 a", repoPath: "/r/a" });
     await gates.pipeline.start(t1.id);
     await gates.sync.idle();
-    expect(gates.jira.comments["PLAT-123"]).toEqual([`Picked up as task #${t1.id.slice(0, 8)} on the Luna board.`, "Needs you: approve the plan."]);
+    expect(gates.jira.comments["PLAT-123"]).toEqual(["Picked up. Progress is posted here.", "Needs you: approve the plan."]);
 
     const none = wire(jiraPolicy({ comments: "none" }));
     const t2 = await none.pipeline.createTask({ title: "PLAT-123 b", repoPath: "/r/a" });
@@ -339,7 +340,7 @@ describe("JiraSync: a task merged under ship.merged", () => {
     const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
     await pipeline.record(task.id, "ship.merged", { title: "Login page", prUrl: "https://github.com/o/a/pull/7", number: 7, mergedSha: "9c1f0e2a7b3d4e5f", by: "machine", method: "squash", format: "text", howToVerify: "Log in.", media: [] });
     await sync.idle();
-    expect(jira.comments["PLAT-123"]).toEqual(["Shipped: Login page — https://github.com/o/a/pull/7 (9c1f0e2). How to verify: Log in. Evidence: text."]);
+    expect(jira.comments["PLAT-123"]).toEqual(["Merged: Login page — https://github.com/o/a/pull/7 (9c1f0e2)."]);
   });
 });
 
@@ -354,7 +355,7 @@ describe("JiraSync: a merged task", () => {
     const events = (await pipeline.events(task.id)).filter((e) => e.kind === "task.shipped");
     sync.handle(events[0]!);
     await sync.idle();
-    expect(jira.comments["PLAT-123"]).toEqual(["Shipped: Login page — https://github.com/o/a/pull/7 (9c1f0e2). How to verify: Log in with a bad password. Evidence: text."]);
+    expect(jira.comments["PLAT-123"]).toEqual(["Merged: Login page — https://github.com/o/a/pull/7 (9c1f0e2)."]);
     expect((await kinds(pipeline, task.id)).filter(([k]) => k === "jira.commented")).toEqual([["jira.commented", { kind: "shipped", number: 7 }]]);
 
     const quiet = wire(jiraPolicy({ comments: "none" }));
@@ -362,6 +363,88 @@ describe("JiraSync: a merged task", () => {
     await quiet.pipeline.record(other.id, "task.shipped", shipped);
     await quiet.sync.idle();
     expect(quiet.jira.comments["PLAT-123"] ?? []).toEqual([]);
+  });
+});
+
+describe("JiraSync: the test evidence on the ticket", () => {
+  const merged = { title: "Login page", prUrl: "https://github.com/o/a/pull/7", number: 7, mergedSha: "9c1f0e2a7b3d4e5f", by: "machine", format: "captures", howToVerify: "run the checks in luna.yaml", media: [{ kind: "screenshot", label: "Login page", url: "https://github.com/o/a/releases/download/x/1.png" }] };
+  const file = (label: string, name: string | null) => ({
+    label,
+    url: `https://github.com/o/a/releases/download/x/${label.length}.png`,
+    file: name === null ? null : { name, contentType: "image/png", read: async () => Buffer.from(label) },
+  });
+
+  it("attaches each file to the ticket and links it there, and says no internal way to check it", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy(), {}, async () => [file("Login page", "evidence-1-login-page.png"), file("Error ](http://evil.example) shown", "evidence-2-error.png")]);
+    const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.record(task.id, "ship.merged", merged);
+    await sync.idle();
+    expect(jira.writes.filter((w) => w[0] === "attach")).toEqual([
+      ["attach", "PLAT-123", "evidence-1-login-page.png", "image/png", "Login page"],
+      ["attach", "PLAT-123", "evidence-2-error.png", "image/png", "Error ](http://evil.example) shown"],
+    ]);
+    const [comment] = jira.comments["PLAT-123"]!;
+    expect(comment).toMatch(/^Merged: Login page — https:\/\/github\.com\/o\/a\/pull\/7 \(9c1f0e2\)\.\n\nTest evidence, attached to this ticket:\n- \[Login page\]\(https:\/\/acme\.atlassian\.net\/rest\/api\/3\/attachment\/content\/1\)\n- \[/);
+    expect(comment).not.toMatch(/luna|github\.com\/o\/a\/releases|\]\(http:\/\/evil/i);
+    expect(comment!.match(/\]\(/g)).toHaveLength(2);
+  });
+
+  it("links the file on GitHub when Jira takes none, or the machine holds no copy of it", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy(), { failing: { attach: new JiraError("attachments are off", 403) } }, async () => [file("Login page", "evidence-1-login-page.png"), file("Error", null)]);
+    const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.record(task.id, "ship.merged", merged);
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]![0]).toContain("\n\nTest evidence:\n- [Login page](https://github.com/o/a/releases/download/x/10.png)\n- [Error](https://github.com/o/a/releases/download/x/5.png)");
+  });
+
+  it("attaches twenty files at most and says how many more the pull request has", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy(), {}, async () => Array.from({ length: 23 }, (_, i) => file(`Page ${i + 1}`, `evidence-${i + 1}.png`)));
+    const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.record(task.id, "ship.merged", merged);
+    await sync.idle();
+    expect(jira.writes.filter((w) => w[0] === "attach")).toHaveLength(20);
+    expect(jira.comments["PLAT-123"]![0]).toMatch(/\n- 3 more on the pull request$/);
+  });
+
+  it("says where to check the change when that is a public address", async () => {
+    const { pipeline, jira, sync } = wire();
+    const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.record(task.id, "ship.merged", { ...merged, howToVerify: "https://preview.acme.com/login" });
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]![0]).toContain("\n\nCheck it here: https://preview.acme.com/login");
+  });
+
+  it("puts the evidence in the closing comment only when no merge comment had it, and never a path of the machine", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy({ on: {} }), {}, async () => [file("Login page", "evidence-1-login-page.png")]);
+    const close = async () => {
+      const task = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+      return { task, end: () => pipeline.record(task.id, "transition", { from: "reviewing_memory", to: "closed", event: "approved" }) };
+    };
+    const plain = await close();
+    await plain.end();
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]!.at(-1)).toContain("Test evidence, attached to this ticket:\n- [Login page](");
+    await pipeline.archive(plain.task.id, "duplicate");
+    const shipped = await close();
+    await pipeline.record(shipped.task.id, "ship.merged", merged);
+    await shipped.end();
+    await sync.idle();
+    expect(jira.comments["PLAT-123"]!.at(-1)).toMatch(/^Done\./);
+    expect(jira.comments["PLAT-123"]!.at(-1)).not.toContain("evidence");
+  });
+
+  it("puts a part's evidence on the ticket its origin carries", async () => {
+    const seen: string[] = [];
+    const { pipeline, jira, sync } = wire(jiraPolicy({ on: {} }), {}, async (task) => (seen.push(task.title), [file("Login page", "evidence-1-login-page.png")]));
+    const { PgTaskStore } = await import("@hardness/testing/adapters/persistence");
+    const { cardOf } = await import("@hardness/domain/shared");
+    const origin = await pipeline.createTask({ title: "PLAT-123 Login", repoPath: "/r/a" });
+    const part = await pipeline.createTask({ title: "Form", repoPath: "/r/a", jira: origin.jira, stack: { splitFrom: origin.id, splitPart: { n: 1, of: 2 } } } as never);
+    await new PgTaskStore(db).updateTask(origin.id, { card: { ...cardOf(origin), splitInto: [part.id] } } as never);
+    await pipeline.record(part.id, "ship.merged", merged);
+    await sync.idle();
+    expect(seen).toEqual(["Form"]);
+    expect(jira.comments["PLAT-123"]![0]).toMatch(/^Merged for part 1 of 2: Login page — .*\n\nTest evidence, attached to this ticket:\n- \[Login page\]/);
   });
 });
 
@@ -386,9 +469,9 @@ describe("JiraSync: a reply and the questions go to the card's own issue", () =>
     const task = await pipeline.createTask({ title: "Login page", repoPath: "/r/a", source });
     await pipeline.setJira(task.id, { key: "OTHER-9", url: `${SITE}/browse/OTHER-9`, issueType: null, status: null } as never);
     await pipeline.record(task.id, "task.reply", { body: "Use pnpm dev." });
-    await pipeline.record(task.id, "task.questions", { body: "Luna needs your answers to go on: 1) Which one?", secret: false, hash: "h" });
+    await pipeline.record(task.id, "task.questions", { body: "To go on, this needs your answers: 1) Which one?", secret: false, hash: "h" });
     await sync.idle();
-    expect(jira.comments["PLAT-123"]).toEqual(["Use pnpm dev.", "Luna needs your answers to go on: 1) Which one?"]);
+    expect(jira.comments["PLAT-123"]).toEqual(["Use pnpm dev.", "To go on, this needs your answers: 1) Which one?"]);
     expect(jira.comments["OTHER-9"] ?? []).toEqual([]);
   });
 

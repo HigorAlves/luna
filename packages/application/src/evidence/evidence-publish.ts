@@ -43,7 +43,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".txt": "text/plain",
   ".log": "text/plain",
 };
-const contentType = (path: string): string => CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+export const contentType = (path: string): string => CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 
 export interface PublishInput {
   github: GitHub;
@@ -83,7 +83,10 @@ const TEXT_EXT = new Set([".txt", ".log", ".json", ".vtt", ".srt", ".md", ".csv"
 
 export type PublishEvidence = (input: PublishInput) => Promise<Published>;
 
-const isWeb = (url: string): boolean => /^https?:\/\//i.test(url);
+/** From letters and digits only: nothing a container or a model wrote. */
+export const extensionOf = (path: string): string => /^\.[a-z0-9]{1,8}$/.exec(extname(path).toLowerCase())?.[0] ?? "";
+
+export const isWeb = (url: string): boolean => /^https?:\/\//i.test(url);
 /** A url a storage target returned that may be printed as a link. */
 const safeUrl = (url: string): boolean => /^https:\/\//.test(url) && !/[\s)<>]/.test(url);
 
@@ -100,17 +103,11 @@ async function uploadable(path: string, localDir: string, kind: string): Promise
   }
 }
 
-/** What a publisher reaches the disk and the storage targets through. */
-export interface PublishDeps {
-  fs: Pick<FsPort, "hashRegularFile" | "readRegularBytes">;
-  evidenceStorage: Pick<EvidenceStoragePort, "releaseAssetStorage">;
-}
-
-export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): PublishEvidence => async ({ github, slug, number, taskId, pack, localDir, storage: chosen, approved = false, commentId: knownId }) => {
-  const storage = chosen ?? evidenceStorage.releaseAssetStorage(github);
+/** The media that may leave the machine, by their index in `media`: the file, or the redacted bytes of a text one. `notes` says what stays a local copy and why. */
+export async function clearedMedia(fs: Pick<FsPort, "readRegularBytes">, media: EvidencePack["media"], localDir: string, approved: boolean): Promise<{ files: Map<number, { real: string; data?: Buffer }>; notes: string[] }> {
   const notes: string[] = [];
   const files = new Map<number, { real: string; data?: Buffer }>();
-  for (const [i, m] of pack.media.entries()) {
+  for (const [i, m] of media.entries()) {
     const real = await uploadable(m.url, localDir, m.kind);
     if (!real) continue;
     // Nobody saw an image before it is public: one whose text was not read waits for a person.
@@ -137,6 +134,18 @@ export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): Pub
     }
     files.set(i, { real });
   }
+  return { files, notes };
+}
+
+/** What a publisher reaches the disk and the storage targets through. */
+export interface PublishDeps {
+  fs: Pick<FsPort, "hashRegularFile" | "readRegularBytes">;
+  evidenceStorage: Pick<EvidenceStoragePort, "releaseAssetStorage">;
+}
+
+export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): PublishEvidence => async ({ github, slug, number, taskId, pack, localDir, storage: chosen, approved = false, commentId: knownId }) => {
+  const storage = chosen ?? evidenceStorage.releaseAssetStorage(github);
+  const { files, notes } = await clearedMedia(fs, pack.media, localDir, approved);
 
   // The first call to the target decides whether there is a token behind the port at all.
   let current: Awaited<ReturnType<GitHub["prFacts"]>> | undefined;
@@ -152,8 +161,7 @@ export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): Pub
       const digest = file.data ? createHash("sha256").update(file.data).digest("hex") : await fs.hashRegularFile(file.real, MAX_MEDIA_BYTES).catch(() => null);
       if (!digest) continue;
       // From the task, the commit, the digest and an extension of letters and digits: nothing a container or a model wrote.
-      const ext = /^\.[a-z0-9]{1,8}$/.exec(extname(file.real).toLowerCase())?.[0] ?? "";
-      const name = `${taskId.slice(0, 8)}-${pack.commitSha.slice(0, 7)}-${digest.slice(0, 8)}${ext}`;
+      const name = `${taskId.slice(0, 8)}-${pack.commitSha.slice(0, 7)}-${digest.slice(0, 8)}${extensionOf(file.real)}`;
       const put = await storage.put({ slug, name, path: file.real, contentType: contentType(file.real), ...(file.data ? { data: file.data } : {}) });
       if (!put) continue;
       if (!safeUrl(put.url)) {

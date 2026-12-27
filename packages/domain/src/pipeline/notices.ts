@@ -4,13 +4,21 @@ import { createHash } from "node:crypto";
 import { carriesSecret, postable } from "@domain/shared/postable.ts";
 import { safe } from "@domain/shared/sanitize/safe.ts";
 
+const ARCHIVED: Record<string, string> = {
+  no_setup: "nobody set the repository up in time",
+  no_answer: "nobody answered the questions in time",
+  sla_expired: "nobody answered in time",
+  not_for_agent: "a person does this work",
+  pr_closed: "its pull request was closed and not merged",
+  alert_closed: "its alert is closed",
+};
+
 /** What a card is told when it is archived: a clock's reasons say who did not answer. */
 export function archivedNotice(reason: unknown): string {
-  if (reason === "no_setup") return "Archived: nobody set the repository up in time.";
   if (reason === "split") return "This was split into smaller changes; each one ships on its own.";
   if (reason === "cancelled") return "Cancelled before it started.";
-  if (reason === "no_answer") return "Archived: nobody answered the questions in time.";
-  return `Archived: ${String(reason ?? "no reason given")}.`;
+  const why = String(reason ?? "no reason given");
+  return `Archived: ${ARCHIVED[why] ?? why}.`;
 }
 
 /** What a split card says on its own page: the tickets it became, in order, what each waits for, and the Jira ticket they all carry. A title is a model's: flattened and capped. */
@@ -25,7 +33,7 @@ export function questionsComment(questions: Array<{ question: string; recommende
   const list = questions.map((q, i) => `${i + 1}) ${postable(q.question, 300)}${q.recommended ? ` (suggested: ${postable(q.recommended, 100)})` : ""}`);
   const secret = questions.some((q) => carriesSecret(q.question) || (q.recommended !== null && carriesSecret(q.recommended)));
   const hash = createHash("sha256").update(JSON.stringify(questions.map((q) => [q.question, q.recommended]))).digest("hex").slice(0, 16);
-  return { body: postable(`Luna needs your answers to go on: ${list.join(" ")}`), secret, hash };
+  return { body: postable(`To go on, this needs your answers: ${list.join(" ")}`), secret, hash };
 }
 
 const MISSING_WORDS = { repository: "which repository it is for", reporter: "a way to reach you", text: "more detail on what is wrong" } as const;
@@ -33,7 +41,7 @@ const MISSING_WORDS = { repository: "which repository it is for", reporter: "a w
 /** What the reporter is asked at a card's source when Intake cannot start it: fixed words built from what is missing, never the card's own text. */
 export function contextAsk(missing: Array<keyof typeof MISSING_WORDS>): { body: string; secret: false; hash: string } {
   const list = missing.map((m) => MISSING_WORDS[m]).join(", ");
-  const body = postable(`Luna needs a little more to start this card: ${list}. Reply here with them.`);
+  const body = postable(`To start on this, a little more is needed: ${list}. Reply here with them.`);
   return { body, secret: false, hash: createHash("sha256").update(missing.join(",")).digest("hex").slice(0, 16) };
 }
 
@@ -68,8 +76,8 @@ export function canSeeKept(dup: CardView, kept: CardView): boolean {
 
 /** What a duplicate's source is told: which card tracks it (fixed words, the card's id and a link, never its title or text) when its reporter could see that card, else only that the report is tracked. */
 export function mergedNotice(keptId: string | null, link: string | null): string {
-  if (!keptId) return postable("This report is already tracked on another card.", 200);
+  if (!keptId) return postable("This report is already tracked.", 200);
   // The link is the machine's own (its public board address and the card's id), so it is printed outside `postable`, which breaks every address; one that is not a plain web address is left out.
   const own = link !== null && /^https?:\/\/[^\s<>"'`\u0000-\u001f]{1,500}$/i.test(link) ? link : null;
-  return `${postable(`This report was merged into card ${keptId.slice(0, 8)}`, 200)}${own ? `: ${own}` : ""}. Follow it there.`;
+  return `${postable(`This report was merged into another one (${keptId.slice(0, 8)})`, 200)}${own ? `: ${own}` : ""}. Follow it there.`;
 }

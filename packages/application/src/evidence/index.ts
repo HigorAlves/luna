@@ -1,3 +1,4 @@
+export * from "./evidence-files.ts";
 export * from "./evidence-publish.ts";
 export * from "./evidence-storage.ts";
 export * from "./evidence-store.ts";

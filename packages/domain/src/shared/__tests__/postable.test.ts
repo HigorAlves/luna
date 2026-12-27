@@ -63,7 +63,7 @@ describe("postable", () => {
 describe("questionsComment", () => {
   it("is one flattened comment with a hash of the raw texts, and secret is read from the raw text", () => {
     const clean = questionsComment([{ question: "Which one?", recommended: "a" }]);
-    expect(clean).toMatchObject({ body: "Luna needs your answers to go on: 1) Which one? (suggested: a)", secret: false });
+    expect(clean).toMatchObject({ body: "To go on, this needs your answers: 1) Which one? (suggested: a)", secret: false });
     expect(clean.hash).toMatch(/^[0-9a-f]{16}$/);
     expect(questionsComment([{ question: "Which one?", recommended: "a" }]).hash).toBe(clean.hash);
     expect(questionsComment([{ question: "Which one?", recommended: "b" }]).hash).not.toBe(clean.hash);

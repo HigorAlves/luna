@@ -115,7 +115,7 @@ describe("JiraIntake with triage_signals", () => {
     expect(read.map((i) => i.source)).toEqual(["jira:PLAT-1", "jira:PLAT-2", "jira:PLAT-3"]);
     expect(read[0]).toEqual({ title: "Login page", description: "Users sign in.\n\n- [ ] bad password errors", labels: [], source: "jira:PLAT-1" });
     expect(triaged).toEqual(["PLAT-1", "PLAT-2"]);
-    expect(jira.comments["PLAT-3"]).toEqual(["Not for an agent: it reads as a question, not a change (question · machine · not ready · size small · lowest confidence 0.90 (typesafe-ai/jev))."]);
+    expect(jira.comments["PLAT-3"]).toEqual(["Not picked up: it reads as a question, not a change."]);
     expect(logs).toContainEqual(expect.stringMatching(/PLAT-3 not for an agent: classified as a question/));
     // Answered once: an unchanged issue is neither classified nor commented on again.
     await intake.pollRepo("/r/a", "project = PLAT");
@@ -130,7 +130,7 @@ describe("JiraIntake with triage_signals", () => {
     await intake.tick();
     expect(triaged).toEqual(["PLAT-1", "PLAT-2", "PLAT-3"]);
     expect(hints).toEqual([classified("feature"), classified("feature"), unsure]);
-    expect(jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+    expect(jira.comments["PLAT-3"]).toEqual(["Not picked up: needs production credentials"]);
     const [task] = await pipeline.list();
     expect(task).toMatchObject({ title: "Add the login page", classification: null });
   });
@@ -216,12 +216,12 @@ describe("JiraIntake", () => {
     });
     expect(task.jira).toMatchObject({ key: "PLAT-1", issueType: "Story" });
     expect((await pipeline.events(task.id)).map((e) => e.kind)).toEqual(["task.created", "jira.intake"]);
-    expect(jira.comments["PLAT-1"]).toEqual([`Picked up as task #${task.id.slice(0, 8)} on the Luna board. clear ask, the route is missing`]);
+    expect(jira.comments["PLAT-1"]).toEqual(["Picked up. Progress is posted here."]);
     expect(jira.comments["PLAT-2"]).toHaveLength(1);
     expect(jira.comments["PLAT-2"]![0]).toContain("Which search: the global bar or the list filter?");
     expect(jira.comments["PLAT-2"]![0]).toContain("How fast is fast enough?");
-    expect(jira.comments["PLAT-2"]![0]).toContain("the agent would go with: the global bar");
-    expect(jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+    expect(jira.comments["PLAT-2"]![0]).toContain("(suggested: the global bar)");
+    expect(jira.comments["PLAT-3"]).toEqual(["Not picked up: needs production credentials"]);
     expect(jira.comments["PLAT-4"]).toBeUndefined();
   });
 
@@ -430,11 +430,11 @@ describe("JiraIntake records what it did with no ticket", () => {
     for (const outcomes of [throwing, sync]) {
       const { intake, jira } = wire({ outcomes });
       await intake.tick();
-      expect(jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+      expect(jira.comments["PLAT-3"]).toEqual(["Not picked up: needs production credentials"]);
     }
     const plain = wire();
     await plain.intake.tick();
-    expect(plain.jira.comments["PLAT-3"]).toEqual(["Not for an agent: needs production credentials"]);
+    expect(plain.jira.comments["PLAT-3"]).toEqual(["Not picked up: needs production credentials"]);
   });
 });
 

@@ -17,18 +17,19 @@ import { type JiraLink, type TaskState, isTerminal } from "@hardness/contracts";
 
 import { safe } from "@hardness/domain/shared";
 import { type ScreenFields, screenFields } from "@hardness/domain/jira";
-import { jiraOf } from "@hardness/domain/jira";
+import { evidenceWords, gateAsk, jiraOf, jiraWords } from "@hardness/domain/jira";
 import { siteOfLink } from "@hardness/domain/shared";
 import { type UmbrellaPart, type UmbrellaState, archivedNotice, umbrellaState } from "@hardness/domain/pipeline";
 import { cardOf } from "@hardness/domain/shared";
 import { carriesSecret, isMachineNotice, postable } from "@hardness/domain/shared";
 import type { JiraPolicy, Policy } from "@hardness/domain/projects";
-import type { ArtifactRow, EventRow, StageRunRow, TaskRow } from "@hardness/domain/tasks";
+import type { EventRow, StageRunRow, TaskRow } from "@hardness/domain/tasks";
 import { Fence, type Pass, isFenced } from "@application/ops/fence.ts";
 import { type Jira, type JiraTransition, jiraWhy, messageOf } from "./jira.ts";
 import type { JiraSites } from "./jira-sites.ts";
 import { joinedPass } from "./joined-pass.ts";
-import { ShippedEvent, isShippedKind, shippedSummary } from "@application/ship/ship-loop.ts";
+import type { EvidenceFile } from "@application/evidence/evidence-files.ts";
+import { ShippedEvent, isShippedKind } from "@application/ship/ship-loop.ts";
 import { needsYou } from "@application/github/thread-replies.ts";
 
 export interface JiraSyncOptions {
@@ -36,7 +37,6 @@ export interface JiraSyncOptions {
     get(id: string): Promise<TaskRow>;
     events(id: string): Promise<EventRow[]>;
     stageRuns(id: string): Promise<StageRunRow[]>;
-    artifacts(id: string): Promise<ArtifactRow[]>;
     record(id: string, kind: string, payload: Record<string, unknown>): Promise<void>;
     setJira(id: string, link: JiraLink | null): Promise<TaskRow>;
     policyFor(repoPath: string | null): Promise<Policy>;
@@ -46,21 +46,15 @@ export interface JiraSyncOptions {
   enabled: () => boolean;
   /** Told about a task whose link was written, so whose `seq` moved. */
   publish?: (task: TaskRow) => void;
+  /** The files of a task's published evidence, for the ticket; absent, a comment has none. */
+  evidenceOf?: (task: TaskRow) => Promise<EvidenceFile[]>;
   /** Where the board is reached, for `{board_url}` in declared fields; null leaves it empty. */
   boardUrl?: string | null;
   now?: () => Date;
 }
 
-/** What a gate asks of you, as the comment says it. */
-const ASKS: Partial<Record<TaskState, string>> = {
-  awaiting_setup: "approve the proposed luna.yaml",
-  awaiting_answers: "answer triage's questions",
-  awaiting_approval: "approve the plan",
-  awaiting_test_check: "check the tests",
-  awaiting_design: "sign off the design",
-  awaiting_ship: "choose how to ship",
-  reviewing_memory: "review the memory proposal",
-};
+/** At most this many files of evidence on one comment. */
+const EVIDENCE_MAX = 20;
 
 /** The task state whose declared Jira status stands for where a split ticket is, as a whole. */
 const UMBRELLA_STATE: Record<UmbrellaState, TaskState> = { in_progress: "implementing", in_review: "awaiting_ship", done: "closed", blocked: "escalated" };
@@ -178,7 +172,7 @@ export class JiraSync {
       if (!parsed.success || policy.comments === "none") return;
       const events = await this.options.pipeline.events(task.id);
       if (events.some((e) => e.kind === "jira.commented" && e.payload.kind === "shipped")) return;
-      if (await this.comment(jira, link, shippedSummary(parsed.data))) await this.options.pipeline.record(task.id, "jira.commented", { kind: "shipped", number: parsed.data.number });
+      if (await this.comment(jira, link, [jiraWords.merged(parsed.data), ...(await this.evidence(jira, link, task))].join("\n"))) await this.options.pipeline.record(task.id, "jira.commented", { kind: "shipped", number: parsed.data.number });
       return;
     }
 
@@ -207,7 +201,7 @@ export class JiraSync {
 
     if (event.kind === "sla.reminder") {
       // One line per gate entry (the tick records one); only for a repo that asked for gate comments.
-      if (policy.comments === "gates" && (await this.comment(jira, link, `Reminder: waiting at ${String(event.payload.gate)} since ${(task.stateSince ?? task.createdAt).toISOString()}.`))) {
+      if (policy.comments === "gates" && (await this.comment(jira, link, jiraWords.reminder(String(event.payload.gate), task.stateSince ?? task.createdAt)))) {
         await this.options.pipeline.record(task.id, "jira.commented", { kind: "reminder", gate: event.payload.gate });
       }
       return;
@@ -220,7 +214,7 @@ export class JiraSync {
       // The record, not memory, says whether this url was announced: a restart does not repeat it.
       const events = await this.options.pipeline.events(task.id);
       if (events.some((e) => e.kind === "jira.commented" && e.payload.url === url)) return;
-      if (await this.comment(jira, link, `PR opened: ${url}`)) await this.options.pipeline.record(task.id, "jira.commented", { url });
+      if (await this.comment(jira, link, jiraWords.prOpened(url))) await this.options.pipeline.record(task.id, "jira.commented", { url });
       return;
     }
 
@@ -232,16 +226,15 @@ export class JiraSync {
       const said = async (text: string, payload: Record<string, unknown>) => {
         if (await this.comment(jira, link, text)) await this.options.pipeline.record(task.id, "jira.commented", payload);
       };
-      if (from === "draft" && event.payload.event === "start" && task.source?.kind !== "jira") await said(`Picked up as task #${task.id.slice(0, 8)} on the Luna board.`, { kind: "picked_up" });
-      else if (to === "closed") await said(await this.closing(task), { kind: "closed" });
+      if (from === "draft" && event.payload.event === "start" && task.source?.kind !== "jira") await said(jiraWords.pickedUp, { kind: "picked_up" });
+      else if (to === "closed") await said(await this.closing(task, jira, link), { kind: "closed" });
       else if (to === "archived") await said(archivedNotice(event.payload.archiveReason), { kind: "archived", reason: event.payload.archiveReason ?? null });
       else if (policy.comments === "gates" && needsYou(to, from, event.payload.gate === true)) {
         if (to === "escalated") {
-          const reason = safe(String(event.payload.reason ?? "see the board"));
-          await said(`Escalated: ${reason}.`, { kind: "escalated", reason });
+          const reason = event.payload.reason ? safe(String(event.payload.reason)) : null;
+          await said(jiraWords.escalated(reason), { kind: "escalated", ...(reason ? { reason } : {}) });
         } else {
-          const ask = ASKS[to] ?? to;
-          await said(`Needs you: ${ask}.`, { kind: "needs_you", ask });
+          await said(jiraWords.needsYou(to), { kind: "needs_you", ask: gateAsk(to) });
         }
       }
     }
@@ -291,14 +284,14 @@ export class JiraSync {
       const url = typeof detail?.prUrl === "string" ? detail.prUrl : null;
       if (!url || policy.comments === "none") return;
       if ((await pipeline.events(origin.id)).some((e) => e.kind === "jira.commented" && e.payload.url === url)) return;
-      if (await this.comment(jira, link, `PR opened ${where}: ${url}`)) await pipeline.record(origin.id, "jira.commented", { url, part: part.id });
+      if (await this.comment(jira, link, jiraWords.prOpened(url, where))) await pipeline.record(origin.id, "jira.commented", { url, part: part.id });
       return;
     }
     if (event && isShippedKind(event.kind)) {
       const parsed = ShippedEvent.safeParse(event.payload);
       if (!parsed.success || policy.comments === "none") return;
       if ((await pipeline.events(origin.id)).some((e) => e.kind === "jira.commented" && e.payload.kind === "shipped" && e.payload.part === part.id)) return;
-      if (await this.comment(jira, link, `Merged ${where}. ${shippedSummary(parsed.data)}`)) await pipeline.record(origin.id, "jira.commented", { kind: "shipped", part: part.id, number: parsed.data.number });
+      if (await this.comment(jira, link, [jiraWords.merged(parsed.data, where), ...(await this.evidence(jira, link, part))].join("\n"))) await pipeline.record(origin.id, "jira.commented", { kind: "shipped", part: part.id, number: parsed.data.number });
       return;
     }
     if (event && event.kind !== "transition") return;
@@ -405,22 +398,40 @@ export class JiraSync {
     return finished ? ((finished.payload.detail as { prUrl: string }).prUrl ?? null) : null;
   }
 
-  /** The closing comment: the PR, the criteria with verifying's verdicts, the evidence left. */
-  private async closing(task: TaskRow): Promise<string> {
-    const lines = [`Closed on the Luna board as task #${task.id.slice(0, 8)}.`];
+  /** The closing comment: the PR, the criteria with verifying's verdicts, and the evidence when no merge comment had it. */
+  private async closing(task: TaskRow, jira: Jira, link: JiraLink): Promise<string> {
+    const lines: string[] = [jiraWords.done];
     const prUrl = await this.prUrl(task.id);
     if (prUrl) lines.push("", `PR: ${prUrl}`);
-    if (task.criteria.length > 0) lines.push("", "Criteria:", ...task.criteria.map((c) => `- ${c}`));
+    if (task.criteria.length > 0) lines.push("", "Acceptance criteria:", ...task.criteria.map((c) => `- ${c}`));
     const runs = await this.options.pipeline.stageRuns(task.id);
     const verifying = runs.findLast((r) => r.stage === "verifying" && r.cases && r.cases.length > 0);
     if (verifying?.cases) {
       const passed = verifying.cases.filter((c) => c.ok).length;
-      lines.push("", `Verifying: ${passed} of ${verifying.cases.length} cases passed`, ...verifying.cases.map((c) => `- ${c.ok ? "pass" : "fail"}: ${c.title}`));
+      lines.push("", `Tests: ${passed} of ${verifying.cases.length} scenarios passed`, ...verifying.cases.map((c) => `- ${c.ok ? "pass" : "fail"}: ${c.title}`));
     }
-    const artifacts = await this.options.pipeline.artifacts(task.id);
-    const evidence = artifacts.filter((a) => a.kind === "screenshot" || a.kind === "video" || a.kind === "qa-manifest" || a.kind === "report" || a.kind === "har").map((a) => a.label || a.path);
-    if (evidence.length > 0) lines.push("", "Evidence:", ...evidence.map((e) => `- ${e}`));
+    const told = (await this.options.pipeline.events(task.id)).some((e) => e.kind === "jira.commented" && e.payload.kind === "shipped");
+    if (!told) lines.push(...(await this.evidence(jira, link, task)));
     return lines.join("\n");
+  }
+
+  /** The task's evidence as lines of a comment: each file is attached to the ticket; one that Jira did not take, or that the machine has no copy of, is a
+   *  link to GitHub. A comment never waits on it: what cannot be read is left out. */
+  private async evidence(jira: Jira, link: { key: string }, task: TaskRow): Promise<string[]> {
+    const files = (await this.options.evidenceOf?.(task).catch((error: unknown) => void console.warn(`jira: the evidence of task ${task.id} could not be read: ${messageOf(error)}`))) ?? [];
+    const shown: Parameters<typeof evidenceWords>[0][number][] = [];
+    for (const { label, url, file } of files.slice(0, EVIDENCE_MAX)) {
+      try {
+        if (!file) throw new Error("no copy of it to send");
+        const at = await jira.attach(link.key, { name: file.name, contentType: file.contentType, data: await file.read() });
+        shown.push({ label, url: at.url, attached: true });
+      } catch (error) {
+        if (isFenced(error)) throw error;
+        console.warn(`jira: evidence for ${link.key} stays a link to GitHub: ${jiraWhy(error)}`);
+        shown.push({ label, url, attached: false });
+      }
+    }
+    return evidenceWords(shown, files.length - shown.length);
   }
 
   /** Posts a comment; false (and a warning) when Jira refused. */
