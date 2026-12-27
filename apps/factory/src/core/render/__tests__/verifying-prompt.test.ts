@@ -17,6 +17,14 @@ describe("the verifying prompt on a criterion that names a whole-repository comm
     expect(prompt).toMatch(/one request.*do not ask again/s);
   });
 
+  it("asks for no result when no scenario covers the criterion", () => {
+    expect(prompt).toMatch(/When no scenario covers such a criterion, write no result for it/);
+  });
+
+  it("says what an exploit holds: the input, its way to the code and the gain", () => {
+    expect(prompt).toMatch(/the exact input that the attacker sends, how it reaches the code, and what the attacker gets/);
+  });
+
   it("names no build tool: the repository's own prepare step builds what a test needs", () => {
     expect(prompt).not.toMatch(/turbo/i);
   });

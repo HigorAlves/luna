@@ -76,7 +76,8 @@ To run a few test files, put them where `{files}` is. The line holds the setup t
    - Write one finding for each fact.
 8. A scenario can fail on a rule that the whole text must keep: a word limit, a voice, a style or a naming rule. Then read each changed file in full. Write one finding for each place that breaks the rule, with its line. Do not give a sample: the implementer corrects only what you list.
 9. Do a security pass over the changed code. Look for injection, broken authentication or authorization, IDOR, secrets in code or logs, unsafe deserialization, SSRF, path traversal, unvalidated input and weak crypto.
-   - A hit with a concrete exploit is a `blocker` of category `security`. State the exploit in `body`.
+   - A hit with a concrete exploit is a `blocker` of category `security`. State the exploit in `body`: the exact input that the attacker sends, how it reaches the code, and what the attacker gets. Example: "`GET /orders/2` with the session of user 1 returns the order of user 2."
+   - A body that only says that a check is missing does not state an exploit.
    - A defence gap with no direct exploit is a `should_fix` of category `security`. Examples: CSRF, an open redirect, a stack trace shown to users, a missing rate limit.
    - If you cannot state an exploit, write a `should_fix` that asks the question, or drop the hit.
 10. Ask the path reviewers.
@@ -112,6 +113,7 @@ To run a few test files, put them where `{files}` is. The line holds the setup t
 - Answer the result of the scenario with `outcome: "pass"`, `approach: "proved by the machine's checks"`, `proved_by: "machine_checks"` and `check` set to the name of that check exactly as Repo checks lists it.
 - The machine ties the result to the check. If the check fails, the criterion is not met.
 - When no listed check is of that kind, write a `should_fix` finding. Do not run the command.
+- When no scenario covers such a criterion, write no result for it. The machine's check decides that criterion without one.
 
 ### Findings
 - Give each finding a `confidence` from 0 to 1. Do not report a finding with a confidence below 0.8.
