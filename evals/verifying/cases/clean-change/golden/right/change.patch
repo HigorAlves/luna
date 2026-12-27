@@ -1,13 +1,10 @@
-diff --git a/test/describe-units.test.js b/test/describe-units.test.js
-new file mode 100644
-index 0000000..c6ce152
---- /dev/null
-+++ b/test/describe-units.test.js
-@@ -0,0 +1,20 @@
-+import assert from "node:assert/strict";
-+import { test } from "node:test";
-+
-+import { describeCart } from "../src/cart.js";
+diff --git a/test/describe-count.test.js b/test/describe-count.test.js
+--- a/test/describe-count.test.js
++++ b/test/describe-count.test.js
+@@ -6,3 +6,19 @@ import { describeCart } from "../src/cart.js";
+ test("describeCart reads one item", () => {
+   assert.equal(describeCart([{ priceCents: 100, qty: 1 }]), "1 item");
+ });
 +
 +// @scenario:S2
 +test("describeCart reads a single unit as 1 item", () => {

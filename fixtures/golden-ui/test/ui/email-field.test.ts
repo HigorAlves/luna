@@ -1,17 +1,18 @@
-import { expect, test } from "vitest";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { renderEmailField } from "../../src/ui/EmailField.ts";
 
 test("the label is tied to the input and the hint describes it", () => {
   const html = renderEmailField({ value: "", hint: "We send the receipt here" });
-  expect(html).toContain('<label for="email">');
-  expect(html).toContain('id="email"');
-  expect(html).toContain('aria-describedby="email-hint"');
+  assert.ok(html.includes('<label for="email">'), html);
+  assert.ok(html.includes('id="email"'), html);
+  assert.ok(html.includes('aria-describedby="email-hint"'), html);
 });
 
 test("an error marks the input invalid and is announced", () => {
   const html = renderEmailField({ value: "x", hint: "We send the receipt here", error: "Enter an email like name@example.com" });
-  expect(html).toContain('aria-invalid="true"');
-  expect(html).toContain('aria-describedby="email-hint email-error"');
-  expect(html).toContain('role="alert"');
+  assert.ok(html.includes('aria-invalid="true"'), html);
+  assert.ok(html.includes('aria-describedby="email-hint email-error"'), html);
+  assert.ok(html.includes('role="alert"'), html);
 });

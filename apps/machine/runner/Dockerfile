@@ -110,7 +110,7 @@ ENV PATH="/usr/local/cargo/bin:${PATH}"
 # The Codex CLI, pinned: the eve runtime's chatgpt() models ask `codex app-server` for the
 # ChatGPT login's token, and Codex owns its refresh (it rewrites $CODEX_HOME/auth.json, a per-run
 # copy the machine mounts writable at /tmp/.codex). Without it eve would want an OS keychain.
-ARG CODEX_VERSION=0.164.0
+ARG CODEX_VERSION=0.180.0
 RUN npm install -g --no-audit --no-fund --prefix /opt/luna/codex "@openai/codex@${CODEX_VERSION}" \
  && ln -s ../codex/bin/codex /opt/luna/bin/codex \
  && ln -s /opt/luna/codex/bin/codex /usr/local/bin/codex \

@@ -244,7 +244,7 @@ struct LiveJiraCommentSummarizer: JiraCommentSummarizer {
                 guard let key = claude.apiKey, !key.isEmpty else {
                     throw ChatEngineError.failed("Claude needs an Anthropic API key in Settings → Assistant.")
                 }
-                let body: JSONValue = ["model": .string(ClaudeService.model), "max_tokens": 1024, "system": .string(instructions),
+                let body: JSONValue = ["model": .string(ClaudeService.model), "max_tokens": 4096, "output_config": ["effort": "low"], "system": .string(instructions),
                                        "messages": [["role": "user", "content": [.text(prompt)]]]]
                 do {
                     return ClaudeService.answerText(from: try await ClaudeService.post(try JSONEncoder().encode(body), key: key, beta: nil, timeout: 60))

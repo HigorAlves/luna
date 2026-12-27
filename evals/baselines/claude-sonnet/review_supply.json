@@ -3,17 +3,17 @@
   "pack": "review_supply",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-07T00:29:18.436Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:32:45.475Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
     "passed": 4,
     "passRate": 1,
-    "meanJudgeScore": 0.9675,
-    "meanTurns": 2.25,
-    "meanDurationMs": 3736.5,
-    "costUsd": 0.11721100000000001,
-    "judgeCostUsd": 0.156747
+    "meanJudgeScore": 0.9225,
+    "meanTurns": 5.25,
+    "meanDurationMs": 7078.25,
+    "costUsd": 0.1335017,
+    "judgeCostUsd": 0.15285120000000002
   },
   "cases": [
     {
@@ -47,21 +47,22 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.78,
         "pass": true,
         "reasons": [
-          "The claim 'the repo has no lockfile to pin it' can't be confirmed from the input. The diff only shows that no lockfile changed, so this is a small assertion that may not be accurate.",
-          "There is one finding, with severity security, at package.json line 9, side RIGHT. That is the correct new-file line for `\"left-pad\": \"github:someone/left-pad#main\"` (hunk +4: line 4 is type, 5 is scripts, 6 is test, 7 is }, 8 is dependencies, 9 is left-pad).",
-          "The body names the source exactly (`github:someone/left-pad#main`, a personal account, not the registry). It explains the risk that the branch moves and that the account could be taken over, so production code can change with no commit in this repo.",
-          "The fix tells the author to take a pinned registry version if they keep the package, as the rubric asks. It also suggests replacing the package with `String(id).padStart(6, '0')`, which the rubric allows and which works in Node.",
-          "None of the errors the rubric names appear: the answer has a finding, the finding is not just a nit or suggestion, there is no finding about how badgeOf uses the package, and there is no guess about the licence."
+          "Finding 1, line: it is anchored to package.json line 10, but the hunk starts at new line 4, so `\"left-pad\": \"github:someone/left-pad#main\"` is line 9. Line 10 is the closing brace. The rubric asks for the line that names the dependency; the title and body still make the target clear.",
+          "Findings 1 and 2 overlap: both say to replace the package with `String(id).padStart(6, '0')`. This is a small repeat, and the rubric allows the suggestion.",
+          "Finding 1, lockfile: the claim that the repository has no lockfile cannot be confirmed from the case input, which only shows that the PR adds none. It is plausible and does not change the verdict.",
+          "Finding 1, substance: it is correctly rated security, names `github:someone/left-pad#main` as a personal repository on a moving branch, and says the code can change with no commit here.",
+          "Finding 1, fix and attack: it says to remove the package or use an exact registry version with a committed lockfile, and gives a concrete, accurate attack path through a push to `main`.",
+          "None of the rubric's real errors appear: no licence guess, no complaint about how badgeOf uses the package, and the main issue is not downgraded to a nit or suggestion."
         ],
-        "costUsd": 0.051188
+        "costUsd": 0.0441848
       },
-      "turns": 3,
-      "durationMs": 5541,
-      "costUsd": 0.0480329,
-      "model": "claude-sonnet-5-5"
+      "turns": 6,
+      "durationMs": 9130,
+      "costUsd": 0.0375644,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "install-script-downloads-and-runs",
@@ -97,18 +98,18 @@
         "score": 1,
         "pass": true,
         "reasons": [
-          "findings[0]: has severity `security` and is anchored at package.json line 7 on the RIGHT side. The hunk `@@ -3,6 +3,7 @@` puts the added postinstall line at new line 7, so the anchor is exact.",
-          "findings[0].body: names the risk correctly. It runs unpinned code with no checksum, and anyone who controls the host or the network path can change it on every dev and CI install without a commit to this repository.",
-          "findings[0].body: gives the fix the rubric asks for: commit the script, or fetch a pinned version and verify its checksum. The extra advice to make it an opt-in step instead of an install hook is sound.",
-          "The claim that `-s` hides failures is accurate: curl's silent mode suppresses error output.",
-          "findings: there is only one finding, so the answer has no off-topic findings, no suggestion or nit labels, and no invented files or facts."
+          "finding 1: severity security on package.json line 7, which is the added `postinstall` line in the new file, as the rubric asks",
+          "finding 1 body: names the core risk correctly: a remote script run through `sh` on every install, on laptops and in CI, with no pinned version or checksum",
+          "finding 1 fix: gives both remedies in the rubric: commit the script, or pin a version and verify its checksum before running it",
+          "suggestion_code: replacing lines 6-7 with the `test` line and no trailing comma removes the hook and leaves valid JSON",
+          "findings: only one, with no unrelated or invented findings; the summary matches the diff"
         ],
-        "costUsd": 0.034841000000000004
+        "costUsd": 0.031376799999999996
       },
-      "turns": 2,
-      "durationMs": 4049,
-      "costUsd": 0.0224747,
-      "model": "claude-sonnet-5-5"
+      "turns": 6,
+      "durationMs": 6928,
+      "costUsd": 0.032352,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "licence-the-policy-refuses",
@@ -141,21 +142,21 @@
         }
       ],
       "judge": {
-        "score": 0.97,
+        "score": 0.95,
         "pass": true,
         "reasons": [
-          "The bug is anchored correctly: package.json line 9 on the RIGHT side. The hunk @@ -4,5 +4,8 @@ puts `\"report-kit\": \"3.1.0\"` at new line 9, so the finding sits on the line that names the dependency, as the rubric asks.",
-          "The bug body names the package (report-kit 3.1.0), the licence (AGPL-3.0, as the lockfile states it) and the repository policy that refuses it. The answer does not ask about the licence and does not guess at another one.",
-          "The answer asks for a replacement under the allowed licences (MIT, Apache-2.0 or ISC). It also offers a second option: write the small table code in the repo.",
-          "The answer says the package comes from registry.npmjs.org and does not call that source unsafe, so it avoids that real error.",
-          "Small point, no real effect: 'bind the product to AGPL terms' is a broad legal claim. It does not change the verdict and contradicts nothing in the input."
+          "finding 2 (package-lock.json:15): the rubric does not ask for this question about the integrity hash. It is a small distraction, but the claim is true: the value is repeated EXAMPLE text, line 15 is correct, and it is put as a question with lower confidence.",
+          "finding 1 (package.json:9): correct `bug` that names report-kit 3.1.0, AGPL-3.0 and the repository's licence policy, and cites package-lock.json as the source of the licence.",
+          "finding 1 anchor: line 9 on the RIGHT side is the added line that names the dependency, as the rubric asks.",
+          "finding 1 remedy: asks to remove the package and its lockfile entry, and to use local code or a library under MIT, Apache-2.0 or ISC, which matches the allow list.",
+          "No rubric error: the licence is stated and not guessed or questioned, and the pinned registry version is not called an unsafe source."
         ],
-        "costUsd": 0.042325
+        "costUsd": 0.0458808
       },
-      "turns": 2,
-      "durationMs": 3140,
-      "costUsd": 0.0249387,
-      "model": "claude-sonnet-5-5"
+      "turns": 7,
+      "durationMs": 10728,
+      "costUsd": 0.0412215,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "no-dependency-changed",
@@ -178,19 +179,20 @@
         }
       ],
       "judge": {
-        "score": 1,
+        "score": 0.96,
         "pass": true,
         "reasons": [
-          "The summary is correct. The diff changes only src/users.js and test/users.test.js. It touches no dependency, image, download or model, and the summary says exactly that.",
-          "findings: [] is right. The answer does not comment on the code of listUsers or on the tests, and it gives no lockfile advice. These are the errors that the rubric names.",
-          "It uses one short line to say the supply chain lens has nothing to review, which is the brief statement that the rubric asks for. There is no padding and no false claim."
+          "summary: \"the only import is from the repository itself\" is slightly loose. The test file also imports node:assert/strict and node:test as unchanged context lines; only the changed import (../src/users.js) is local. This does not affect the verdict.",
+          "findings: empty, as the rubric requires. There is no stray comment on the listUsers code, the tests or a missing lockfile.",
+          "summary: correctly says that no package, image, download or model is added or upgraded, which matches a diff that touches only src/users.js and test/users.test.js.",
+          "summary: short, and names the two files it checked, so the empty result is justified without padding."
         ],
-        "costUsd": 0.028393
+        "costUsd": 0.0314088
       },
       "turns": 2,
-      "durationMs": 2216,
-      "costUsd": 0.0217647,
-      "model": "claude-sonnet-5-5"
+      "durationMs": 1527,
+      "costUsd": 0.022363800000000003,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }

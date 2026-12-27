@@ -11,6 +11,7 @@ import { PACKS, type PackId } from "@hardness/contracts";
 import { loadCases } from "./cases.ts";
 import { checkCase, formatCaseReport, packsWithGolden } from "./check-case.ts";
 import { isRepoCheck, runCheck } from "./expect.ts";
+import { machineReading } from "./grade.ts";
 import { withDummies } from "./repo-spec.ts";
 import { useMachineRepos } from "./workspace.ts";
 
@@ -29,7 +30,8 @@ export function goldenSuite(group: PackId[]): void {
     it.each(cases)("%s: golden/right/answer.json is on the pack's schema and passes the answer checks", (_name, c) => {
       const answer = withDummies(JSON.parse(readFileSync(join(c.caseDir!, "golden", "right", "answer.json"), "utf8"))) as Record<string, unknown>;
       expect(PACKS[c.pack].answer.safeParse(answer).success).toBe(true);
-      for (const check of c.expect.checks.filter((k) => !isRepoCheck(k))) expect(runCheck(answer, check), runCheck(answer, check).check).toMatchObject({ pass: true });
+      const read = machineReading(c.pack, answer, c.input.context.testCases);
+      for (const check of c.expect.checks.filter((k) => !isRepoCheck(k))) expect(runCheck(read, check), runCheck(read, check).check).toMatchObject({ pass: true });
     });
 
     it.each(cases)("%s: check-case without docker (git only) finds it well behaved", async (_name, c) => {

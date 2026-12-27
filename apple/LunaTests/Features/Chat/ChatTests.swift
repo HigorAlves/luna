@@ -22,6 +22,15 @@ struct ChatTests {
         #expect(ClaudeService.systemPrompt(buddy: .luna, userName: "").contains("the Mac of the person"))
     }
 
+    @Test func theRequestLeavesRoomToThinkAndSurvivesAnotherBuddy() throws {
+        let request = ClaudeService.Request(system: "Be Luna.", messages: [.init(role: "user", content: [.text("hi")])])
+        let body = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(request))
+        #expect(body["thinking"]?["type"] == "adaptive")
+        #expect(body["thinking"]?["block_binding"]?["prefix_mismatch_behavior"] == "drop_block")
+        #expect(body["output_config"] == ["effort": "low"])
+        #expect((body["max_tokens"]?.int ?? 0) >= 8192)
+    }
+
     /// The conversation never reset: the island stayed tall and the chip went stale.
     @Test(.tags(.ui)) func aNewChatStartsOver() {
         let state = IslandState.shared

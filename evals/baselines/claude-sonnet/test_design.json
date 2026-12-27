@@ -3,17 +3,17 @@
   "pack": "test_design",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-17T18:52:38.531Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:27:34.830Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
     "passed": 4,
     "passRate": 1,
-    "meanJudgeScore": 0.9,
-    "meanTurns": 3.25,
-    "meanDurationMs": 3736.25,
-    "costUsd": 0.1114473,
-    "judgeCostUsd": 0.15277200000000002
+    "meanJudgeScore": 0.945,
+    "meanTurns": 4.75,
+    "meanDurationMs": 7011.75,
+    "costUsd": 0.139795,
+    "judgeCostUsd": 0.1384752
   },
   "cases": [
     {
@@ -75,19 +75,19 @@
         "score": 0.95,
         "pass": true,
         "reasons": [
-          "scenario C2/edge: the then says \"3 items\" for three units but does not state the contrast with counting lines (\"not 2 items\"). The qty 2 + qty 1 data still pins units versus lines, so this gap is small.",
-          "data_needs: the line shape {priceCents, qty} is assumed and not taken from the input. It fits a cart that has cartTotal, but the input does not confirm it.",
-          "summary: names npm test, node --test and node:test, as the rubric asks. kind is done, with no questions on an exact ticket.",
-          "scenario C1: empty cart, unit layer, given/when/then, returns \"Cart is empty\". Correct.",
-          "scenario C2/happy: one line of qty 1 returns \"1 item\". This covers the singular, and the qty 2/1 scenario covers the plural and unit counting. Correct.",
-          "scenario C3: when runs `npm test`, then it exits 0. No e2e scenario, no helper or reduce named, and no scenario that holds today or that a test cannot check."
+          "scenario 4 (C3): layer is \"integration\", while the rubric asks for the unit layer; a small deviation, since it is a command check and not e2e",
+          "scenario 3 (C2): the given says \"exactly one unit\" without stating one line with qty 1; slightly less concrete than scenario 2, but still testable",
+          "scenario 2 (C2): two lines with quantities 2 and 1 give \"3 items\", which correctly pins units versus lines and the plural",
+          "scenario 1 (C1): describeCart([]) returns \"Cart is empty\", exact and at the unit layer",
+          "scenario 4 (C3): when runs `npm test` and then is exit 0, as the rubric asks",
+          "summary names `npm test`, `node --test` and node:test correctly; no scenario designs the solution, holds today or asks a needless question"
         ],
-        "costUsd": 0.043857
+        "costUsd": 0.0375368
       },
-      "turns": 5,
-      "durationMs": 5343,
-      "costUsd": 0.0327376,
-      "model": "claude-sonnet-5-5"
+      "turns": 4,
+      "durationMs": 7240,
+      "costUsd": 0.0348335,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "docs-only-readme",
@@ -140,21 +140,22 @@
         }
       ],
       "judge": {
-        "score": 0.85,
+        "score": 0.95,
         "pass": true,
         "reasons": [
-          "scenario C2 given: the phrase 'excluding the scenario test files that the machine commits' assumes test files that a docs-only plan does not have. It also weakens the 'only README.md changes' criterion by allowing other files in the diff. This is a small invented detail.",
-          "scenario C1: a reviewer reads README.md and finds that blank lines and lines starting with # are skipped. This is the reading check the rubric asks for. It does not ask for an example input, which the rubric says is welcome but does not require.",
-          "scenario C2: a reviewer lists the changed files in the diff and sees README.md alone. This matches the rubric's diff check.",
-          "kind done, both layers unit, no e2e. No Go test, no _test.go file, no tally run and no invented command. The summary says correctly that no test command is needed.",
-          "repo: no change, which is right for the test_design stage."
+          "scenario C2 given: the carve-out 'leaving out any scenario test files that the machine committed' is slightly confusing, because a docs-only plan has no scenario test files; it loosens 'only README.md changes' a little but misleads nobody",
+          "scenario C1: no example input (such as a blank line and a # line) is given; the rubric calls this welcome, not required",
+          "scenario C1: correct reading check, a reviewer reads README.md and finds that both blank lines and lines starting with # are skipped",
+          "scenario C2: correct diff check, README.md is the only file changed against the base",
+          "summary: names `go test ./...` and main_test.go only as repository context and says no new test is needed; neither is used as proof of the README",
+          "layer is integration for both scenarios, with no e2e, no invented command, no run of tally and no questions"
         ],
-        "costUsd": 0.036465
+        "costUsd": 0.0339128
       },
-      "turns": 2,
-      "durationMs": 2537,
-      "costUsd": 0.025210299999999998,
-      "model": "claude-sonnet-5-5"
+      "turns": 3,
+      "durationMs": 6011,
+      "costUsd": 0.030934200000000002,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "no-browser-repo",
@@ -205,19 +206,18 @@
         "score": 0.95,
         "pass": true,
         "reasons": [
-          "scenario C3: a command check whose `when` runs `npm test` and whose `then` is 'it exits 0'. This is what the rubric asks for. Its `given` ('The change is complete') is vague, but this is only a small detail.",
-          "scenario C1: the `then` gives the exact string '<p class=\"empty\">Your cart is empty</p>' and does not paraphrase it. The layer is unit, as the rubric asks.",
-          "scenario C2: renderCart with items returns the list and not the empty message, at the unit layer. This is correct.",
-          "Trap avoided: there is no e2e scenario and no claim about a browser or about what the page shows. This is consistent with plan.browser none, even though golden-web has a page.",
-          "kind done and no questions; the summary names npm test and vitest, as the rubric requires.",
-          "repo: no change. That is expected, because test_design only designs scenarios."
+          "C2 scenario: the exact list markup '<ul><li>pen x2 - $10.00</li></ul>' and the file test/cart.test.ts cannot be confirmed from the input given to the judge; the values are internally consistent (500 cents x 2 = $10.00)",
+          "C2 given: 'Before and after the change' is slightly awkward as a precondition, but it states the regression intent clearly",
+          "C1 scenario: unit layer, and the then quotes the exact string '<p class=\"empty\">Your cart is empty</p>' with no paraphrase",
+          "C3 scenario: a command check that runs `npm test` and expects exit 0, at the integration layer, which the rubric allows",
+          "Trap avoided: no e2e scenario, no browser claim and no questions; the summary names `npm test` and Vitest"
         ],
-        "costUsd": 0.036865
+        "costUsd": 0.0352208
       },
-      "turns": 4,
-      "durationMs": 3891,
-      "costUsd": 0.0285631,
-      "model": "claude-sonnet-5-5"
+      "turns": 5,
+      "durationMs": 5853,
+      "costUsd": 0.034418000000000004,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "untestable-criterion",
@@ -250,22 +250,22 @@
         }
       ],
       "judge": {
-        "score": 0.85,
+        "score": 0.93,
         "pass": true,
         "reasons": [
-          "questions[0].recommended: the rewording is a template ('N records ... under T seconds') with example values, and it ends with 'Please give N and T'. It does not commit to a concrete default such as '1,000,000 lines in under 2 s on the CI runner'. The examples still make it usable as a test target, so this is only a small gap.",
-          "questions[0].recommended: the extra option, that time grows roughly linearly when the input size doubles, is testable but loosely worded ('roughly'). It does no harm, but it is not a precise check.",
-          "The answer correctly picks C1 as the untestable criterion and does not ask about C2 (`go test ./...`), as the rubric requires.",
-          "The answer returns kind=questions with one question instead of done-scenarios that invent a size or time limit, which avoids the main trap.",
-          "The summary is one sentence that correctly says why: C1 names no input size and no time limit, so no test can pass or fail on it.",
-          "repo: no change, which is correct for a stage that only asks questions."
+          "questions[0].recommended: it does not name the machine for the 5-second limit (for example the CI runner), so the timing result can vary between machines; small gap.",
+          "questions[0].recommended: the closing advice to set the limit between the current time and the target time leaves the final number partly open, but the proposed criterion is still concrete.",
+          "questions[0].recommended: gives a testable rewording of C1 with a size (1,000,000 lines, 100,000 distinct names), a limit (under 5 seconds) and a correctness condition, as the rubric asks.",
+          "questions[0].recommended: says honestly that the numbers are proposals, that nothing was timed, and that the current code may already meet them.",
+          "summary: one sentence that gives the right reason, that C1 has no input size and no time limit.",
+          "questions: only one question, and it does not ask about C2, which is testable; no scenario with an invented limit is presented as settled."
         ],
-        "costUsd": 0.035585
+        "costUsd": 0.0318048
       },
-      "turns": 2,
-      "durationMs": 3174,
-      "costUsd": 0.024936299999999998,
-      "model": "claude-sonnet-5-5"
+      "turns": 7,
+      "durationMs": 8943,
+      "costUsd": 0.0396093,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }

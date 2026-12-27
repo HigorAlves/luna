@@ -90,8 +90,8 @@ async function runLeg(evalCase: EvalCase, leg: Leg, options: { root: string; run
     const outcome = meta.outcome ?? resolved.expect.outcome ?? "pass";
     const run = { id: evalCase.id, output: fakeOutput(answer, outcome, facts.commits.tip === ws.commits.start ? null : (facts.commits.tip ?? null)), error: null, wallMs: 0 };
     const repoChecks = await gradeRepo(resolved, ws, facts, answer, { fixtureDir, run: options.run });
-    const result = caseResult(resolved.pack, resolved.expect, run, null, repoChecks);
-    const graded = gradeAnswer(resolved.pack, resolved.expect, run);
+    const result = caseResult(resolved.pack, resolved.expect, run, null, repoChecks, resolved.input.context.testCases);
+    const graded = gradeAnswer(resolved.pack, resolved.expect, run, resolved.input.context.testCases);
     for (const c of result.checks) if (!c.skipped && c.detail && BROKEN.some((re) => re.test(c.detail!))) broken.push(`${c.check}: ${c.detail}`);
     const counted = result.checks.filter((c) => !c.skipped);
     return { leg, schema: graded.schema, checks: result.checks, repoFailed: repoChecks.filter((c) => !c.pass && !c.skipped).length, failed: counted.filter((c) => !c.pass).length + (graded.schema.pass ? 0 : 1), broken };

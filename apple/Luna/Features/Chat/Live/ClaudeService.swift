@@ -232,18 +232,18 @@ final class ClaudeService {
 
     private func send(key: String, persona: ChatPersona) async throws -> [JSONValue] {
         let body = Request(system: Self.systemPrompt(buddy: persona.buddy, userName: persona.userName), messages: turns)
-        return try await Self.post(try JSONEncoder().encode(body), key: key, beta: "web-search-2025-03-05", tracker: tracker)
+        return try await Self.post(try JSONEncoder().encode(body), key: key, beta: "web-search-2025-03-05,thinking-binding-controls-2026-08-01", tracker: tracker)
     }
 
     /// The model the chat answers with, and the one that reads a Luna Action
     /// when the router picks Claude: one model the user's key is used for.
-    nonisolated static let model = "claude-sonnet-4-6"
+    nonisolated static let model = "claude-sonnet-5-6"
 
     /// Ephemeral: the key and the conversation are kept by no cookie jar or disk cache.
     nonisolated private static let transport = URLSessionTransport()
 
     /// `POST /v1/messages` with the user's key: the reply's content blocks.
-    /// The chat's turns and `ClaudeRequestModel`'s one forced tool call both
+    /// The chat's turns and `ClaudeRequestModel`'s one tool call both
     /// go out this way. Never called from the test host (its callers check).
     nonisolated static func post(_ body: Data, key: String, beta: String?, timeout: TimeInterval = 45,
                                   tracker: UsageTracker = .shared) async throws -> [JSONValue] {
@@ -273,9 +273,14 @@ final class ClaudeService {
     }
 
     /// `POST /v1/messages`, with the server's web search tool.
-    private struct Request: Encodable {
+    struct Request: Encodable {
         let model = ClaudeService.model
-        let maxTokens = 4096
+        /// The model always thinks first, and what it thinks counts here.
+        let maxTokens = 8192
+        /// Another buddy or name mid-chat changes `system`, which the thinking
+        /// kept in `messages` is bound to: the API drops it instead of refusing the turn.
+        let thinking: JSONValue = ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]]
+        let outputConfig: JSONValue = ["effort": "low"]
         let tools = [WebSearch()]
         let system: String
         let messages: [Turn]
@@ -287,7 +292,7 @@ final class ClaudeService {
             enum CodingKeys: String, CodingKey { case type, name, maxUses = "max_uses" }
         }
 
-        enum CodingKeys: String, CodingKey { case model, maxTokens = "max_tokens", tools, system, messages }
+        enum CodingKeys: String, CodingKey { case model, maxTokens = "max_tokens", thinking, outputConfig = "output_config", tools, system, messages }
     }
 
     private struct Reply: Decodable {

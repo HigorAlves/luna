@@ -37,7 +37,11 @@ struct RequestModelTests {
         for name in ["Safari", "Xcode", "Writing", "put Safari on the left"] { #expect(json.contains(name)) }
         #expect(!json.contains("title") && !json.contains("frame"))
 
-        #expect(body["tool_choice"] == ["type": "tool", "name": "luna_request"])
+        // The model refuses a forced call: the instructions ask for it instead, with room to think first.
+        #expect(body["tool_choice"] == ["type": "auto"])
+        #expect(body["system"]?.string?.contains("luna_request") == true)
+        #expect(body["output_config"] == ["effort": "low"])
+        #expect((body["max_tokens"]?.int ?? 0) >= 1024)
         let tools = try #require(body["tools"]?.array)
         #expect(tools.count == 1)
         let properties = try #require(tools[0]["input_schema"]?["properties"])

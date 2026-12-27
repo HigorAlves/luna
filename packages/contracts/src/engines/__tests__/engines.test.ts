@@ -23,10 +23,12 @@ describe("Codex prices", () => {
 
 describe("the model catalog and the engines", () => {
   it("pins every Claude engine to a full model ID, and resolves an engine to its runtime, ID and caps", () => {
-    expect(resolveEngine("claude:opus")).toEqual({ id: "claude:opus", runtime: "claude", modelId: "claude-opus-5-5", caps: MODELS["anthropic/opus-5.5"].caps });
-    expect(resolveEngine("claude:sonnet").modelId).toBe("claude-sonnet-5-5");
+    expect(resolveEngine("claude:opus")).toEqual({ id: "claude:opus", runtime: "claude", modelId: "claude-opus-5-6", caps: MODELS["anthropic/opus-5.6"].caps });
+    expect(resolveEngine("claude:sonnet").modelId).toBe("claude-sonnet-5-6");
     expect(resolveEngine("claude:haiku").modelId).toBe("claude-haiku-5-5");
     expect(resolveEngine("codex:luna")).toMatchObject({ runtime: "eve", modelId: "gpt-6-luna-fast" });
+    expect(resolveEngine("codex:sol")).toMatchObject({ runtime: "eve", modelId: "gpt-6.2-sol" });
+    expect(resolveEngine("openai:sol").modelId).toBe("gpt-6.2-sol");
     expect(resolveEngine("jev")).toMatchObject({ runtime: "jev", modelId: "jev-latest", caps: { tools: false, structured: true } });
     // Jev is also served on the Vercel AI Gateway, under its own ID, at the catalog's one price.
     expect(resolveEngine("jev")).toMatchObject({ gatewayId: "typesafe-ai/jev", pricing: { inputPerMTokUsd: 0.042 } });
@@ -71,15 +73,14 @@ describe("the model catalog and the engines", () => {
 });
 
 describe("the model catalog and vision", () => {
-  it("says which models read images: Claude's do, the probed OpenAI ones do (gpt-5.6-terra, gpt-6-luna), gpt-6-sol is unprobed, Jev never", () => {
+  it("says which models read images: Claude's do, the probed OpenAI ones do (gpt-6.2-sol, gpt-6-luna), Jev never", () => {
     const vision = Object.fromEntries(Object.entries(MODELS).map(([key, m]) => [key, m.caps.vision]));
     expect(vision).toEqual({
-      "anthropic/opus-5.5": true,
-      "anthropic/sonnet-5.5": true,
+      "anthropic/opus-5.6": true,
+      "anthropic/sonnet-5.6": true,
       "anthropic/haiku-5.5": true,
-      "openai/gpt-6-sol": false,
+      "openai/gpt-6.2-sol": true,
       "openai/gpt-6-luna": true,
-      "openai/gpt-5.6-terra": true,
       "typesafe/jev": false,
     });
     expect(resolveEngine("claude:opus").caps.vision).toBe(true);
@@ -95,9 +96,9 @@ describe("the engines each pack may run on", () => {
 
   it("needs vision for the spec writer, the parity reviewer and the ui-designer only, and names a blind engine", () => {
     expect(AGENT_PACKS.filter((p) => p.vision).map((p) => p.id).sort()).toEqual(["design_parity", "design_spec", "ui_design"]);
-    expect(visionProblem(PACKS.design_parity, "openai:sol")).toBe("openai:sol cannot read images, which design_parity needs");
+    expect(visionProblem(PACKS.design_parity, "jev")).toBe("jev cannot read images, which design_parity needs");
     expect(visionProblem(PACKS.design_parity, "claude:opus")).toBeNull();
-    expect(visionProblem(PACKS.implementing, "openai:sol")).toBeNull();
+    expect(visionProblem(PACKS.implementing, "jev")).toBeNull();
   });
 
   // The real clock: the rule's point is to fail on the day a referenced model retires.

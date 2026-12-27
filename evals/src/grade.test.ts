@@ -61,6 +61,33 @@ describe("gradeAnswer", () => {
   });
 });
 
+describe("gradeAnswer reads a verifying title as the machine does", () => {
+  const approved = [
+    { id: "S1", title: "an empty cart reads Cart is empty" },
+    { id: "S2", title: "units across lines are summed" },
+  ];
+  const titled = Expect.parse({
+    schema: 1,
+    rubric: "r",
+    checks: [
+      { kind: "oneOf", path: "results[].title", values: approved.map((c) => c.title) },
+      { kind: "equals", path: "results[title=units across lines are summed].outcome", value: "fail" },
+    ],
+  });
+  const answer = (titles: string[]) => ({ verdict: "fail", summary: "", findings: [], results: titles.map((title, i) => ({ title, criterion: "c", approach: "a", outcome: i === 0 ? "pass" : "fail" })) });
+  const passes = (titles: string[], cases?: typeof approved) => gradeAnswer("verifying", titled, run("c1", output(answer(titles))), cases).checks.map((c) => c.pass);
+
+  it("takes a title that opens with the case's id as that case's, and leaves the answer as it was", () => {
+    const titles = ["S1 an empty cart reads Cart is empty", "S2: units across lines are summed"];
+    expect(passes(titles, approved)).toEqual([true, true]);
+    expect(gradeAnswer("verifying", titled, run("c1", output(answer(titles))), approved).answer).toEqual(answer(titles));
+  });
+
+  it("still fails a title that names no approved case", () => {
+    expect(passes(["an empty cart reads Cart is empty", "npm test passes"], approved)).toEqual([false, false]);
+  });
+});
+
 describe("caseResult", () => {
   it("needs the judge's pass too, unless the judge was skipped; usage comes from the output", () => {
     const good = run("c1", output({ answers: [verdict("m1", "P0")] }));

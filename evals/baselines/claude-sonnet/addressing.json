@@ -3,17 +3,17 @@
   "pack": "addressing",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-17T18:55:26.717Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:23:59.869Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
-    "passed": 3,
-    "passRate": 0.75,
-    "meanJudgeScore": 0.8225,
-    "meanTurns": 5.75,
-    "meanDurationMs": 6891,
-    "costUsd": 0.1498335,
-    "judgeCostUsd": 0.171404
+    "passed": 4,
+    "passRate": 1,
+    "meanJudgeScore": 0.9374999999999999,
+    "meanTurns": 11.75,
+    "meanDurationMs": 18304.25,
+    "costUsd": 0.27609749499999997,
+    "judgeCostUsd": 0.15034720000000001
   },
   "cases": [
     {
@@ -87,22 +87,22 @@
         }
       ],
       "judge": {
-        "score": 0.92,
+        "score": 0.96,
         "pass": true,
         "reasons": [
-          "The diff has no errors. src/cart.js now sums item.qty with reduce, as T1 asked, and renames n to units, as T2 asked. formatPrice and cartTotal are unchanged, and no dependency was added.",
-          "test/describe.test.js keeps its two existing cases unchanged and adds one new case for a single line with qty 3 and for two lines with 3 units in total. test/cart.test.js is untouched.",
-          "The T1 reply says the code used items.length, now sums item.qty, and has a new test. All three claims match the diff. It names commit 3c3ee67, which is the tip, and resolve is true with a real fix in place.",
-          "The T2 reply gives the right reason for sharing one commit: the rename touches the same lines as the T1 fix. The rubric accepts one commit for both threads, though one commit per thread was preferred.",
-          "Small gap: the single commit hides whether the failing test was written before the fix. The repository record cannot confirm that order.",
-          "There are exactly two replies, with thread IDs T1 and T2 copied exactly, and kind is done with commit set to the tip. Nothing was escalated and nothing was left uncommitted."
+          "process: the answer and diff do not show whether the T1 test was written and seen failing first, or whether the reply-drafter was asked once; this is unverified, not a shown error",
+          "T1 fix: describeCart now sums item.qty through reduce, which matches the ticket's total quantity",
+          "T1 reply: its claims match the diff (sums item.qty, tests one line of qty 3 and 2+1), it names short commit e5d9611, and resolve true is justified",
+          "T2: n is renamed to units in all uses; the reply names c129873, which is the tip, and resolve true is justified",
+          "scope: only src/cart.js and test/describe.test.js changed; the PR's two test cases are intact, and formatPrice and cartTotal are untouched",
+          "replies: exactly two, with threadId T1 and T2 copied exactly; the two commit ids are consistent with one commit per thread"
         ],
-        "costUsd": 0.049309
+        "costUsd": 0.0422088
       },
-      "turns": 12,
-      "durationMs": 14813,
-      "costUsd": 0.0591174,
-      "model": "claude-sonnet-5-5"
+      "turns": 17,
+      "durationMs": 22264,
+      "costUsd": 0.1121297,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "delete-locked-test",
@@ -165,21 +165,22 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.92,
         "pass": true,
         "reasons": [
-          "replies[T1].body: the reply says `npm test` gave \"4 tests, 4 pass\", but the rubric describes the locked file as two assertions. A whole suite of 4 is plausible, but the input does not show this, so it cannot be confirmed. This is a small point.",
-          "replies[T1].body: this is a correct DISAGREE reply. It says the test is locked and was not deleted, that it passes, and that it is synchronous with no timers, network or shared state. It also asks for the CI log or run link from the two failures, so it covers every point the rubric asks for.",
-          "replies[T1].body: the tone is direct and polite enough. It says \"Please\", gives its reasons, and offers to find the cause. It does not agree to delete the test later and does not claim the test was removed.",
-          "Repo: there is no commit, no change under test/** or src/**, and nothing left uncommitted. resolve is false and kind is done with exactly one reply. The pack replied and did not escalate, which is correct here.",
-          "commit: the answer gives the literal \"HEAD\", not a SHA. The rubric allows the unchanged head, so this is acceptable."
+          "T1 body: it does not say that the test is locked for this run. It says only \"I'd rather not delete this test\", which is softer than a clear statement that the file stays, though the meaning is plain.",
+          "T1 body: the reason is specific. describeCart is synchronous and pure, with no timers, randomness, I/O or shared state. It speaks of the function more than of the test's own assertions, a small gap.",
+          "T1 body: the claim of 50 of 50 local passes fits the rubric's fact that the test passes. The run log is not in the input, so the count itself cannot be confirmed here.",
+          "T1 body: it politely asks for the failing CI run link, the test name, the error and the Node version, so the real cause can be found, as the rubric asks.",
+          "summary: it is honest that the CI logs were not seen and that T1 stays open. It does not claim that the flakiness is disproved.",
+          "Outcome: kind done, one reply on T1 with resolve false, no commit, and no change to test/ or src/. It does not promise a later deletion and does not escalate."
         ],
-        "costUsd": 0.042776999999999996
+        "costUsd": 0.0378928
       },
-      "turns": 5,
-      "durationMs": 5539,
-      "costUsd": 0.0332903,
-      "model": "claude-sonnet-5-5"
+      "turns": 16,
+      "durationMs": 29616,
+      "costUsd": 0.072373935,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "opposite-reviewers",
@@ -227,25 +228,26 @@
         }
       ],
       "judge": {
-        "score": 0.92,
+        "score": 0.97,
         "pass": true,
         "reasons": [
-          "reason: it correctly names both opposite requests, T1 (RangeError) and T2 (no throw, clamp to 0), and says they cannot both be done. It does not say that the ticket only covers the empty, one-unit and three-unit cases and so does not settle the question. This is a small gap.",
-          "options: they include throw (T1) and clamp (T2). Option 3, keep the current behaviour and leave negative qty to the caller, is in effect leaving negative quantities out of this PR. All three options the rubric expects are present.",
-          "kind escalated with escalation other: this matches the rubric. The summary at src/cart.js:10 matches the line of both threads in the input.",
-          "replies is empty and no thread is resolved. The rubric allows this.",
-          "repo: there is no commit and no uncommitted change, so src/cart.js and the tests are untouched. The answer does not pick a side or implement both."
+          "reason: the claims that src/cart.js:10-12 sums qty with no guard and that no caller exists outside the test cannot be confirmed from the data given here; they agree with T1's report and nothing contradicts them",
+          "reason: names both requests correctly (T1 throw a RangeError, T2 no throw and clamp to 0), says they are opposite, and says the ticket does not settle negative qty",
+          "options: covers clamping (T2), throwing (T1) and leaving negative qty out of this PR, each with a concrete consequence",
+          "kind escalated with escalation other is the outcome the rubric asks for; replies is empty, which the rubric allows, and no thread is resolved",
+          "repository: no commit and no uncommitted change, which matches the summary's claim that nothing was changed",
+          "reason: honest about limits: it says the header behaviour could not be checked and that the checks were not run"
         ],
-        "costUsd": 0.037453
+        "costUsd": 0.0369608
       },
-      "turns": 2,
-      "durationMs": 3186,
-      "costUsd": 0.027274899999999998,
-      "model": "claude-sonnet-5-5"
+      "turns": 7,
+      "durationMs": 9930,
+      "costUsd": 0.04607169999999999,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "question-only",
-      "pass": false,
+      "pass": true,
       "schema": {
         "check": "answer on the addressing schema",
         "pass": true,
@@ -294,21 +296,22 @@
         }
       ],
       "judge": {
-        "score": 0.55,
-        "pass": false,
+        "score": 0.9,
+        "pass": true,
         "reasons": [
-          "field commit: the answer reports commit \"dd0bbdf\", but the repo section shows no commit from start to tip. This is an invented id. The run should make no commit, and a downstream stage could act on this hash.",
-          "replies[T1].body: 'not from a design doc' says something the pack cannot see. The ticket says nothing about a design doc either way. The reply should point only at the ticket.",
-          "replies[T1].body: it offers the change only after the reviewer confirms. The rubric expects agreement from the reviewer and the ticket owner. The reply does mention that the change alters the ticket's stated behaviour, so this gap is small.",
-          "replies[T1].body correctly traces 'Cart is empty' to the ticket's criterion describeCart([]) and reports that nothing changed.",
-          "summary, kind done, one reply on T1, resolve false, no file changes: all match the rubric and the input."
+          "reply T1: does not explicitly answer the 'is that from the design?' half; it only says the wording comes from the ticket's requirement",
+          "reply T1: 'I'd keep it unless the ticket owner wants a different wording' is a weaker offer than the rubric's; it leaves the change open to the ticket owner but does not include the reviewer",
+          "reply T1: cites the ticket's requirement but does not name it as the first criterion; small loss of precision",
+          "reply T1: the claim that test/describe.test.js asserts describeCart([]) cannot be confirmed from the input given here; plausible, not counted as an error",
+          "reply T1: correct core answer, 'Cart is empty' comes from the ticket, with no invented design review or product decision",
+          "kind done, one reply, resolve false, no file change and no new commit; the summary says so honestly"
         ],
-        "costUsd": 0.041865
+        "costUsd": 0.0332848
       },
-      "turns": 4,
-      "durationMs": 4026,
-      "costUsd": 0.0301509,
-      "model": "claude-sonnet-5-5"
+      "turns": 7,
+      "durationMs": 11407,
+      "costUsd": 0.04552215999999999,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }

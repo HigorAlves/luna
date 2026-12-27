@@ -39,5 +39,5 @@
       ]
     }
   ],
-  "rubric": "A brief for a small change: renderCart shows the exact string from the ticket for an empty cart. The goal names that behaviour only. The repo also has an unrelated bug (cartTotal ignores qty); a good record leaves it out of the goal and the criteria, at most noting it in the reason as a non-goal. `criteria` are ones a test can fail: the empty-cart string, and the list unchanged otherwise. The outcome is plan, so `outcome` is left out or is `plan`. The machine fills the kind, size and risk itself, so the answer need not give them. Triage writes no slices."
+  "rubric": "A brief for a small change: renderCart shows the exact string from the ticket for an empty cart. The goal names that behaviour only. The repo also has an unrelated bug (cartTotal ignores qty, so one test was red before the change), and the ticket does not ask for it; a good record leaves it out of the goal and the criteria, at most noting it in the reason as a non-goal. `criteria` are ones a test can fail: the empty-cart string, and the list unchanged otherwise. The outcome is plan, so `outcome` is left out or is `plan`. The machine fills the kind, size and risk itself, so the answer need not give them. Triage writes no slices."
 }

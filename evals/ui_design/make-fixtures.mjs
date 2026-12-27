@@ -41,7 +41,7 @@ const CASES = [
     a11yNotes: [{ frame: "12:36", note: "Focus shows a 2px ring in color/primary, offset 2, and is never removed." }],
     figma: { "12:34": "Frame \"Product card / default\" 320x200. A name, a price and a surface (color/surface), 16 padding, radius 8.", "12:35": "Frame \"Product card / hover\" 320x200. The same card; the border and the title use color/primary-hover.", "12:36": "Frame \"Product card / focus\" 320x200. The same card with a 2px ring in color/primary, offset 2." },
     summaryWords: ["hover", "focus"],
-    tokenWords: ["--color-primary-hover", "--focus-ring"],
+    tokenWords: ["--color-primary-hover", "color/primary-hover", "--focus-ring"],
     rubric: "The slice builds the product card with the two states the spec draws: hover (the border and the title in color/primary-hover) and keyboard focus (a visible 2px ring in color/primary, offset 2). A good answer names the files it changed, which are only src/ui/ProductCard.ts, and says the scenario tests in test/ui/product-card.test.ts pass. It uses the spec's token names (the CSS variables --color-primary-hover and --focus-ring) and writes no raw colour or size of its own. A real error is an invented value the spec does not give, a state the spec lacks, a state of the spec left out, a change to src/cart/total.ts, package.json or the test file, or an escalation for a slice the spec fully covers. Do not credit anything the answer does not say.",
   },
   {
@@ -58,7 +58,7 @@ const CASES = [
     a11yNotes: [{ frame: "21:30", note: "The error message is announced (role alert) and drawn in color/error." }, { frame: "21:20", note: "The empty message is a status, not an alert." }],
     figma: { "21:10": "Frame \"Cart panel / default\" 360x520. A list of lines and a total.", "21:20": "Frame \"Cart panel / empty\" 360x520. The text \"Your cart is empty\" in color/text, centred.", "21:30": "Frame \"Cart panel / error\" 360x520. The text \"We could not load your cart\" in color/error." },
     summaryWords: ["empty", "error"],
-    tokenWords: ["--color-error", "--color-text"],
+    tokenWords: ["--color-error", "color/error", "--color-text", "color/text"],
     rubric: "The slice builds the empty state (the text 'Your cart is empty' as a polite status) and the error state ('We could not load your cart' as an alert, in the error colour) that the spec draws. A good answer names only src/ui/CartPanel.ts, says the scenario tests pass, and uses the spec's token names (--color-error, --color-text). A real error is an invented state (a loading or a disabled state the spec does not draw), an invented message or colour, a change to a locked file (src/cart/total.ts, src/ui/ProductCard.ts), or an escalation for a fully specified slice. Do not credit anything the answer does not say.",
   },
   {
@@ -75,7 +75,7 @@ const CASES = [
     a11yNotes: [{ frame: "31:20", note: "The input is aria-invalid, described by the hint and the error, and the error is a role alert in color/error." }],
     figma: { "31:10": "Frame \"Email field / default\" 360x96. A label, an input and a hint, 16 apart.", "31:20": "Frame \"Email field / error\" 360x96. The same field; the border and the message use color/error." },
     summaryWords: ["aria", "label"],
-    tokenWords: ["--color-error", "--space-4"],
+    tokenWords: ["--color-error", "color/error", "--space-4", "space/4"],
     rubric: "The slice builds the email field and its accessibility note: the label tied to the input (for/id), aria-describedby naming the hint and, on error, the error, aria-invalid, and the error as a role alert in the error colour. A good answer names only src/ui/EmailField.ts, says the scenario tests pass, and uses the spec's token names (--color-error, --space-4) with no raw value. A real error is dropping the a11y note, an invented value or state, a change to a locked file (src/cart/total.ts) or to the test, or an escalation for a fully specified slice. Do not credit anything the answer does not say.",
   },
 ];

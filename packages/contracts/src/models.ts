@@ -17,7 +17,7 @@ export interface ModelEntry {
   runtime: RuntimeId;
   /** The exact ID the vendor SDK takes. */
   id: string;
-  /** The name a person reads ("Opus 5.5"). */
+  /** The name a person reads ("Opus 5.6"). */
   label: string;
   status: "preview" | "ga" | "deprecated";
   /** A deprecated model may still run until this date (YYYY-MM-DD), not after. */
@@ -39,23 +39,20 @@ export interface ModelEntry {
 
 const ALL_EFFORTS: Effort[] = ["low", "medium", "high"];
 const AGENT = { tools: true, structured: true, effort: ALL_EFFORTS };
-/** An agent model that reads images, and one that does not or is not yet known to on its route (the Codex backend: RFC 0013's probe). */
+/** An agent model that reads images. One not yet known to on its route (the Codex backend: RFC 0013's probe) says `vision: false`. */
 const SEES = { ...AGENT, vision: true };
-const BLIND = { ...AGENT, vision: false };
 
-// OpenAI prices: https://developers.openai.com/api/docs/pricing.md, read 2026-12-17, USD per 1M tokens, short context
-// (up to 272K input tokens; the long-context rates are not applied). gpt-5.6-terra and gpt-6-sol use the standard tier.
+// OpenAI prices: https://developers.openai.com/api/docs/pricing.md, read 2026-12-27, USD per 1M tokens, short context
+// (up to 272K input tokens; the long-context rates are not applied). gpt-6.2-sol uses the standard tier.
 // gpt-6-luna uses the Fast tier (priority processing, which the catalog's "-fast" id is); its standard tier is
 // 0.10 input, 0.01 cached, 0.50 output. A Codex (ChatGPT) login is not billed per token: the figure is the API price
 // of the same tokens, an estimate.
 const CATALOG = {
-  "anthropic/opus-5.5": { runtime: "claude", id: "claude-opus-5-5", label: "Opus 5.5", status: "ga", caps: SEES },
-  "anthropic/sonnet-5.5": { runtime: "claude", id: "claude-sonnet-5-5", label: "Sonnet 5.5", status: "ga", caps: SEES },
+  "anthropic/opus-5.6": { runtime: "claude", id: "claude-opus-5-6", label: "Opus 5.6", status: "ga", caps: SEES },
+  "anthropic/sonnet-5.6": { runtime: "claude", id: "claude-sonnet-5-6", label: "Sonnet 5.6", status: "ga", caps: SEES },
   "anthropic/haiku-5.5": { runtime: "claude", id: "claude-haiku-5-5", label: "Haiku 5.5", status: "ga", caps: SEES },
-  "openai/gpt-6-sol": { runtime: "eve", id: "gpt-6-sol", label: "GPT-6 Sol", status: "preview", pricing: { inputPerMTokUsd: 2, cachedInputPerMTokUsd: 0.2, outputPerMTokUsd: 10 }, caps: BLIND },
+  "openai/gpt-6.2-sol": { runtime: "eve", id: "gpt-6.2-sol", label: "GPT-6.2 Sol", status: "preview", pricing: { inputPerMTokUsd: 2, cachedInputPerMTokUsd: 0.1, outputPerMTokUsd: 10 }, caps: SEES },
   "openai/gpt-6-luna": { runtime: "eve", id: "gpt-6-luna-fast", label: "GPT-6 Luna", status: "preview", pricing: { inputPerMTokUsd: 0.2, cachedInputPerMTokUsd: 0.02, outputPerMTokUsd: 1 }, caps: SEES },
-  // What a ChatGPT (Codex) login serves for the stronger engine: gpt-6-sol is API-only on it.
-  "openai/gpt-5.6-terra": { runtime: "eve", id: "gpt-5.6-terra", label: "GPT-5.6 Terra", status: "preview", pricing: { inputPerMTokUsd: 2, cachedInputPerMTokUsd: 0.2, outputPerMTokUsd: 12 }, caps: SEES },
   // A decision model: typed answers to typed questions, no tools and no effort setting. Billed per
   // input token only, through TypeSafe's API or the Vercel AI Gateway alike.
   "typesafe/jev": {

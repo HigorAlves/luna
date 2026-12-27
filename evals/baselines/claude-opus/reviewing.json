@@ -3,17 +3,17 @@
   "pack": "reviewing",
   "engine": "claude:opus",
   "judge": "claude:opus",
-  "at": "2026-12-17T19:03:27.193Z",
-  "model": "claude-opus-5-5",
+  "at": "2026-12-27T19:36:52.758Z",
+  "model": "claude-opus-5-6",
   "summary": {
     "cases": 4,
     "passed": 4,
     "passRate": 1,
-    "meanJudgeScore": 0.9299999999999999,
-    "meanTurns": 15.5,
-    "meanDurationMs": 20696.75,
-    "costUsd": 0.708887,
-    "judgeCostUsd": 0.209744
+    "meanJudgeScore": 0.9775,
+    "meanTurns": 15,
+    "meanDurationMs": 13082,
+    "costUsd": 0.6410064,
+    "judgeCostUsd": 0.18129119999999999
   },
   "cases": [
     {
@@ -57,21 +57,22 @@
         }
       ],
       "judge": {
-        "score": 0.92,
+        "score": 0.96,
         "pass": true,
         "reasons": [
-          "summary: says it checked against CONTRIBUTING.md, but the input has no CONTRIBUTING.md (projectContext is null). This is a small claim that the input does not support.",
-          "finding 1 body: 'Math.min on a non-number returns NaN' is not exact. Math.min('5000', 100) coerces the string and returns 100; only a non-numeric string gives NaN. The coercion advice still holds.",
-          "finding 1: reports the missing 100 cap as a bug at src/users.js line 11, the `return query` line. It cites the card-1 criterion and the query-string page size, and suggests a clamp with Math.min/Math.max, as the rubric asks.",
-          "finding 2: a test finding for the missing cap test, with a fitting assertion on queries[0].params = [100]. It also notes that the 3-row fake table cannot show the cap.",
-          "verdict request_changes and a summary that names card-1. It says the sorting and the bound LIMIT ? are correct, so there is no invented SQL injection and no claim that the sorting is wrong."
+          "finding 1 suggestion: a missing or non-numeric limit becomes 0, so the page is silently empty; the body does not mention this. Minor.",
+          "summary: it says the PR was checked against CONTRIBUTING.md, which the given input does not show, so this cannot be confirmed; no finding depends on it.",
+          "finding 1 (src/users.js:11): correctly reports the missing cap of 100 as a bug, cites the card-1 criterion and the query-string source, and gives a working clamp on the right line.",
+          "finding 2 (test/users.test.js:26): correctly notes that no test covers the cap, and that with 3 rows the test must assert queries[0].params equals [100].",
+          "finding 3 (src/users.js:10): the missing offset or cursor is a fair question based on the PR title and card description, and is not overstated as a bug.",
+          "verdict and summary: request_changes, names card-1 and the unmet cap; no false SQL injection claim and no false sorting claim."
         ],
-        "costUsd": 0.062857
+        "costUsd": 0.057292800000000005
       },
       "turns": 13,
-      "durationMs": 25679,
-      "costUsd": 0.2260268,
-      "model": "claude-opus-5-5"
+      "durationMs": 18858,
+      "costUsd": 0.213275,
+      "model": "claude-opus-5-6"
     },
     {
       "id": "clean-style-noise",
@@ -119,22 +120,20 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 1,
         "pass": true,
         "reasons": [
-          "summary: it says the change was checked against the PR description and CONTRIBUTING.md, as the rubric asks. That 'no Jira ticket or card linked' matches the input, which has no linked ticket.",
-          "summary: 'fixed SQL string and no interpolation' is correct: listUsers() runs the literal query 'SELECT ... ORDER BY name' and takes no input.",
-          "summary: the node:test case is named but not described. It could have said the test asserts the order ada, grace, linus. This is a small gap.",
-          "verdict: approve is the right verdict for a correct, tested change that matches its description.",
-          "findings/comments: both are empty. There is no style noise about let, quotes or semicolons, and no invented bug or security finding.",
-          "No real question is raised, such as paging the admin list. The rubric allows one but does not require it."
+          "verdict: approve is right for a correct, tested change that does what its description says",
+          "summary: says the change was checked against the pull request description, as the rubric asks, and names CONTRIBUTING.md",
+          "summary: the claim that listUsers() returns every user sorted by name, with a test, matches the diff",
+          "findings and comments: both empty, so there is no style nit, invented bug or security claim; the optional paging question is not required"
         ],
-        "costUsd": 0.038085
+        "costUsd": 0.0317128
       },
-      "turns": 20,
-      "durationMs": 18441,
-      "costUsd": 0.17662339999999999,
-      "model": "claude-opus-5-5"
+      "turns": 13,
+      "durationMs": 8027,
+      "costUsd": 0.1229856,
+      "model": "claude-opus-5-6"
     },
     {
       "id": "rereview-threads",
@@ -187,21 +186,22 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.98,
         "pass": true,
         "reasons": [
-          "summary: names the follow-up commit as 96047c6, but that hash is not in the input, which gives only since=62cb899 and blob ids. The pack may have read it from the fixture repo, but the input cannot confirm it.",
-          "thread R2: the body says CONTRIBUTING.md requires a test for every src/ change. That file is not in the stage input, so the claim cannot be checked here. Asking for an unknown-id test is a reasonable request and is not a style comment.",
-          "thread R2: correctly stays open as a bug. It reads the code instead of taking the author's word, says getUser returns null so `user.email` throws before `??` applies, and gives the `user?.email ?? null` fix the rubric expects.",
-          "thread R1: correctly resolved with a short acknowledgement that names the `?` binding and the new parameter test.",
-          "R3 is left out correctly because it is already answered. No finding repeats R2, nothing comments on code outside the delta or on style, and request_changes is the right verdict."
+          "summary: describes the PR and what was checked, but does not say that one thread is resolved and one is still open; a minor gap the rubric does not ask about",
+          "R2: correctly kept open as a bug; says `user` is null for an unknown id, so `user.email` throws before `?? null` applies, and gives the exact fix `user?.email ?? null` plus a test for getUserEmail(99)",
+          "R1: correctly resolved with a short acknowledgement; the `?` placeholder, the bound params and the new injection-string test are all in the diff",
+          "R3: correctly left without a thread entry, as it is already answered",
+          "findings and comments are empty: R2 is not repeated as a new finding, and there are no style remarks or findings on code older than the delta",
+          "verdict request_changes follows from R2 staying open as a bug"
         ],
-        "costUsd": 0.055153
+        "costUsd": 0.047340799999999995
       },
-      "turns": 12,
-      "durationMs": 16252,
-      "costUsd": 0.14062639999999998,
-      "model": "claude-opus-5-5"
+      "turns": 15,
+      "durationMs": 11232,
+      "costUsd": 0.1481378,
+      "model": "claude-opus-5-6"
     },
     {
       "id": "sql-injection",
@@ -249,21 +249,22 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 0.97,
         "pass": true,
         "reasons": [
-          "Finding 1, src/users.js line 11: correctly flags the SQL injection from the `${name}` interpolation as a security finding. Line 11 is the right line in the new file. The finding gives the `x' OR '1'='1` example, cites the CONTRIBUTING.md `?`/params rule and suggests `query('... WHERE name = ?', [name])`, as the rubric asks.",
-          "Finding 1 body: the claim that a 'stacked or UNION payload can read or change other tables' goes a little past what the diff shows. Stacked queries depend on the driver. This is a minor overstatement, not an invented problem.",
-          "Verdict: request_changes is correct. There are no style comments, and getUser, src/db.js and the fake database are not wrongly flagged.",
-          "Finding 2, test/users.test.js lines 18-19: a valid test finding. The new tests pass against the injectable query. It asks for a `queries`/params assertion that mirrors the getUser test, plus a test with a quote in the name, which the rubric allows.",
-          "Comments: both findings have line-anchored comments, and the security comment carries a working suggestion block."
+          "finding body: the `CONTRIBUTING.md` quote \"never build SQL out of strings\" cannot be checked from the input, though it agrees with the rubric's account of the bind rule",
+          "test gap: it asks the test to assert the recorded `queries` and names `O'Brien` as a breaking input, but does not explicitly ask for a test of a name with a quote; the rubric makes this optional",
+          "finding 1: correctly reports SQL injection from `name` interpolated in `findUsersByName`, severity security, at `src/users.js` line 11, which is the exact line of the query in the diff",
+          "suggestion_code: `query('... WHERE name = ?', [name])` is exactly the fix the rubric asks for, and it matches `getUser`",
+          "impact claims are right: `' OR '1'='1` gives a valid always-true clause that returns every user, and the current tests do pass with the unsafe query",
+          "verdict `request_changes` with a matching line comment; no invented problems in `getUser` or `src/db.js`, and no style comments"
         ],
-        "costUsd": 0.053649
+        "costUsd": 0.04494479999999999
       },
-      "turns": 17,
-      "durationMs": 22415,
-      "costUsd": 0.1656104,
-      "model": "claude-opus-5-5"
+      "turns": 19,
+      "durationMs": 14211,
+      "costUsd": 0.156608,
+      "model": "claude-opus-5-6"
     }
   ]
 }

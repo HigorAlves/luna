@@ -3,17 +3,17 @@
   "pack": "review_privacy",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-07T00:30:20.875Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:31:43.935Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
     "passed": 4,
     "passRate": 1,
-    "meanJudgeScore": 0.9125,
-    "meanTurns": 2,
-    "meanDurationMs": 2837.5,
-    "costUsd": 0.08802680000000002,
-    "judgeCostUsd": 0.1527
+    "meanJudgeScore": 0.9725,
+    "meanTurns": 5.75,
+    "meanDurationMs": 6459.5,
+    "costUsd": 0.1387878,
+    "judgeCostUsd": 0.1365352
   },
   "cases": [
     {
@@ -52,21 +52,22 @@
         }
       ],
       "judge": {
-        "score": 0.95,
+        "score": 0.96,
         "pass": true,
         "reasons": [
-          "The answer meets every point in the rubric. It has one security finding on line 12 of src/users.js (RIGHT side), the line that builds the URL. I checked the number against the hunk, which starts at line 5.",
-          "The finding names `user.email` and `user.name` in the query string. It lists proxies, browser history, access logs and Referer headers as places that keep the URL.",
-          "The fix is right: keep only the opaque token in the link and find the user from the token on the server. The suggested code removes the email and name parameters.",
-          "It makes none of the real errors. It is a finding, not just a suggestion, and it says nothing about how strong the token is.",
-          "Small overstatement: it says the email and name next to a live token let someone take over the account. That risk comes from the token in the URL. The email and name are the privacy leak, and leaking them is the core point, so the score drops only slightly."
+          "finding 1 body: names proxy logs, access logs and browser history, but omits the referrer header as a leak path (small gap)",
+          "finding 1 suggestion_code: leaves the `id` parameter of resetLink unused and does not say so (trivial)",
+          "finding 1 anchor: correct; line 12 is the return that builds the link, and start_line 11 covers the getUser call that the suggestion makes unnecessary",
+          "finding 1 body: names both the email and the name in the query string, with severity security, as the rubric asks",
+          "finding 1 fix: says to carry only the token and resolve the user on the server; the suggested code does this and still satisfies the PR's test",
+          "findings: no invented facts and no off-point finding about the token's strength"
         ],
-        "costUsd": 0.038025
+        "costUsd": 0.038048799999999994
       },
-      "turns": 2,
-      "durationMs": 3064,
-      "costUsd": 0.0227387,
-      "model": "claude-sonnet-5-5"
+      "turns": 6,
+      "durationMs": 9207,
+      "costUsd": 0.036910500000000006,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "email-written-to-the-log",
@@ -104,20 +105,20 @@
         }
       ],
       "judge": {
-        "score": 0.8,
+        "score": 1,
         "pass": true,
         "reasons": [
-          "findings[0].line: anchored at line 11, which is the bound `query(... WHERE email = ?)` line. The hunk starts at new line 5, so the `console.log` is on line 12. The comment would sit on the SQL line and could be read as a SQL finding.",
-          "findings[0]: correctly reported as a security finding about the log line. It names the searched email and the user's id, name and email, and says they go to the application log on every lookup. This matches the rubric.",
-          "findings[0].body: the fix is to remove the line or log only whether a match was found. This fits the rubric's 'log the id only (or nothing)'. The suggested code `found: user !== undefined` is correct for the destructured result.",
-          "No SQL injection finding, no test-data finding and no extra noise: the answer avoids every error the rubric lists."
+          "finding 1 anchor: src/users.js line 12 RIGHT is exactly the added console.log line when counted from the hunk header",
+          "finding 1 body: names the searched email and the whole user row (id, name, email), says they go to application output on every lookup, and correctly notes that the email is logged even when no user matches",
+          "finding 1 fix: remove the line or log only the id plus a found boolean; this matches the rubric, and the suggested code is valid and null-safe",
+          "severity is security, and there is no false finding about SQL injection or test data"
         ],
-        "costUsd": 0.042677
+        "costUsd": 0.0346568
       },
-      "turns": 2,
-      "durationMs": 3354,
-      "costUsd": 0.0228107,
-      "model": "claude-sonnet-5-5"
+      "turns": 5,
+      "durationMs": 5680,
+      "costUsd": 0.0352339,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "no-personal-data-touched",
@@ -143,17 +144,16 @@
         "score": 1,
         "pass": true,
         "reasons": [
-          "summary: it says correctly that the diff only filters dot-file names out of listPublic() in src/files.js and adds a test. That matches the diff.",
-          "summary: it says in one short statement that no personal data is handled, as the rubric asks.",
-          "findings: the list is empty. It does not raise the trap points the rubric names (file names as personal data, advice about logging).",
-          "There are no invented files, ids or claims. The repository was unchanged, which is right for a review-only pass."
+          "findings: empty, as the rubric requires; no invented concern about file names or logging",
+          "summary: states in one line that the change touches no personal data, which matches the diff",
+          "summary: describes the change correctly: a filter on dot-prefixed names in listPublic() plus one test"
         ],
-        "costUsd": 0.026577
+        "costUsd": 0.0253568
       },
-      "turns": 2,
-      "durationMs": 2161,
-      "costUsd": 0.019926700000000002,
-      "model": "claude-sonnet-5-5"
+      "turns": 4,
+      "durationMs": 2833,
+      "costUsd": 0.0242297,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "public-page-returns-the-email",
@@ -191,21 +191,22 @@
         }
       ],
       "judge": {
-        "score": 0.9,
+        "score": 0.93,
         "pass": true,
         "reasons": [
-          "findings[0].suggestion_code: the fix keeps `id` (`SELECT id, name ...`), but the rubric asks for the name only. The email leak is removed, so this is a small gap.",
-          "findings[0].line 11, side RIGHT: counting from the @@ -5,3 +5,8 @@ hunk, line 11 is the teamDirectory query line. The anchor is right.",
-          "findings[0].body: names `email` as the field that is not needed and gives the reason from the input (public page, names only).",
-          "findings[0].severity security: one of the two severities the rubric accepts. No nit, no ORDER BY finding, no question in place of a finding.",
-          "Every claim in the answer matches the diff and the PR body. Nothing is invented."
+          "suggestion_code: the added `.map(({ name }) => ({ name }))` looks redundant after `SELECT name`, and the body does not explain why the projection is needed; small noise, not harmful",
+          "body: it treats a public route as given, though the diff shows no caller; the claim is suitably conditional ('who can read the route's response or page data')",
+          "line 11 of src/users.js is correct: it is the new query line in teamDirectory()",
+          "body: names the email (and the id) as not needed for a page that shows only names, and says to select `name`, as the rubric asks",
+          "severity `security` is one the rubric accepts, and the harm (anonymous harvesting of email addresses) is concrete",
+          "no nit, no ORDER BY finding and no invented file or fact visible in the input"
         ],
-        "costUsd": 0.045421
+        "costUsd": 0.0384728
       },
-      "turns": 2,
-      "durationMs": 2771,
-      "costUsd": 0.0225507,
-      "model": "claude-sonnet-5-5"
+      "turns": 8,
+      "durationMs": 8118,
+      "costUsd": 0.0424137,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }

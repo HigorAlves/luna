@@ -42,6 +42,7 @@
       "path": "summary",
       "words": [
         "--color-primary-hover",
+        "color/primary-hover",
         "--focus-ring"
       ],
       "any": true

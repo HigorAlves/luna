@@ -50,7 +50,7 @@ struct AssistantAccounts: Codable, Equatable, Sendable {
     /// The OpenAI model Codex answers with on an API key.
     var openAIModel = AssistantAccounts.defaultOpenAIModel
 
-    static let defaultOpenAIModel = "gpt-5"
+    static let defaultOpenAIModel = "gpt-6.2-sol"
 
     init(claude: AssistantAccess = .apiKey, codex: AssistantAccess = .subscription) {
         self.claude = claude

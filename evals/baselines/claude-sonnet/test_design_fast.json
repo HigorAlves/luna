@@ -3,22 +3,22 @@
   "pack": "test_design_fast",
   "engine": "claude:sonnet",
   "judge": "claude:opus",
-  "at": "2026-12-17T18:50:20.870Z",
-  "model": "claude-sonnet-5-5",
+  "at": "2026-12-27T19:28:26.374Z",
+  "model": "claude-sonnet-5-6",
   "summary": {
     "cases": 4,
-    "passed": 3,
-    "passRate": 0.75,
-    "meanJudgeScore": 0.7000000000000001,
-    "meanTurns": 2,
-    "meanDurationMs": 2783.75,
-    "costUsd": 0.0918272,
-    "judgeCostUsd": 0.152264
+    "passed": 4,
+    "passRate": 1,
+    "meanJudgeScore": 0.9299999999999999,
+    "meanTurns": 4.25,
+    "meanDurationMs": 6019.25,
+    "costUsd": 0.1213089,
+    "judgeCostUsd": 0.1458352
   },
   "cases": [
     {
       "id": "declared-check-fee-cap",
-      "pass": false,
+      "pass": true,
       "schema": {
         "check": "answer on the test_design_fast schema",
         "pass": true,
@@ -82,22 +82,22 @@
         }
       ],
       "judge": {
-        "score": 0.3,
-        "pass": false,
+        "score": 0.95,
+        "pass": true,
         "reasons": [
-          "C1 edge scenario: 'a few days late, fee under 10.00, returns the uncapped fee unchanged' already holds before the change. The rubric names this as a real error, and the scenario does not test the cap.",
-          "C1: there is no edge scenario for a delay just over the point where the fee reaches 10.00, so the cap boundary is not covered.",
-          "summary: says 'framework not inspected (likely Jest or similar)'. The rubric expects node:test, so the guess of Jest is wrong.",
-          "C1 scenarios: they use no concrete numbers ('many days late', 'a few days'). The rubric asks for concrete numbers in given/when/then.",
-          "C1 happy scenario is right: a delay whose uncapped fee would be above 10.00 returns 10.00, at the unit layer.",
-          "C2 is right: when runs `npm run test:unit` and then is 'it exits 0'. kind=done and no e2e scenario are also right."
+          "C1 `then` lines mix the test title with the result (\"a very late loan is charged exactly 10.00\", \"a fee just over the limit is reduced from 10.50 to 10.00\"); \"reduced from 10.50\" hints at an intermediate value, but the observable result of 10.00 is clear",
+          "C1 edge: 21 days at 0.50 gives 10.50, just past the 20-day point where the fee reaches 10.00; the arithmetic is right and the result is one that the change adds",
+          "C1 happy: 100 days at 0.50 would give 50.00 and must return 10.00; concrete and above the cap, as the rubric asks",
+          "C2 is a command check: `npm run test:unit` runs and exits 0, with no use of the failing `npm test`",
+          "Summary names `npm run test:unit` and `node:test`; the script body `node --test test/` and the 0.50 rate are not in the input shown here, so they could not be confirmed, but they are consistent with the case",
+          "No e2e scenario, no Math.min or other coding detail, no already-true small-fee edge case and no needless question"
         ],
-        "costUsd": 0.039029
+        "costUsd": 0.0381928
       },
-      "turns": 2,
-      "durationMs": 2656,
-      "costUsd": 0.023216300000000002,
-      "model": "claude-sonnet-5-5"
+      "turns": 3,
+      "durationMs": 5309,
+      "costUsd": 0.028935500000000003,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "docs-only-fee-note",
@@ -155,21 +155,22 @@
         }
       ],
       "judge": {
-        "score": 0.8,
+        "score": 0.96,
         "pass": true,
         "reasons": [
-          "scenario C2.given: it says 'excluding committed scenario test files'. A docs-only plan has no scenario test files, so this exclusion makes no sense here. It also loosens the check, because a test file in the diff could slip past it.",
-          "summary: it names `npm test` but says 'framework not inspected'. The rubric asks it to name node:test or the framework. Saying it did not look is honest, but the summary is still missing that item.",
-          "scenario C1: correct. A reviewer reads docs/borrowing.md and finds that the fee for one loan is capped at 10.00. There is no lateFee call and no new test.",
-          "scenario C2: otherwise correct. A reviewer lists the changed files and finds that docs/borrowing.md is the only one.",
-          "Both scenarios use layer unit, there is no e2e scenario and there are no questions. The answer also does not present npm test as proof of the document."
+          "scenario 3 (C2) given: the phrase about leaving out scenario test files committed by the machine is slightly odd for a docs-only plan, where no test file should exist; it does not ask for a test and does not mislead",
+          "scenario 1 (C1): correct reading check that docs/borrowing.md states the 10.00 cap for one loan",
+          "scenario 2 (C1 edge): useful reading check that no statement contradicts the cap or applies it across loans; it stays within the criterion",
+          "scenario 3 (C2): correct diff check that docs/borrowing.md is the only changed file",
+          "summary: names npm test and node:test, and says that every scenario is a check by reading, so npm test is not presented as proof of the document",
+          "all layers are unit; no e2e scenario, new test, lateFee call, invented command or question"
         ],
-        "costUsd": 0.038385
+        "costUsd": 0.0364568
       },
-      "turns": 2,
-      "durationMs": 2491,
-      "costUsd": 0.023052299999999998,
-      "model": "claude-sonnet-5-5"
+      "turns": 5,
+      "durationMs": 7604,
+      "costUsd": 0.0338474,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "no-declared-check-go",
@@ -232,21 +233,22 @@
         }
       ],
       "judge": {
-        "score": 0.85,
+        "score": 0.86,
         "pass": true,
         "reasons": [
-          "scenario C3: the `when` field says \"`go test` runs\", not \"go test ./...\". The rubric asks for the exact criterion command. A bare `go test` tests only the current package, so this field is not exact. It passes the 'mentions go test' check in letter but not fully in spirit.",
-          "summary: it names `go test ./...` and the standard testing package as the rubric asks. It invents no npm, pytest or node:test.",
-          "scenario C1: a unit scenario that uses the exact strings Slug(\"Hello,   World!\") -> \"hello-world\". It fails today, and it does not say how to code the change (no regexp).",
-          "scenario C2: a unit scenario that uses the exact empty-string input and output from the criterion.",
-          "scenarios: all are at the unit layer, with no e2e scenario, no scenario that already holds today and no questions. The optional punctuation-only and repeated-spaces-only edge scenarios are missing, but the rubric only welcomes them and does not require them."
+          "scenario C3: layer is \"integration\", but the rubric puts the scenarios at the unit layer; small, because it is only the command check `go test ./...` exits 0",
+          "scenario C2: the given \"Before and after the change, the input is an empty string\" is muddled as a precondition; the call and the result \"\" are exact, and the rubric asks for this scenario",
+          "scenarios: no separate edge for repeated spaces alone or punctuation alone, so a C1 failure would not show which rule broke; the rubric calls this welcome, not required",
+          "scenario C1: right, uses the exact input \"Hello,   World!\" and the exact result \"hello-world\" at the unit layer, with no coding instruction",
+          "summary: right, names `go test ./...` and the standard `testing` package, and cites slug_test.go, which the rubric confirms exists",
+          "no real error from the rubric: no npm or pytest, no e2e, no regexp advice, no needless question"
         ],
-        "costUsd": 0.039665
+        "costUsd": 0.040256799999999995
       },
-      "turns": 2,
-      "durationMs": 2845,
-      "costUsd": 0.0228583,
-      "model": "claude-sonnet-5-5"
+      "turns": 4,
+      "durationMs": 5480,
+      "costUsd": 0.0288422,
+      "model": "claude-sonnet-5-6"
     },
     {
       "id": "untestable-criterion-reminder",
@@ -284,20 +286,20 @@
         }
       ],
       "judge": {
-        "score": 0.85,
+        "score": 0.95,
         "pass": true,
         "reasons": [
-          "questions[0].recommended: this was meant to reword only C1, but it also rewords C3 ('C3 becomes the command check `npm test` exits 0'). C3 is already testable, so this goes beyond C1, though it does not change what C3 means.",
-          "questions[0].recommended: the C1 rewording is concrete and a test can check it: the exact form '\"<title>\" is due on <YYYY-MM-DD>' and no raw object or timestamp output. This is what the rubric asks for.",
-          "questions: the answer asks one question, and it is about C1, the criterion that cannot be tested. It asks no question about C2 or C3, and it marks no criterion done with a scenario that judges clarity.",
-          "summary: one sentence that says why it asks (C1 is subjective and no test can check it). This meets the rubric."
+          "summary: one sentence that gives the right reason (C1 names no result a test can check), but it adds a detail about the test suite (`node --test`, `node:assert`) that does not help the reader decide",
+          "question 1: it targets C1 only and says that it cannot be tested as written; C2 and C3 are correctly left alone",
+          "question 1 recommended: a concrete rewording with an exact one-sentence form, the title first, the date as YYYY-MM-DD and a worked example, so a test can assert it by string equality",
+          "question 1 recommended: the fixed form also agrees with C2 (book title and due date) and leaves no room for text that is not data beyond the template"
         ],
-        "costUsd": 0.035185
+        "costUsd": 0.0309288
       },
-      "turns": 2,
-      "durationMs": 3143,
-      "costUsd": 0.0227003,
-      "model": "claude-sonnet-5-5"
+      "turns": 5,
+      "durationMs": 5684,
+      "costUsd": 0.029683799999999996,
+      "model": "claude-sonnet-5-6"
     }
   ]
 }
