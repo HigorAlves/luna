@@ -9961,6 +9961,7 @@
               "move_refused",
               "reached",
               "commented",
+              "edited",
               "linked",
               "unlinked",
               "imported",
@@ -17980,6 +17981,7 @@
               "move_refused",
               "reached",
               "commented",
+              "edited",
               "linked",
               "unlinked",
               "imported",
@@ -18254,6 +18256,62 @@
           "to",
           "text",
           "strong"
+        ]
+      },
+      "JiraIssueText": {
+        "type": "object",
+        "properties": {
+          "site": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown, the description field alone. A picture or a file stands in it as `(attachment)`"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "description": "Names this text: an edit gives it back. A comment does not change it"
+          },
+          "media": {
+            "type": "integer",
+            "description": "How many pictures and files the description holds"
+          },
+          "loses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of block that an edit of the description turns into plain words, such as `panel`"
+          }
+        },
+        "required": [
+          "site",
+          "key",
+          "summary",
+          "description",
+          "labels",
+          "priority",
+          "version",
+          "media",
+          "loses"
         ]
       },
       "JiraCommentPosted": {
@@ -49511,7 +49569,7 @@
           "Jira"
         ],
         "summary": "Create an issue with no ticket",
-        "description": "`description` is markdown. An issue from a ticket is `POST /tasks/{id}/jira/create`. 409: `idempotency_conflict` (the key came with another request), `idempotency_pending` (the first one's outcome was never recorded: it may have been sent).",
+        "description": "`description` is markdown. `parent` is an epic's key, or a story's for a sub-task. `fields` are the project's own by field id, held to its create form: 422 `fields_required` (nothing was sent), with the words of each. An issue from a ticket is `POST /tasks/{id}/jira/create`. 409: `idempotency_conflict` (the key came with another request), `idempotency_pending` (the first one's outcome was never recorded: it may have been sent).",
         "parameters": [
           {
             "schema": {
@@ -49555,6 +49613,28 @@
                     "type": "string",
                     "maxLength": 32767,
                     "default": ""
+                  },
+                  "parent": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]+-\\d+$"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "pattern": "^\\S+$"
+                    },
+                    "maxItems": 50
+                  },
+                  "priority": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": {}
                   }
                 },
                 "required": [
@@ -49729,6 +49809,363 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JiraIssueDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Understood, but refused (a secret in a draft, an invalid config, a failed run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many runs: the queue is full, a budget is spent, the engine is rate limited, or GitHub is (`github_rate_limited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model gave no valid answer, or GitHub refused (`github_failed`, `github_unauthorized`, in GitHub's words), or Jira did (`jira_failed`, `jira_unauthorized`, `jira_forbidden`, `jira_unreachable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "editJiraIssue",
+        "tags": [
+          "Jira"
+        ],
+        "summary": "Edit an issue's text",
+        "description": "Writes only what is given. `description` is markdown: a line that says `(attachment)` keeps the picture or file that stood there, and one left out goes to the end. 409 `jira_changed`: the text is not `version`'s any more, and nothing was sent. 409: `idempotency_conflict` (the key came with another request), `idempotency_pending` (the first one's outcome was never recorded: it may have been sent).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "example": "acme.atlassian.net",
+              "description": "The site's address"
+            },
+            "required": true,
+            "description": "The site's address",
+            "name": "site",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{0,40}-\\d{1,9}$",
+              "example": "PLAT-123"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Required, 1 to 200 characters: the same key and request answers what the first one did. 428 without it"
+            },
+            "required": false,
+            "description": "Required, 1 to 200 characters: the same key and request answers what the first one did. 428 without it",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 32767
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "pattern": "^\\S+$"
+                    },
+                    "maxItems": 50
+                  },
+                  "priority": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The issue after the edit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraIssueDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Understood, but refused (a secret in a draft, an invalid config, a failed run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "A precondition is missing: `If-Match`, `gate`, `confirm` or an `Idempotency-Key` (`precondition_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many runs: the queue is full, a budget is spent, the engine is rate limited, or GitHub is (`github_rate_limited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model gave no valid answer, or GitHub refused (`github_failed`, `github_unauthorized`, in GitHub's words), or Jira did (`jira_failed`, `jira_unauthorized`, `jira_forbidden`, `jira_unreachable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jira/issues/{site}/{key}/text": {
+      "get": {
+        "operationId": "readJiraIssueText",
+        "tags": [
+          "Jira"
+        ],
+        "summary": "The text of an issue, to edit it",
+        "description": "`GET /jira/issues/{site}/{key}` adds the project's rich-text fields to the description; this is the description field alone.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "example": "acme.atlassian.net",
+              "description": "The site's address"
+            },
+            "required": true,
+            "description": "The site's address",
+            "name": "site",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{0,40}-\\d{1,9}$",
+              "example": "PLAT-123"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The text and its version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraIssueText"
                 }
               }
             }

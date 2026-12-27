@@ -7,6 +7,7 @@ import type { CanonicalTicket, FactoryConfig } from "@hardness/contracts";
 import { ticketId } from "@hardness/domain/shared";
 import { inScope, scopeConfigured, settled } from "@hardness/domain/tickets";
 import type { Pass } from "@application/ops/fence.ts";
+import type { JiraEditedField } from "@application/jira/jira-issues.ts";
 import type { TicketIntake } from "./ticket-machine.ts";
 import { type Draft, handoverDraft } from "./ticket-drafts.ts";
 import type { TicketStore } from "./tickets.ts";
@@ -68,6 +69,20 @@ export class TicketEvents {
   private async mark(store: TicketStore, key: string, patch: Record<string, unknown>): Promise<void> {
     const row = await store.get(key);
     if (row) await store.setClocks(key, { ...row.clocks, ...patch });
+  }
+
+  /** An edit the machine made for a person, as Jira answered it after: only the fields it wrote are taken, so what anyone else changed meanwhile is still news to the watch. */
+  async ownEdit(next: CanonicalTicket, fields: readonly JiraEditedField[]): Promise<void> {
+    const prev = await this.deps.store.get(ticketId(next));
+    if (!prev) return;
+    const wrote = new Set(fields);
+    await this.deps.store.read({
+      ...prev.canonical,
+      ...(wrote.has("summary") ? { title: next.title } : {}),
+      ...(wrote.has("description") ? { description: next.description } : {}),
+      ...(wrote.has("labels") ? { labels: next.labels } : {}),
+      ...(wrote.has("priority") ? { priority: next.priority } : {}),
+    });
   }
 
   /** The watch's read of a linked ticket. Returns what changed. Never posts; once the watch's pass has ended it keeps nothing more. */

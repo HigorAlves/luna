@@ -5,7 +5,7 @@ import type { JiraSettings } from "@hardness/contracts";
 import { JiraMapping } from "@hardness/application/jira";
 import { type JiraCredential, JiraSites, oneSite } from "@hardness/application/jira";
 import type { Policy } from "@hardness/domain/projects";
-import { type Jira, JiraError, type JiraIssue, type JiraField, type JiraIssueType, JiraNotFoundError, type JiraProject, type JiraTransition } from "@hardness/application/jira";
+import { type Jira, JiraError, type JiraIssue, type JiraField, type JiraIssueType, type JiraLinkType, JiraNotFoundError, type JiraProject, type JiraTransition } from "@hardness/application/jira";
 
 export interface FakeJiraOptions {
   site?: string;
@@ -20,6 +20,7 @@ export interface FakeJiraOptions {
   projects?: JiraProject[];
   fields?: JiraField[];
   issueTypes?: JiraIssueType[];
+  linkTypes?: JiraLinkType[];
   /** Photos by account id. */
   avatars?: Record<string, { bytes: Uint8Array; contentType: string }>;
   me?: { accountId: string; displayName: string; email: string | null; timeZone: string | null };
@@ -89,6 +90,11 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       fail("issue");
       return structuredClone(find(key));
     },
+    async text(key) {
+      fail("text");
+      const { summary, description, labels, priority } = find(key);
+      return { summary, description, labels: [...labels], priority, media: [], loses: [] };
+    },
     async transitions(key) {
       fail("transitions");
       const issue = find(key);
@@ -113,7 +119,9 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     },
     async editFields(key, fields) {
       fail("editFields");
-      find(key);
+      const issue = find(key);
+      const { summary, description, labels, priority } = fields as { summary?: string; description?: { markdown: string }; labels?: string[]; priority?: { name: string } | null };
+      Object.assign(issue, { ...(summary !== undefined ? { summary } : {}), ...(description !== undefined ? { description: description.markdown } : {}), ...(labels !== undefined ? { labels } : {}), ...(priority !== undefined ? { priority: priority?.name ?? null } : {}) });
       fake.writes.push(["editFields", key, fields]);
     },
     async search(jql, opts = {}) {
@@ -129,12 +137,22 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       fake.searches.push(jql);
       return issues.size;
     },
-    async createIssue(project, issueType, summary, description) {
+    async createIssue(project, issueType, summary, description, more) {
       fail("createIssue");
       const key = `${project}-${fake.nextKey++}`;
-      issues.set(key, issueOf({ key, summary, description, issueType }, site));
-      fake.writes.push(["createIssue", project, issueType, summary, description]);
+      issues.set(key, issueOf({ key, summary, description, issueType, ...(more?.labels ? { labels: more.labels } : {}), ...(more?.priority ? { priority: more.priority } : {}) }, site));
+      fake.writes.push(["createIssue", project, issueType, summary, description, ...(more ? [more] : [])]);
       return { key, url: `${site}/browse/${key}` };
+    },
+    async linkTypes() {
+      fail("linkTypes");
+      return options.linkTypes ?? [];
+    },
+    async linkIssues(type, from, to) {
+      fail("linkIssues");
+      find(from);
+      find(to);
+      fake.writes.push(["linkIssues", type, from, to]);
     },
     async attach(key, file) {
       fail("attach");

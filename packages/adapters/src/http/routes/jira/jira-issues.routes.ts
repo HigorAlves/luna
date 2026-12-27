@@ -10,6 +10,7 @@ import {
   countIssuesRoute,
   getJiraAvatarRoute,
   createIssueRoute,
+  editIssueRoute,
   importIssuesRoute,
   listActivityRoute,
   listCreateFieldsRoute,
@@ -22,6 +23,7 @@ import {
   listTransitionsRoute,
   markJiraSeenRoute,
   readIssueRoute,
+  readIssueTextRoute,
   transitionIssueRoute,
 } from "./jira-issues.openapi.ts";
 import { BadRequest, IDEMPOTENCY_KEY_MAX, fail } from "../kit.ts";
@@ -54,6 +56,18 @@ export function jiraIssuesRoutes({ issues, sends, activity }: JiraIssuesRouteDep
   app.openapi(readIssueRoute, async (c) => {
     const { site, key } = c.req.valid("param");
     return c.json(await issues.detail(site, key), 200);
+  });
+  app.openapi(readIssueTextRoute, async (c) => {
+    const { site, key } = c.req.valid("param");
+    return c.json(await issues.text(site, key), 200);
+  });
+  app.openapi(editIssueRoute, async (c) => {
+    const key = sendKey(c);
+    if (!key) return keyRequired(c);
+    const at = c.req.valid("param");
+    const input = c.req.valid("json");
+    const out = await sends.run({ key, route: `PATCH ${editIssueRoute.path}`, body: { ...at, input } }, async () => ({ status: 200, response: await issues.edit(at.site, at.key, input) }), jiraRefused);
+    return c.json(out.response, 200);
   });
   app.openapi(commentIssueRoute, async (c) => {
     const key = sendKey(c);

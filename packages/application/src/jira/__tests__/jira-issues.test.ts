@@ -7,7 +7,7 @@ import { DEFAULT_POLICY } from "@hardness/domain/projects";
 import type { TaskRow } from "@hardness/domain/tasks";
 import { ACME, BETA, type FakeJiraOptions, WORKFLOW, siteSet } from "@hardness/testing/jira";
 import { JiraAuthError, JiraError, JiraRateLimitError, SiteRequiredError, UnknownSiteError, type JiraField } from "../jira.ts";
-import { FieldsRequiredError, type JiraIssuesOptions, JiraIssues, JiraOutcomeUnknownError, NoTransitionError } from "../jira-issues.ts";
+import { FieldsRequiredError, type JiraIssuesOptions, JiraIssues, JiraOutcomeUnknownError, NoTransitionError, StaleTextError } from "../jira-issues.ts";
 import { JiraMapping } from "../jira-mapping.ts";
 import { NoIssueError } from "../jira-tasks.ts";
 import { KeyedLock } from "../keyed-lock.ts";
@@ -15,7 +15,7 @@ import type { NewTask } from "@application/pipeline/pipeline.ts";
 
 const PATHS: Record<string, string> = { "github.com/acme/app": "/r/app", "github.com/acme/ops": "/r/ops" };
 
-function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<string, unknown>; intake?: string; projectRepoOf?: JiraIssuesOptions["projectRepoOf"]; start?: (id: string) => Promise<{ state: TaskState }>; tickets?: JiraIssuesOptions["tickets"]; activity?: JiraIssuesOptions["activity"]; intakeOf?: JiraIssuesOptions["intakeOf"] } = {}) {
+function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<string, unknown>; intake?: string; projectRepoOf?: JiraIssuesOptions["projectRepoOf"]; start?: (id: string) => Promise<{ state: TaskState }>; tickets?: JiraIssuesOptions["tickets"]; ownEdit?: JiraIssuesOptions["ownEdit"]; activity?: JiraIssuesOptions["activity"]; intakeOf?: JiraIssuesOptions["intakeOf"] } = {}) {
   let now = new Date("2026-12-01T12:00:00Z");
   const set = siteSet(
     over.options ?? {
@@ -58,6 +58,7 @@ function wire(over: { options?: Record<string, FakeJiraOptions>; repos?: Record<
     locks: new KeyedLock(),
     publishChanged: (site) => void changed.push(site),
     ...(over.tickets ? { tickets: over.tickets } : {}),
+    ...(over.ownEdit ? { ownEdit: over.ownEdit } : {}),
     ...(over.projectRepoOf ? { projectRepoOf: over.projectRepoOf } : {}),
     ...(over.activity ? { activity: over.activity } : {}),
     ...(over.intakeOf ? { intakeOf: over.intakeOf } : {}),
@@ -318,6 +319,95 @@ describe("a site's projects, statuses, types and fields", () => {
   it("creates an issue with no ticket on the site it names", async () => {
     const { issues, fakes } = wire();
     expect(await issues.create({ site: BETA, project: "PLAT", issueType: "Bug", summary: "New", description: "**x**" })).toMatchObject({ id: `${BETA}/PLAT-500`, summary: "New", taskId: null });
+    expect(fakes[ACME]!.writes).toEqual([]);
+  });
+});
+
+describe("an issue's text", () => {
+  const one = (over: Record<string, unknown> = {}) => ({ [ACME]: { issues: [{ key: "PLAT-1", summary: "Login", description: "Users sign in.", labels: ["web"], priority: "High" }], ...over } });
+
+  it("is read with a version, and an edit under it writes only what it names", async () => {
+    const { issues, fakes, changed } = wire({ options: one() });
+    const read = await issues.text(ACME, "PLAT-1");
+    expect(read).toMatchObject({ site: ACME, key: "PLAT-1", summary: "Login", description: "Users sign in.", labels: ["web"], priority: "High", media: 0, loses: [] });
+    const after = await issues.edit(ACME, "PLAT-1", { version: read.version, description: "Users sign in with SSO." });
+    expect(after).toMatchObject({ summary: "Login", description: "Users sign in with SSO." });
+    expect(fakes[ACME]!.writes).toEqual([["editFields", "PLAT-1", { description: { markdown: "Users sign in with SSO.", media: [] } }]]);
+    expect(changed).toEqual([ACME]);
+    await issues.edit(ACME, "PLAT-1", { version: (await issues.text(ACME, "PLAT-1")).version, summary: "SSO", labels: [], priority: "Low" });
+    expect(fakes[ACME]!.writes.at(-1)).toEqual(["editFields", "PLAT-1", { summary: "SSO", labels: [], priority: { name: "Low" } }]);
+  });
+
+  it("sends nothing when the text changed since it was read, and a new comment is not such a change", async () => {
+    const { issues, fakes } = wire({ options: one() });
+    const { version } = await issues.text(ACME, "PLAT-1");
+    fakes[ACME]!.issues.get("PLAT-1")!.comments.push({ author: "Bo", authorId: "B", text: "hi", created: "2026-12-01T00:00:00.000+0000" });
+    fakes[ACME]!.issues.get("PLAT-1")!.updated = "2026-12-01T00:00:00.000+0000";
+    expect((await issues.text(ACME, "PLAT-1")).version).toBe(version);
+    fakes[ACME]!.issues.get("PLAT-1")!.description = "Bo wrote this.";
+    await expect(issues.edit(ACME, "PLAT-1", { version, summary: "x" })).rejects.toBeInstanceOf(StaleTextError);
+    expect(fakes[ACME]!.writes).toEqual([]);
+  });
+
+  it("is on the record of the ticket that holds it, whose watch is told that the edit is the machine's own", async () => {
+    const own: unknown[] = [];
+    const { issues, rows, events } = wire({ options: one(), ownEdit: async (ticket, fields) => void own.push([ticket.key, ticket.description, fields]) });
+    rows.set("t", { id: "t", state: "draft", source: null, jira: { key: "PLAT-1", url: `https://${ACME}/browse/PLAT-1`, priority: "High" } } as unknown as TaskRow);
+    const { version } = await issues.text(ACME, "PLAT-1");
+    await issues.edit(ACME, "PLAT-1", { version, description: "New.", priority: "Low" });
+    expect(events).toEqual([["t", "jira.edited", { key: "PLAT-1", site: ACME, fields: ["description", "priority"], by: "person" }]]);
+    expect(rows.get("t")!.jira).toMatchObject({ priority: "Low" });
+    expect(own).toEqual([["PLAT-1", "New.", ["description", "priority"]]]);
+  });
+
+  it("an edit that Jira took is said to be made even when the read after it fails", async () => {
+    const { issues, fakes } = wire({ options: one() });
+    const { version } = await issues.text(ACME, "PLAT-1");
+    const read = fakes[ACME]!.issue;
+    let reads = 0;
+    fakes[ACME]!.issue = (key) => (++reads > 1 ? Promise.reject(new JiraError("GET: fetch failed")) : read(key));
+    expect(await issues.edit(ACME, "PLAT-1", { version, summary: "SSO" })).toMatchObject({ key: "PLAT-1", summary: "SSO" });
+  });
+
+  it("an edit whose answer never came is one nobody knows, and an unknown issue is said", async () => {
+    const { issues, fakes } = wire({ options: one() });
+    const { version } = await issues.text(ACME, "PLAT-1");
+    fakes[ACME]!.editFields = () => Promise.reject(new JiraError("PUT: fetch failed"));
+    await expect(issues.edit(ACME, "PLAT-1", { version, summary: "SSO" })).rejects.toBeInstanceOf(JiraOutcomeUnknownError);
+    await expect(issues.text(ACME, "PLAT-9")).rejects.toBeInstanceOf(NoIssueError);
+  });
+});
+
+describe("an issue of a breakdown", () => {
+  const field = (id: string, over: Partial<JiraField> = {}): JiraField => ({ id, name: id, required: false, hasDefault: false, type: "string", items: null, custom: null, allowed: null, ...over });
+  const input = { site: ACME, project: "PLAT", issueType: "Story", summary: "Part", description: "x" };
+
+  it("goes under its parent with its labels and its priority", async () => {
+    const { issues, fakes } = wire();
+    await issues.create({ ...input, parent: "PLAT-9", labels: ["web"], priority: "High" });
+    expect(fakes[ACME]!.writes).toEqual([["createIssue", "PLAT", "Story", "Part", "x", { parent: "PLAT-9", labels: ["web"], priority: "High" }]]);
+  });
+
+  it("has its own fields held to the project's form before anything is sent", async () => {
+    const options = { [ACME]: { issueTypes: [{ id: "10", name: "Story", subtask: false }], fields: [field("summary", { required: true }), field("project", { required: true }), field("customfield_1", { name: "Team", required: true, type: "option", allowed: [{ id: "7", name: "Web" }] })] } };
+    const { issues, fakes } = wire({ options });
+    await expect(issues.create({ ...input, fields: { customfield_1: "Ops" } })).rejects.toMatchObject({ fields: { customfield_1: "Team takes one of: Web" } });
+    await expect(issues.create({ ...input, fields: {} })).rejects.toMatchObject({ fields: { customfield_1: "Team is required" } });
+    await expect(issues.create({ ...input, issueType: "Saga", fields: {} })).rejects.toMatchObject({ fields: { issuetype: "PLAT has no issue type Saga" } });
+    expect(fakes[ACME]!.writes).toEqual([]);
+    await issues.create({ ...input, issueType: "story", fields: { customfield_1: "web" } });
+    expect(fakes[ACME]!.writes).toEqual([["createIssue", "PLAT", "story", "Part", "x", { fields: { customfield_1: { id: "7" } } }]]);
+  });
+
+  it("is linked to the one it came from, as a split where the site has that link", async () => {
+    const { issues, fakes } = wire({ options: { [ACME]: { issues: [{ key: "PLAT-1" }, { key: "PLAT-2" }], linkTypes: [{ id: "1", name: "Relates", inward: "relates to", outward: "relates to" }, { id: "2", name: "Issue split", inward: "split from", outward: "split to" }] } } });
+    expect(await issues.linkSplit(ACME, "PLAT-1", "PLAT-2")).toBe("Issue split");
+    expect(fakes[ACME]!.writes).toEqual([["linkIssues", "Issue split", "PLAT-1", "PLAT-2"]]);
+  });
+
+  it("stays unlinked on a site with no link that says it", async () => {
+    const { issues, fakes } = wire({ options: { [ACME]: { issues: [{ key: "PLAT-1" }, { key: "PLAT-2" }], linkTypes: [] } } });
+    expect(await issues.linkSplit(ACME, "PLAT-1", "PLAT-2")).toBeNull();
     expect(fakes[ACME]!.writes).toEqual([]);
   });
 });

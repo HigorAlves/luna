@@ -72,6 +72,22 @@ describe("TicketEvents", () => {
     expect(noted).toEqual([]);
   });
 
+  it("finds nothing new in an edit the machine made for a person, and still sees what another person changed", async () => {
+    const { events, records, store } = mk();
+    await store.read(t());
+    await events.ownEdit(t({ title: "Refund fails twice", description: "Longer.", assignee: "carla", comments: [c("hi")] }), ["summary", "description"]);
+    expect(await events.handle(t({ title: "Refund fails twice", description: "Longer." }), card("triage"))).toEqual([]);
+    expect(records).toEqual([]);
+    // What the edit did not write is still news: here, the comment that came with it.
+    expect(await events.handle(t({ title: "Refund fails twice", description: "Longer.", comments: [c("hi")] }), card("triage"))).toEqual(["new_comment"]);
+  });
+
+  it("keeps nothing of an own edit on a ticket it never read", async () => {
+    const { events, store } = mk();
+    await events.ownEdit(t({ title: "x" }), ["summary"]);
+    expect(await store.get("PAY-12")).toBeNull();
+  });
+
   it("screens a new comment too, and a held reassignment out of scope drafts no hand-over", async () => {
     const { events, records, ingest, store, screenAndHold } = mk(undefined, { held: true });
     await store.read(t());

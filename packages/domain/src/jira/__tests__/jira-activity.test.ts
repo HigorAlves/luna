@@ -47,6 +47,14 @@ describe("jiraActivityOf: a ticket's jira.* events", () => {
     expect(word("jira.blocked", { wanted: "Done" }).short).toBe("Luna couldn't move it to Done");
   });
 
+  it("words a person's edit with the fields it wrote", () => {
+    expect(say(word("jira.edited", { fields: ["summary", "description", "labels"], by: "person" }))).toEqual([
+      "person", "edited", "You changed the title, description, and labels of PLAT-412", "You changed its title, description, and labels", null, null, null, "plain",
+    ]);
+    expect(word("jira.edited", { fields: ["priority"] }).short).toBe("You changed its priority");
+    expect(word("jira.edited", { fields: ["constructor", 4] }).short).toBe("You changed its text");
+  });
+
   it("words a move that Jira made", () => {
     expect(say(word("jira.moved", { status: "Done" }))).toEqual(["jira", "reached", "PLAT-412 reached Done in Jira", "It reached Done in Jira", "Done", null, null, "plain"]);
   });

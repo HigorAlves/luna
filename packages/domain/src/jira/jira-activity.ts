@@ -27,6 +27,9 @@ const EXCERPT_MAX = 140;
 const HISTORY_MAX = 100;
 const VALUE_MAX = 80;
 
+/** The fields of an edit, as a sentence names them. */
+const EDITED: Record<string, string> = { summary: "title", description: "description", labels: "labels", priority: "priority" };
+
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
 
 /** The first line with words in it, cut to `max`. */
@@ -129,6 +132,11 @@ function wordsOf(f: JiraFact): Words | null {
     }
     case "jira.commented":
       return commentWords(p, K);
+    case "jira.edited": {
+      const fields = Array.isArray(p.fields) ? p.fields.filter((f): f is string => typeof f === "string" && Object.hasOwn(EDITED, f)).map((f) => EDITED[f]!) : [];
+      const what = fields.length > 0 ? new Intl.ListFormat("en").format(fields) : "text";
+      return { by: "person", kind: "edited", text: `You changed the ${what} of ${K}`, short: `You changed its ${what}` };
+    }
     case "jira.linked":
       return p.created === true
         ? { by: "person", kind: "linked", text: `You made ${K} in Jira from ${T}`, short: `You made it in Jira from ${T}` }

@@ -28,7 +28,7 @@ import type { JiraChange } from "@hardness/domain/jira";
 import { TEXT_FILE_LIMIT, textFileRefusal } from "@hardness/domain/shared";
 import { boundFetch } from "@adapters/settings/bound-fetch.ts";
 import { JIRA_MEDIA_HOSTS } from "@adapters/settings/identify.ts";
-import { adfToMarkdown, markdownToAdf } from "./adf.ts";
+import { adfToMarkdown, editFacts, markdownToAdf, withMedia } from "./adf.ts";
 
 export interface JiraRestOptions {
   site: string;
@@ -107,6 +107,8 @@ const Transitions = z.object({
 const Projects = z.object({ values: z.array(z.object({ id: z.string(), key: z.string(), name: z.string().default("") })).default([]), isLast: z.boolean().optional() });
 const IssueTypes = z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean().default(false) })).default([]), total: z.number().optional() });
 const CreateFields = z.object({ fields: z.array(FieldMeta.extend({ fieldId: z.string() })).default([]), total: z.number().optional() });
+const Text = z.object({ fields: Fields.pick({ summary: true, description: true, labels: true, priority: true }) });
+const LinkTypes = z.object({ issueLinkTypes: z.array(z.object({ id: z.string(), name: z.string(), inward: z.string().default(""), outward: z.string().default("") })).default([]) });
 const SiteFields = z.array(z.object({ id: z.string(), name: z.string().default(""), schema: FieldSchema.optional() }));
 const Posted = z.object({ id: z.string() });
 const SearchResults = z.object({ issues: z.array(Issue).default([]), nextPageToken: z.string().optional().nullable() });
@@ -190,10 +192,11 @@ function describe(status: number, body: string): string {
   return `HTTP ${status}`;
 }
 
-/** Field values as Jira takes them: `{ markdown }` becomes a document. */
+/** Field values as Jira takes them: `{ markdown }` becomes a document, with the `media` it keeps. */
 function richFields(fields: Record<string, unknown>): Record<string, unknown> {
-  const rich = (value: unknown): value is { markdown: string } => typeof value === "object" && value !== null && Object.keys(value).length === 1 && typeof (value as { markdown?: unknown }).markdown === "string";
-  return Object.fromEntries(Object.entries(fields).map(([id, value]) => [id, rich(value) ? markdownToAdf(value.markdown) : value]));
+  const rich = (value: unknown): value is { markdown: string; media?: readonly unknown[] } =>
+    typeof value === "object" && value !== null && Object.keys(value).every((key) => key === "markdown" || key === "media") && typeof (value as { markdown?: unknown }).markdown === "string";
+  return Object.fromEntries(Object.entries(fields).map(([id, value]) => [id, rich(value) ? withMedia(markdownToAdf(value.markdown), value.media ?? []) : value]));
 }
 
 /** A Jira document: what a rich-text field holds. */
@@ -393,6 +396,11 @@ export function createJira(options: JiraRestOptions): Jira {
       return toIssue(site, a);
     },
 
+    async text(key) {
+      const { fields: f } = await call("GET", `issue/${encodeURIComponent(key)}`, Text, undefined, { fields: "summary,description,labels,priority" }).catch(notFound(key));
+      return { summary: f.summary ?? "", description: adfToMarkdown(f.description), labels: f.labels ?? [], priority: f.priority?.name ?? null, ...editFacts(f.description) };
+    },
+
     async transitions(key, opts = {}) {
       const a = await call("GET", `issue/${encodeURIComponent(key)}/transitions`, Transitions, undefined, opts.fields ? { expand: "transitions.fields" } : undefined).catch(notFound(key));
       return a.transitions.map(
@@ -414,7 +422,7 @@ export function createJira(options: JiraRestOptions): Jira {
     },
 
     async editFields(key, fields) {
-      await call("PUT", `issue/${encodeURIComponent(key)}`, null, { fields }).catch(notFound(key));
+      await call("PUT", `issue/${encodeURIComponent(key)}`, null, { fields: richFields(fields) }).catch(notFound(key));
     },
 
     async search(jql, opts = {}) {
@@ -431,11 +439,29 @@ export function createJira(options: JiraRestOptions): Jira {
       return (await call("POST", "search/approximate-count", Count, { jql })).count;
     },
 
-    async createIssue(project, issueType, summary, descriptionMarkdown) {
+    async createIssue(project, issueType, summary, descriptionMarkdown, more = {}) {
       const a = await call("POST", "issue", Created, {
-        fields: { project: { key: project }, issuetype: { name: issueType }, summary, description: markdownToAdf(descriptionMarkdown) },
+        fields: {
+          ...richFields(more.fields ?? {}),
+          project: { key: project },
+          issuetype: { name: issueType },
+          summary,
+          description: markdownToAdf(descriptionMarkdown),
+          ...(more.parent ? { parent: { key: more.parent } } : {}),
+          ...(more.labels ? { labels: more.labels } : {}),
+          ...(more.priority ? { priority: { name: more.priority } } : {}),
+        },
       });
       return { key: a.key, url: issueUrl(site, a.key) };
+    },
+
+    async linkTypes() {
+      return (await call("GET", "issueLinkType", LinkTypes)).issueLinkTypes;
+    },
+
+    async linkIssues(type, from, to) {
+      // Jira reads the inward issue as the one the link starts from.
+      await call("POST", "issueLink", null, { type: { name: type }, inwardIssue: { key: from }, outwardIssue: { key: to } });
     },
 
     async projects() {
