@@ -111,6 +111,7 @@ const CardFieldsShape = {
   audience: z.array(source).optional(),
   splitInto: z.array(z.string()).optional(),
   splitPart: z.object({ n: z.number().int(), of: z.number().int() }).optional(),
+  splitBranch: z.string().optional(),
   dependsOn: z.array(z.string()).optional(),
   startWhenReady: z.boolean().optional(),
   riskFloor: z.enum(["low", "medium", "high"]).optional(),

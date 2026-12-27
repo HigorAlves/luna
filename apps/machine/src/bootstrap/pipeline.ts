@@ -107,7 +107,8 @@ export async function buildPipeline(m: Machine): Promise<Pick<Machine, "serializ
     return (await Promise.all(paths.map(async (path) => ({ path, repo: await repoAddressOf(path).catch(() => null) })))).flatMap(({ path, repo }) => (repo ? [{ path, repo }] : []));
   };
 
-  const projectDirectory = new ProjectDirectory(new Planner(stores.planner));
+  const planner = new Planner(stores.planner);
+  const projectDirectory = new ProjectDirectory(planner);
   /** Whether the project of a checkout is on; a checkout with no known repository is. */
   const repoActive = async (repoPath: string | null): Promise<boolean> => {
     const repo = repoPath ? await repoAddressOf(repoPath).catch(() => null) : null;
@@ -152,7 +153,11 @@ export async function buildPipeline(m: Machine): Promise<Pick<Machine, "serializ
     // The screen reads the text of a session ticket and of a tracker source that a client sent. The screen is built later, in `tickets.ts`, so it is read at call time.
     screenText: ({ key, title, description }) => m.ticketScreen.screen(ticketOfText({ key, title, description }), null),
     proposer: factProposer,
-    // A card that came from a ticket is split into child tickets, created only after a person approves the split gate (never by a clock or a retry).
+    comment: async (taskId, text, once) => {
+      const body = { body: text, author: "machine", name: "Luna", kind: "status" };
+      await planner.comment(taskId, body, { key: once, sent: body });
+    },
+    // A card that came from a GitHub issue is split into child issues, created only after a person approves the split gate (never by a clock or a retry).
     splitTickets: {
       knows: (task) => m.ticketMachine.ticketOfCard(task),
       create: (task, children, gateId, floor) => m.ticketMachine.ticketOfCard(task).then(async (origin) => {

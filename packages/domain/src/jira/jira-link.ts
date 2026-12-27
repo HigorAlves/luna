@@ -2,6 +2,7 @@
 import type { JiraLink, TaskSource } from "@hardness/contracts";
 
 import { findJiraAddress, issueUrlOf, siteName, siteOfLink, withoutIssueAddresses } from "@domain/shared/jira-site.ts";
+import { commitTypeOf } from "@domain/shared/commit-type.ts";
 import { DEFAULT_JIRA_BRANCH } from "@domain/projects/policy.ts";
 
 /** A bare link: the key, the url and the site it is on, nothing JiraWatch has filled in yet; `linkedAt` when the link was made by hand (null: with the ticket). */
@@ -72,6 +73,17 @@ export const PROTECTED_BRANCHES: ReadonlySet<string> = new Set(["main", "master"
 export function branchPatternProblem(pattern: string): string | null {
   if (!pattern.includes("{key}") && !pattern.includes("{id}")) return `"${pattern}" must contain {key} or {id}, so every task gets its own branch`;
   return null;
+}
+
+/** The branch the parts of a split are named from: `<type>/<key>` by the kind of the work (`feat/DISC-290`), or the repository's own `jira.branch`
+ *  when it has one. A part that is split again names its parts from its own branch. Null for a card with no Jira ticket. */
+export function splitBranchOf(origin: Parameters<typeof jiraBranch>[0] & { record?: { kind?: string | null } | null; card?: { splitBranch?: string; splitPart?: { n: number } } | null }, pattern: string = DEFAULT_JIRA_BRANCH): string | null {
+  return partBranchOf(origin) ?? jiraBranch(origin, pattern === DEFAULT_JIRA_BRANCH ? `${commitTypeOf(origin.record?.kind)}/{key}` : pattern);
+}
+
+/** The branch of one part of a split with a Jira ticket: the split's own branch and the part's number. Null for any other card. */
+export function partBranchOf(row: { card?: { splitBranch?: string; splitPart?: { n: number } } | null }): string | null {
+  return row.card?.splitBranch && row.card.splitPart ? `${row.card.splitBranch}-part-${row.card.splitPart.n}` : null;
 }
 
 /** The branch for a linked task from the repo's pattern: `{type}`, `{key}`, `{slug}`, `{route}`, `{id}`. */

@@ -172,6 +172,7 @@ describe("a PR of one part of a ticket across repositories", () => {
     const body = buildPr({ task, plan: null, repoSlug: "acme/app", extra: { parts } }).body;
     expect(body).toContain("## Notes\n- Part 2 of 2 of ORCH-12. The other parts: acme/backend https://github.com/acme/backend/pull/7.");
     expect(buildPr({ task, plan: null, repoSlug: "acme/app", extra: { parts: { ...parts, ticket: null, others: [] } } }).body).toContain("- Part 2 of 2. The other parts have no PR yet.");
+    expect(buildPr({ task, plan: null, repoSlug: "acme/app", extra: { parts: { ...parts, others: [{ repo: null, pr: "https://github.com/acme/app/pull/7" }] } } }).body).toContain("The other parts: https://github.com/acme/app/pull/7.");
   });
 });
 

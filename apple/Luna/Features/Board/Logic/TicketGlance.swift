@@ -283,6 +283,10 @@ struct TicketGlance: Equatable, Sendable {
             if ticket.card.archiveReason == "cancelled" {
                 card.eyebrow = "Cancelled"
                 card.headline = "Moved to Done before it started"
+            } else if ticket.card.archiveReason == "split" {
+                let parts = ticket.card.splitInto.count
+                card.eyebrow = "Split"
+                card.headline = parts > 0 ? "Split into \(parts) tickets" : "Split into smaller tickets"
             } else {
                 card.eyebrow = "Archived"
                 card.headline = ticket.card.mergedInto.map { "Duplicate of " + (tickets[$0]?.identifier ?? String($0.prefix(8))) }
@@ -309,7 +313,7 @@ struct TicketGlance: Equatable, Sendable {
         func ago(_ date: Date?) -> String? { date.map { TaskTimes.span(Int(max(0, now.timeIntervalSince($0)) * 1000)) + " ago" } }
         let passes = stages.first { $0.state == .now }?.passes ?? 0
         let back = passes > 1 ? (passes == 2 ? "went back once" : "went back \(passes - 1) times") : nil
-        if ticket.isEnded { return ago(card.since ?? ticket.updatedAt.flatMap(TaskTimes.date)).map { "Done · \(ticket.card.archiveReason == nil ? card.eyebrow.lowercased() : "archived") \($0)" } }
+        if ticket.isEnded { return ago(card.since ?? ticket.updatedAt.flatMap(TaskTimes.date)).map { "Done · \(["split", nil].contains(ticket.card.archiveReason) ? card.eyebrow.lowercased() : "archived") \($0)" } }
         if ticket.isStopped { return [stage, back, ago(card.since).map { "stopped \($0)" }].compactMap { $0 }.joined(separator: " · ") }
         if ticket.waitingOnYou {
             let since = ticket.card.clocks?.gate?.since.flatMap { TaskTimes.hour($0) }.map { " since \($0)" } ?? ""

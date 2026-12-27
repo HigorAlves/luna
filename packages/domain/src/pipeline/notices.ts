@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 
 import { carriesSecret, postable } from "@domain/shared/postable.ts";
+import { safe } from "@domain/shared/sanitize/safe.ts";
 
 /** What a card is told when it is archived: a clock's reasons say who did not answer. */
 export function archivedNotice(reason: unknown): string {
@@ -10,6 +11,12 @@ export function archivedNotice(reason: unknown): string {
   if (reason === "cancelled") return "Cancelled before it started.";
   if (reason === "no_answer") return "Archived: nobody answered the questions in time.";
   return `Archived: ${String(reason ?? "no reason given")}.`;
+}
+
+/** What a split card says on its own page: the tickets it became, in order, what each waits for, and the Jira ticket they all carry. A title is a model's: flattened and capped. */
+export function splitNotice(parts: ReadonlyArray<{ title: string; dependsOn: readonly number[]; key?: string }>, ticket: string | null): string {
+  const list = parts.map((p, i) => `${i + 1}. ${p.key ? `${p.key} ` : ""}${safe(p.title).slice(0, 200)}${p.dependsOn.length > 0 ? ` (after part ${p.dependsOn.join(", ")})` : ""}`);
+  return `Split into ${parts.length} tickets. Each one has its own pull request${ticket ? ` and carries ${ticket}` : ""}.\n\n${list.join("\n")}`;
 }
 
 /** The questions at `awaiting_answers` as one comment: flattened, each capped, with the suggested answer. `secret` is read from the raw text,

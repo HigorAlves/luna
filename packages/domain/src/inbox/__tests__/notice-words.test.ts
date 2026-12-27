@@ -8,7 +8,7 @@ type TaskPart = NonNullable<NoticeSubject["task"]>;
 type PrPart = NonNullable<NoticeSubject["pr"]>;
 
 const task = (state: TaskState, over: Partial<TaskPart> = {}): TaskPart => ({
-  id: "a", title: "Export the report", identifier: "ZED-41", state, resumeTo: null, reason: null, lastRun: null, jira: null, failedCheck: null, ...over,
+  id: "a", title: "Export the report", identifier: "ZED-41", state, resumeTo: null, reason: null, lastRun: null, jira: null, failedCheck: null, archiveReason: null, ...over,
 });
 const pr = (split: PrSplit, over: Partial<PrPart> = {}): PrPart => ({
   repo: "acme/widgets", number: 212, title: "Add the export", split, author: "kim", reviewRequestedBy: null, checks: { state: "none", passed: 0, total: 0, failed: [], all: [] }, ...over,
@@ -106,6 +106,8 @@ describe("jira_moved, shipped and closed", () => {
   it("closed and archived", () => {
     expect(of("closed", task("closed"))).toEqual({ title: "ZED-41 closed", key: "ZED-41", line: "Export the report", tone: "plain", actor: null });
     expect(of("closed", task("archived"))?.title).toBe("ZED-41 was archived");
+    expect(of("closed", task("archived", { archiveReason: "split", splitInto: ["a", "b", "c"] }))?.title).toBe("ZED-41 was split into 3 tickets");
+    expect(of("closed", task("archived", { archiveReason: "split" }))?.title).toBe("ZED-41 was split into smaller tickets");
   });
 });
 

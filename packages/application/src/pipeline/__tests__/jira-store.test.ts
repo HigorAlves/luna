@@ -39,6 +39,24 @@ describe("findByJiraKey", () => {
   });
 });
 
+describe("findByJiraKey for an issue that several tickets carry", () => {
+  const link = bareLink("PLAT-1", `https://${ACME}/browse/PLAT-1`);
+  it("answers the first part still open, so a split issue is never taken in a second time", async () => {
+    const pipeline = pipelineOn([ACME]);
+    const origin = await pipeline.createTask({ title: "whole", jira: link });
+    const parts = [];
+    for (const n of [1, 2, 3]) parts.push(await pipeline.createTask({ title: `part ${n}`, jira: link, stack: { splitFrom: origin.id, splitPart: { n, of: 3 } } } as never));
+    const end = (id: string, state: string) => db.query("update tasks set state = $2 where id = $1", [id, state]);
+    await end(origin.id, "archived");
+    expect((await pipeline.findByJiraKey("PLAT-1", ACME))?.id).toBe(parts[0]!.id);
+    await end(parts[0]!.id, "closed");
+    await end(parts[2]!.id, "closed");
+    expect((await pipeline.findByJiraKey("PLAT-1", ACME))?.id).toBe(parts[1]!.id);
+    await end(parts[1]!.id, "closed");
+    expect((await pipeline.findByJiraKey("PLAT-1", ACME))?.id).toBe(origin.id);
+  });
+});
+
 describe("a new ticket's link", () => {
   it("is a bare key's only with one site, and a full address's own site with several", async () => {
     expect((await pipelineOn([ACME]).createTask({ title: "PLAT-3 x" })).jira).toMatchObject({ key: "PLAT-3", site: ACME });

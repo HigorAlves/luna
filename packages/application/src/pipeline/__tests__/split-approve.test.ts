@@ -7,9 +7,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { Pipeline, SplitNotValidError } from "../pipeline.ts";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import { StubStages } from "../stages/stubs.ts";
-import { previewOn } from "@hardness/testing/policies";
+import { PREVIEW_ON, previewOn } from "@hardness/testing/policies";
 import { freshTestDatabase } from "@hardness/testing/database";
 import { cardOf, trustOf } from "@hardness/domain/shared";
+import type { JiraLink } from "@hardness/contracts";
 
 let db: DataSource;
 const stubs = new StubStages();
@@ -35,6 +36,7 @@ beforeEach(async () => {
   pipeline = make();
 });
 
+const PLAT_9: JiraLink = { key: "PLAT-9", url: "https://acme.atlassian.net/browse/PLAT-9", issueType: "Story", status: "To Do", priority: null, dueAt: null, syncedAt: null, blocked: null };
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
 const part = (n: number, over: Record<string, unknown> = {}) => ({ title: `Part ${n}`, goal: words(25), acceptance_criteria: [`works ${n}`], covers: [`C${n}`], files_hint: [`src/part${n}.ts`], est_loc: 400, depends_on: [] as number[], order: n, ...over });
 const gate = (children: unknown[], via: "cards" | "tickets" = "cards", extra: Record<string, unknown> = {}): StageResult => ({
@@ -70,7 +72,7 @@ describe("approving a split", () => {
     expect((await pipeline.approvals(id))[0]).toMatchObject({ decision: "approved" });
   });
 
-  it("gives a child the origin's repository and engines, its own criteria and stack, and nothing else of the origin", async () => {
+  it("gives a child the origin's repository, engines and Jira ticket, its own criteria and stack, and nothing else of the origin", async () => {
     stubs.plan("test_design", gate([part(1), part(2, { depends_on: [1] })]));
     const p = make({ jiraSite: "https://acme.atlassian.net" });
     pipeline = p;
@@ -81,7 +83,7 @@ describe("approving a split", () => {
     const [first, second] = await children(id);
     const a = await p.get(first!);
     const b = await p.get(second!);
-    expect(a).toMatchObject({ title: "Part 1", repoPath: "/r/app", stages: { plan: "claude:opus" }, criteria: ["works 1"], source: null, jira: null, record: null, evidence: null, classification: null });
+    expect(a).toMatchObject({ title: "Part 1", repoPath: "/r/app", stages: { plan: "claude:opus" }, criteria: ["works 1"], source: null, jira: { key: "PLAT-9" }, record: null, evidence: null, classification: null });
     expect(a.description).toContain(`Part 1 of 2 of card ${id.slice(0, 8)}.`);
     expect(a.description).toContain("src/part1.ts");
     const ca = cardOf(a);
@@ -247,7 +249,7 @@ describe("approving a split", () => {
     await pipeline.shutdown();
     await db.query("truncate tasks cascade");
     const create = vi.fn();
-    pipeline = make({ splitTickets: { knows: async () => ({ tool: "jira", key: "PLAT-1" }), create } });
+    pipeline = make({ splitTickets: { knows: async () => ({ tool: "github", key: "o/a#1" }), create } });
     stubs.plan("test_design", gate([part(1), part(2)], "cards"));
     const again = await origin();
     await expect(approve(pipeline, again)).rejects.toMatchObject({ name: "SplitChangedError" });
@@ -255,8 +257,8 @@ describe("approving a split", () => {
   });
 
   it("with the gate opened for tickets, creates the tickets through the port in place of cards and archives the origin", async () => {
-    const create = vi.fn(async () => ({ keys: ["PLAT-2", "PLAT-3"] }));
-    pipeline = make({ splitTickets: { knows: async () => ({ tool: "jira", key: "PLAT-1" }), create } });
+    const create = vi.fn(async () => ({ keys: ["o/a#2", "o/a#3"] }));
+    pipeline = make({ splitTickets: { knows: async () => ({ tool: "github", key: "o/a#1" }), create } });
     stubs.plan("test_design", gate([part(1), part(2)], "tickets"));
     const id = await origin();
     const done = await approve(pipeline, id);
@@ -268,10 +270,14 @@ describe("approving a split", () => {
     expect((await pipeline.events(id)).find((e) => e.kind === "card.split")?.payload).toEqual({ children: 2, via: "tickets" });
   });
 
-  it("opens the gate with the way it would split now: tickets when the card's source is a ticket the port knows, cards otherwise", async () => {
-    pipeline = make({ splitTickets: { knows: async () => ({ tool: "jira", key: "PLAT-1" }), create: async () => ({ keys: [] }) } });
+  it("opens the gate with the way it would split now: tickets when the card's source is a GitHub issue the port knows, cards otherwise", async () => {
+    const knows = (tool: string) => ({ splitTickets: { knows: async () => ({ tool, key: "k" }), create: async () => ({ keys: [] }) } });
+    pipeline = make(knows("github"));
     expect(await pipeline.splitVia(await pipeline.createTask({ title: "t" }))).toBe("tickets");
     expect(await make().splitVia(await pipeline.createTask({ title: "t" }))).toBe("cards");
+    // The parts of a Jira ticket share its issue: none is made for them, wherever the card came from.
+    expect(await make(knows("jira")).splitVia(await pipeline.createTask({ title: "t" }))).toBe("cards");
+    expect(await pipeline.splitVia(await pipeline.createTask({ title: "t", jira: PLAT_9 }))).toBe("cards");
   });
 
   it("does not let wave 14's duplicate check merge two parts of one split", async () => {
@@ -283,6 +289,76 @@ describe("approving a split", () => {
     await approve(pipeline, id);
     expect(decide).not.toHaveBeenCalled();
     for (const kid of await children(id)) expect((await pipeline.get(kid)).state).not.toBe("archived");
+  });
+});
+
+describe("splitting a card with a Jira ticket", () => {
+  it("links every part to the origin's issue as it is now, without the mark of a move Jira refused", async () => {
+    stubs.plan("test_design", gate([part(1), part(2, { depends_on: [1] })]));
+    const blocked = { wanted: "Done", current: "To Do", why: "no transition", at: "2026-12-01T00:00:00Z" };
+    const id = await origin(pipeline, { jira: { ...PLAT_9, blocked, linkedAt: "2026-12-01T00:00:00Z" } });
+    await approve(pipeline, id);
+    const kids = await children(id);
+    expect(kids).toHaveLength(2);
+    for (const kid of kids) expect((await pipeline.get(kid)).jira).toMatchObject({ key: "PLAT-9", url: PLAT_9.url, status: "To Do", blocked: null, linkedAt: null });
+  });
+
+  it("links the parts of a card that came from Jira and was never refreshed", async () => {
+    stubs.plan("test_design", gate([part(1), part(2)]));
+    const id = await origin(pipeline, { source: { kind: "jira", key: "PLAT-7", url: "https://acme.atlassian.net/browse/PLAT-7", issueType: "Story" } });
+    await approve(pipeline, id);
+    for (const kid of await children(id)) expect((await pipeline.get(kid)).jira).toMatchObject({ key: "PLAT-7" });
+  });
+
+  it("names each part's branch from the ticket, by the origin's kind", async () => {
+    const { workspaceFor } = await import("@hardness/testing/adapters/git");
+    for (const [kind, type] of [["feature", "feat"], ["bug", "fix"]] as const) {
+      await db.query("truncate tasks cascade");
+      stubs.plan("test_design", gate([part(1), part(2, { depends_on: [1] })]));
+      const id = await origin(pipeline, { jira: PLAT_9 });
+      await db.query("update tasks set record = coalesce(record, '{}'::jsonb) || jsonb_build_object('kind', $2::text) where id = $1", [id, kind]);
+      await approve(pipeline, id);
+      const branches = (await Promise.all((await children(id)).map((k: string) => pipeline.get(k)))).map((t) => workspaceFor(t, "/r/app", "/w").branch);
+      expect(branches).toEqual([`${type}/PLAT-9-part-1`, `${type}/PLAT-9-part-2`]);
+    }
+  });
+
+  it("keeps the repository's own branch pattern when it has one", async () => {
+    const { workspaceFor } = await import("@hardness/testing/adapters/git");
+    const jira = { project: "PLAT", intake: null, on: {}, comments: "none", fields: {}, branch: "team/{key}" } as const;
+    pipeline = make({ policies: { for: async () => ({ ...PREVIEW_ON, jira }) } });
+    stubs.plan("test_design", gate([part(1), part(2)]));
+    const id = await origin(pipeline, { jira: PLAT_9 });
+    await approve(pipeline, id);
+    expect(workspaceFor(await pipeline.get((await children(id))[0]!), "/r/app", "/w").branch).toBe("team/PLAT-9-part-1");
+  });
+});
+
+describe("what the split ticket says", () => {
+  it("has one comment that lists its parts, what each waits for and the Jira ticket they share", async () => {
+    const said: Array<[string, string, string]> = [];
+    pipeline = make({ comment: async (id: string, text: string, once: string) => void said.push([id, text, once]) });
+    stubs.plan("test_design", gate([part(1), part(2, { depends_on: [1] })]));
+    const id = await origin(pipeline, { jira: PLAT_9 });
+    await approve(pipeline, id);
+    expect(said).toEqual([[id, "Split into 2 tickets. Each one has its own pull request and carries PLAT-9.\n\n1. Part 1\n2. Part 2 (after part 1)", expect.stringMatching(/^split:/)]]);
+  });
+
+  it("names the issues when the parts were made as issues", async () => {
+    const said: string[] = [];
+    pipeline = make({ splitTickets: { knows: async () => ({ tool: "github", key: "o/a#1" }), create: async () => ({ keys: ["o/a#2", "o/a#3"] }) }, comment: async (_: string, text: string) => void said.push(text) });
+    stubs.plan("test_design", gate([part(1), part(2)], "tickets"));
+    await approve(pipeline, await origin());
+    expect(said).toEqual(["Split into 2 tickets. Each one has its own pull request.\n\n1. o/a#2 Part 1\n2. o/a#3 Part 2"]);
+  });
+
+  it("is split all the same when the comment cannot be written", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    pipeline = make({ comment: async () => Promise.reject(new Error("the database blinked")) });
+    stubs.plan("test_design", gate([part(1), part(2)]));
+    expect(await approve(pipeline, await origin())).toMatchObject({ archiveReason: "split" });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 
@@ -440,8 +516,8 @@ describe("a part that depends on a part in another repository", () => {
   });
 });
 
-describe("the parts of a ticket across repositories, for a part's PR", () => {
-  it("are its position, the origin's Jira key and the other parts' open PRs; a split inside one repository has none", async () => {
+describe("the parts of a ticket, for a part's PR", () => {
+  it("are its position, the origin's Jira key and the other parts' open PRs, with their repositories when these differ", async () => {
     const { PgTaskStore } = await import("@hardness/testing/adapters/persistence");
     const store = new PgTaskStore(db);
     const g = gate([part(1, { repo: "acme/backend" }), part(2, { depends_on: [1], repo: "acme/app" })]);
@@ -458,12 +534,14 @@ describe("the parts of a ticket across repositories, for a part's PR", () => {
     expect(await p.partsOf(app!)).toEqual({ n: 2, of: 2, ticket: "ORCH-12", others: [{ repo: "/r/backend", pr: "https://github.com/acme/backend/pull/4" }] });
   });
 
-  it("are none for a card that is no part, or a part of a split inside one repository", async () => {
+  it("name no repository for a split inside one, and are none for a card that is no part", async () => {
+    const { PgTaskStore } = await import("@hardness/testing/adapters/persistence");
     stubs.plan("test_design", gate([part(1), part(2, { depends_on: [1] })]));
-    const id = await origin();
+    const id = await origin(pipeline, { jira: PLAT_9 });
     await approve(pipeline, id);
-    const [first] = await children(id);
-    expect(await pipeline.partsOf(first!)).toBeUndefined();
+    const [first, second] = await children(id);
+    await new PgTaskStore(db).recordEvent({ taskId: first!, kind: "stage.pr.opened", payload: { url: "https://github.com/acme/app/pull/4", number: 4 }, stageRunId: null });
+    expect(await pipeline.partsOf(second!)).toEqual({ n: 2, of: 2, ticket: "PLAT-9", others: [{ repo: null, pr: "https://github.com/acme/app/pull/4" }] });
     expect(await pipeline.partsOf(id)).toBeUndefined();
   });
 });

@@ -209,6 +209,26 @@ describe("how the card came into each stage", () => {
   });
 });
 
+describe("a ticket that was split", () => {
+  const split = (payload: Record<string, unknown>) => {
+    const w = world();
+    w.events = [event(t(0), "task.created", { title: "x" }), event(t(10), "card.split", payload), move(t(10), "awaiting_approval", "archived", "archive", { archiveReason: "split", reason: "split" })];
+    w.approvals = [];
+    w.runs = [];
+    w.comments = [];
+    w.task = { ...w.task, state: "archived", stateSince: t(10) };
+    return journeyOf(w).stages.flatMap((s) => s.entries.map((e) => e.text));
+  };
+  it("says so once, with how many tickets it became, and never only Archived", () => {
+    const texts = split({ children: 3, via: "cards" });
+    expect(texts.filter((x) => /split/i.test(x))).toEqual(["Split into 3 tickets"]);
+    expect(texts.some((x) => /archived/i.test(x))).toBe(false);
+  });
+  it("says Split when nothing recorded how many", () => {
+    expect(split({}).filter((x) => /split/i.test(x))).toEqual(["Split into smaller tickets"]);
+  });
+});
+
 describe("how a card was archived", () => {
   const draft = (): World => {
     const w = world();

@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } f
 
 import { basename, dirname, join, resolve, sep } from "node:path";
 
-import { branchLinkOf, jiraBranch, slug } from "@hardness/domain/jira";
+import { branchLinkOf, jiraBranch, partBranchOf, slug } from "@hardness/domain/jira";
 import { DEFAULT_JIRA_BRANCH } from "@hardness/domain/projects";
 import { rustTestRegions } from "@hardness/domain/verify";
 import { addedLinesOf, formattingOnly, removedLinesOf } from "@hardness/domain/build";
@@ -23,13 +23,13 @@ export { slug };
  *  `bug/PLAT-123`); every other task `task/<id8>-<slug>`. The checkout folder is the branch
  *  with `/` as `-`, so `bug/PLAT-123` lives in `<repo>/bug-PLAT-123`. */
 export function workspaceFor(
-  task: { id: string; title: string; route?: string; jira?: import("@hardness/contracts").JiraLink | null; source?: import("@hardness/contracts").TaskSource | null; card?: { splitFrom?: string; splitPart?: { n: number } } | null },
+  task: { id: string; title: string; route?: string; jira?: import("@hardness/contracts").JiraLink | null; source?: import("@hardness/contracts").TaskSource | null; card?: { splitFrom?: string; splitPart?: { n: number }; splitBranch?: string } | null },
   repoPath: string,
   worktreesDir: string,
   jiraPattern?: string,
 ): Workspace {
-  // A part of a split: the branch is built from ids alone, never a word of the title a model wrote.
-  const part = task.card?.splitFrom && task.card.splitPart ? `task/${task.id.slice(0, 8)}-part-${task.card.splitPart.n}-of-${task.card.splitFrom.slice(0, 8)}` : null;
+  // A part of a split: the branch is built from the ticket's key, or from ids alone, never a word of the title a model wrote.
+  const part = partBranchOf(task) ?? (task.card?.splitFrom && task.card.splitPart ? `task/${task.id.slice(0, 8)}-part-${task.card.splitPart.n}-of-${task.card.splitFrom.slice(0, 8)}` : null);
   if (part) return { branch: part, path: join(worktreesDir, basename(repoPath), part.replaceAll("/", "-")) };
   const linked = jiraBranch({ id: task.id, title: task.title, route: task.route ?? "feature", jira: task.jira ?? null, source: task.source ?? null }, jiraPattern);
   const branch = linked ?? `task/${task.id.slice(0, 8)}-${slug(task.title)}`;
@@ -44,6 +44,11 @@ export function workspaceFor(
  */
 export async function ownedWorkspace(task: Parameters<typeof workspaceFor>[0], repoPath: string, worktreesDir: string, jiraPattern: string = DEFAULT_JIRA_BRANCH): Promise<Workspace> {
   const plain = workspaceFor(task, repoPath, worktreesDir, jiraPattern);
+  if (partBranchOf(task)) {
+    if (!(await branchExists(repoPath, plain.branch))) return plain;
+    const id = task.id.slice(0, 8);
+    return { branch: `${plain.branch}-${id}`, path: `${plain.path}-${id}` };
+  }
   const linked = branchLinkOf({ jira: task.jira ?? null, source: task.source ?? null }) !== null;
   if (!linked || jiraPattern.includes("{id}") || jiraPattern.includes("{slug}")) return plain;
   if (!(await branchExists(repoPath, plain.branch))) return plain;

@@ -61,6 +61,15 @@ describe("delivering", () => {
     expect(again.commentOnIssue).not.toHaveBeenCalled();
   });
 
+  it("names the other parts in the same repository in the PR's body alone, and comments on none of their PRs", async () => {
+    const parts = { n: 2, of: 2, ticket: "DISC-290", others: [{ repo: null, pr: "https://github.com/acme/widgets/pull/4" }] };
+    const github = fakeGitHub({ findPr: async () => null, openPr: async () => ({ url: "https://github.com/acme/widgets/pull/7", number: 7, isDraft: true }) });
+    const { run, context } = setup(github);
+    await run({ ...context, prFacts: { findings: [], outOfMap: [], tests: new Map(), parts } } as StageContext);
+    expect(github.openPr).toHaveBeenCalledWith("acme/widgets", expect.objectContaining({ body: expect.stringContaining("Part 2 of 2 of DISC-290. The other parts: https://github.com/acme/widgets/pull/4.") }));
+    expect(github.commentOnIssue).not.toHaveBeenCalled();
+  });
+
   it("pushes with git, then opens a draft PR through GitHub, logging pr.opened", async () => {
     const github = fakeGitHub({
       findPr: async () => null,

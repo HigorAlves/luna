@@ -639,7 +639,7 @@ describe("POST /inbox/{key}/act", () => {
 });
 
 describe("notices in words", () => {
-  const subject = (title: string): NoticeSubject => ({ task: { id: TASK, title, identifier: "LUNA-41", state: "awaiting_approval", resumeTo: null, reason: null, lastRun: null, jira: null, failedCheck: null }, pr: null });
+  const subject = (title: string): NoticeSubject => ({ task: { id: TASK, title, identifier: "LUNA-41", state: "awaiting_approval", resumeTo: null, reason: null, lastRun: null, jira: null, failedCheck: null, archiveReason: null }, pr: null });
 
   async function made(options: WorldOptions) {
     const w = world(options);

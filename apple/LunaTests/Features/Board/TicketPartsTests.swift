@@ -57,6 +57,11 @@ import Testing
         #expect(TicketParts.rows(TicketJSON.ticket(), tickets: [:], prs: [:]).isEmpty)
     }
 
+    @Test func saysAPartThatWasSplitAgainIsSplit() {
+        #expect(TicketParts.stateWord(Self.parentTicket([Self.app])) == "Split")
+        #expect(TicketParts.stateWord(TicketJSON.ticket(["state": "archived", "column": "Done", "archiveReason": "rejected"])) == "Archived")
+    }
+
     @Test func namesARepositoryByItsLastPart() {
         #expect(TicketParts.repoName("github.com/orchid/app") == "app")
         #expect(TicketParts.repoName("orchid/backend") == "backend")

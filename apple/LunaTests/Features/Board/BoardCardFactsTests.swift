@@ -22,6 +22,12 @@ struct BoardCardFactsTests {
         #expect(facts.engines == ["Claude Code"])
     }
 
+    @Test func anEndedCardSaysWhenItWasCancelledOrSplit() {
+        func word(_ reason: WireValue) -> String? { MachineBoardMap.facts(TicketJSON.ticket(["state": "archived", "column": "Done", "archiveReason": reason])).endedWord }
+        #expect(word("cancelled") == "Cancelled" && word("split") == "Split")
+        #expect(word("rejected") == nil && word(.null) == nil)
+    }
+
     @Test func aTicketWithoutThemSaysNone() {
         let facts = MachineBoardMap.facts(TicketJSON.ticket())
         #expect(facts.workedMs == nil && facts.diff == nil && facts.tests == nil && facts.retries == nil)

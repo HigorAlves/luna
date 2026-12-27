@@ -129,6 +129,16 @@ describe("the issue list", () => {
     await expect(issues.list({ view: "mine", cursor: "not a cursor" })).rejects.toThrow(/cursor/);
   });
 
+  it("names the first part still open for an issue that was split, not the last one made", async () => {
+    const { issues, rows } = wire();
+    const jira = { key: "PLAT-1", url: `https://${ACME}/browse/PLAT-1`, site: ACME } as JiraLink;
+    const part = (n: number, state: TaskState) => rows.set(`p${n}`, { id: `p${n}`, state, source: null, jira, card: { splitFrom: "o", splitPart: { n, of: 3 } } } as unknown as TaskRow);
+    part(1, "closed");
+    part(2, "implementing");
+    part(3, "draft");
+    expect((await issues.list({ view: "mine" })).issues.find((i) => i.id === `${ACME}/PLAT-1`)?.taskId).toBe("p2");
+  });
+
   it("says which open ticket holds an issue, on its site alone, and what can be done with it", async () => {
     const { issues, rows } = wire();
     rows.set("t", { id: "t", state: "implementing", source: null, jira: { key: "PLAT-1", url: `https://${BETA}/browse/PLAT-1` } } as unknown as TaskRow);

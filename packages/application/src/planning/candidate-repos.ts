@@ -1,5 +1,6 @@
 // The repositories a ticket may change: every repository whose settings name the Jira project of the ticket's issue. A ticket
-// whose project has one repository has no candidates: it is planned in its own repository, as before.
+// whose project has one repository has no candidates: it is planned in its own repository, as before. Nor has a part of a split,
+// which carries its origin's issue: the split put it in its repository.
 import type { JiraLink } from "@hardness/contracts";
 
 import { siteOfLink } from "@hardness/domain/shared";
@@ -28,10 +29,10 @@ export interface CandidateRepoDeps {
 
 const slugOf = (repo: string): string => repo.split("/").slice(-2).join("/");
 
-export function candidateRepos(deps: CandidateRepoDeps): (task: { jira: JiraLink | null }) => Promise<CandidateRepo[]> {
+export function candidateRepos(deps: CandidateRepoDeps): (task: { jira: JiraLink | null; card?: { splitFrom?: string } | null }) => Promise<CandidateRepo[]> {
   return async (task) => {
     const site = task.jira ? siteOfLink(task.jira) : null;
-    if (!task.jira || !site) return [];
+    if (!task.jira || !site || task.card?.splitFrom) return [];
     const project = task.jira.key.split("-")[0]!;
     const repos = await deps.reposOf(site, project);
     if (repos.length < 2) return [];

@@ -4,7 +4,7 @@ import { shortRepo } from "./inbox.ts";
 
 /** What a notice is about, as the machine holds it now. */
 export interface NoticeSubject {
-  task: Pick<Task, "id" | "title" | "identifier" | "state" | "resumeTo" | "reason" | "lastRun" | "jira" | "failedCheck"> | null;
+  task: Pick<Task, "id" | "title" | "identifier" | "state" | "resumeTo" | "reason" | "lastRun" | "jira" | "failedCheck" | "archiveReason" | "splitInto"> | null;
   pr: Pick<PullRequest, "repo" | "number" | "title" | "split" | "author" | "reviewRequestedBy" | "checks"> | null;
 }
 
@@ -71,6 +71,7 @@ function taskWords(kind: Exclude<NoticeKind, "pr">, t: NonNullable<NoticeSubject
     case "shipped":
       return words(`${key} reached Ship`, "good", t.title);
     case "closed":
+      if (t.archiveReason === "split") return words(`${key} was split into ${t.splitInto?.length ? `${t.splitInto.length} tickets` : "smaller tickets"}`, "plain", t.title);
       return words(t.state === "archived" ? `${key} was archived` : `${key} closed`, "plain", t.title);
   }
 }

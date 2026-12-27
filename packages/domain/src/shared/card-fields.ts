@@ -4,6 +4,7 @@ import { type Bands, SCORING_DEFAULTS, type Weights, scorePriority, type TriageR
 import { WEB_URL } from "@hardness/contracts";
 import type { CardAttachment, CardFields, CardHints, CardSource, OriginMachine, Reporter, TaskSource } from "@hardness/contracts";
 
+import { isBranchName } from "./git-names.ts";
 import { safe } from "./sanitize/safe.ts";
 
 export const MAX_SOURCES = 20;
@@ -148,7 +149,7 @@ export const MAX_DEPENDENCIES = 20;
 
 /** What the machine alone says about a card in a stack (`NewTask.stack`): well-formed ids only, bounded lists, a floor that is a level. A card made from a split has its duplicate check marked answered, so wave 14's check never merges two parts of one split. Pure. */
 export function stackFieldsOf(
-  stack: { splitFrom?: string; splitPart?: { n: number; of: number }; dependsOn?: string[]; startWhenReady?: boolean; audience?: CardFields["audience"]; riskFloor?: "low" | "medium" | "high" } | undefined,
+  stack: { splitFrom?: string; splitPart?: { n: number; of: number }; splitBranch?: string; dependsOn?: string[]; startWhenReady?: boolean; audience?: CardFields["audience"]; riskFloor?: "low" | "medium" | "high" } | undefined,
   at: string,
 ): Partial<CardFields> {
   if (!stack) return {};
@@ -161,6 +162,7 @@ export function stackFieldsOf(
     ...(splitFrom ? { splitFrom } : {}),
     ...(splitFrom && Array.isArray(stack.audience) ? { audience: stack.audience.slice(0, 20) } : {}),
     ...(splitPart ? { splitPart } : {}),
+    ...(splitPart && stack.splitBranch && isBranchName(stack.splitBranch) ? { splitBranch: stack.splitBranch } : {}),
     ...(dependsOn.length > 0 ? { dependsOn } : {}),
     ...(stack.startWhenReady === true ? { startWhenReady: true } : {}),
     ...(riskFloor ? { riskFloor } : {}),
