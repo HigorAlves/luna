@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { fsPort } from "@hardness/testing/adapters/fs";
 import { publishedFiles } from "../evidence-files.ts";
+import { EvidenceStore } from "../evidence-store.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -64,5 +65,17 @@ describe("the files of a published Evidence Pack", () => {
     const [log] = await filesOf([{ kind: "report", label: "log", url: web(1), localPath: put("log.txt", "12 passed") }]);
     put("log.txt", "something else");
     expect((await log!.file!.read()).toString()).toBe("12 passed");
+  });
+
+  it("finds the files of a pack that Ship stamped with a later commit: they stay in the folder of the first one", async () => {
+    const store = new EvidenceStore(dir, fsPort);
+    const [kept] = await store.keep("t1", "aaa1111", [{ label: "cart.png", path: put("cart.png", "png") }]);
+    const pack = { commitSha: "bbb2222", media: [{ kind: "screenshot", label: "cart.png", url: web(1), localPath: kept!.path }] } as EvidencePack;
+    const [file] = await publishedFiles({ fs: fsPort })(pack, store.taskDir("t1"));
+    expect((await file!.file!.read()).toString()).toBe("png");
+  });
+
+  it("has a folder for one path segment only", () => {
+    expect(() => new EvidenceStore(dir, fsPort).taskDir("../t1")).toThrow(/not a safe evidence path segment/);
   });
 });

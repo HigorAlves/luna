@@ -62,7 +62,7 @@ export function buildJira(m: Machine): JiraArea {
     },
     ticketEvents: later(() => m.ticketEvents),
     boardUrl: `http://${config.host}:${config.port}`,
-    evidenceOf: async (task) => (task.evidence ? filesOf(task.evidence, evidence.dirFor(task.id, task.evidence.commitSha)) : []),
+    evidenceOf: async (task) => (task.evidence ? filesOf(task.evidence, evidence.taskDir(task.id)) : []),
     // What a call said of a credential: nothing is kept of one that was replaced meanwhile (`noteIdentity`, `note`).
     noted: (id, what) => {
       const credential = known(id);
