@@ -30,6 +30,10 @@ export interface JiraIssue {
   /** Jira's status category key: `new`, `indeterminate` or `done`. */
   statusCategory: string | null;
   issueType: string | null;
+  /** Where its type stands in the site's hierarchy: 1 an epic, 0 a story, -1 a sub-task; absent when the adapter did not read it. */
+  level?: number;
+  /** The key of what it goes under; absent when it goes under nothing, or on a search's rows. */
+  parent?: string;
   priority: string | null;
   /** `YYYY-MM-DD` as Jira stores it; the machine reads it as a date. */
   dueAt: string | null;

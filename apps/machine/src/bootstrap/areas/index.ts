@@ -9,6 +9,7 @@ import { jiraIssuesRoutes } from "@hardness/adapters/http";
 import { BadCursorError } from "@hardness/application/jira";
 import { keptSends } from "@hardness/application/jira";
 import { keptSendOnce } from "@hardness/application/ops";
+import { changesArea } from "./changes.ts";
 import { githubArea } from "./github.ts";
 import { sessionPrReader } from "@hardness/application/tickets";
 import { inboxOf, opsOf } from "../inbox.ts";
@@ -48,6 +49,7 @@ export const AREAS: readonly AreaFactory[] = [
     // Its own routers answer a cursor that does not fit; here it is nobody's.
     onError: (error, c) => (error instanceof BadCursorError ? null : jiraFailure(c, error)),
   }),
+  changesArea,
   inboxOf,
   opsOf,
   // The planner's entities reach the stream through its change feed; a budget has no row there, and is said at once.

@@ -96,3 +96,18 @@ The first three change only the machine.
 - `POST /jira/issues` takes `parent`, `labels`, `priority` and `fields`. The machine holds `fields` to the project's create form before it sends anything.
 - `JiraIssues.linkSplit` has no route. The change sets are its only caller.
 - A ticket's record gets `jira.edited`, and the activity feed says which fields changed.
+
+### 2. `feat/change-sets`
+
+- The contract is in `packages/contracts/src/changes/`, the rules in `packages/domain/src/changes/`, and the use cases in `packages/application/src/changes/`. The table is `change_sets`. The machine removes a set 90 days after it was decided.
+- `GET /changes`, `GET /changes/{id}`, `POST /changes/{id}/apply` and `POST /changes/{id}/dismiss`. No route proposes a set.
+- **A proposal is checked in full.** The machine reads the board and Jira, fills in the text before each change, and holds each new issue to its project's create form. A proposal that cannot stand is refused with every reason at once, by row.
+- **A later group of rows starts only when the one before it went through.** So the machine does not archive a ticket when one of its new tickets was not made. The other rows of the same group still run.
+- **A row's steps are kept one by one.** A new ticket has three: the issue, its link and its draft. A retry does only the ones that are left, so it does not make a second issue.
+- **An unknown result depends on the write.** Jira has no key for a write. A comment or a new issue whose answer never came is not sent again. For an edit or a move, the retry reads Jira first and does nothing when the change is there.
+- **An archive by a change set is quiet.** `JiraSync` writes no comment and makes no move for it: the card's own rows say what Jira gets.
+- **Criteria are the board's.** In Jira they are part of the description, so an edit of the criteria changes the ticket only. A new issue gets them as a checklist.
+- **A part of a PR split** shares its parent's issue. A change of a part is written to the board only.
+- **An epic stays open.** A set that breaks an epic down cannot move it to a done status.
+- **A stop in the middle** is settled at the next start. A set of which nothing was sent waits again.
+- The stream sends `changes.changed`. A terminal's set is an inbox item, and a session's set waits on its own card.

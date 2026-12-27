@@ -9,7 +9,7 @@ import { ChecksState } from "../github/github.ts";
 export const InboxSplit = z.enum(["approve", "review", "failed", "stale", "pr", "machine"]);
 export type InboxSplit = z.infer<typeof InboxSplit>;
 
-export const InboxKind = z.enum(["ticket", "pr", "ticket_draft", "compliance_draft", "base", "budget", "jira", "mcp"]);
+export const InboxKind = z.enum(["ticket", "pr", "ticket_draft", "compliance_draft", "base", "budget", "jira", "mcp", "changes"]);
 export type InboxKind = z.infer<typeof InboxKind>;
 
 /** `allowed` is true exactly when `reason` is null; `confirm` is a sentence to show first. */

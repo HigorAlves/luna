@@ -18,6 +18,7 @@ export interface Invalidations {
   credentials(id: string): void;
   budgets(scope: Of<"budgets.changed">["scope"], id: string): void;
   job(id: string, state: Of<"job.changed">["state"]): void;
+  changes(id: string): void;
 }
 
 export function invalidations(bus: { publish(message: StreamMessage): void }): Invalidations {
@@ -36,5 +37,6 @@ export function invalidations(bus: { publish(message: StreamMessage): void }): I
     credentials: (id) => say({ type: "credentials.changed", id }),
     budgets: (scope, id) => say({ type: "budgets.changed", scope, id }),
     job: (id, state) => say({ type: "job.changed", id, state }),
+    changes: (id) => say({ type: "changes.changed", id }),
   };
 }

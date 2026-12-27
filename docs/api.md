@@ -292,6 +292,19 @@ A call uses the account of its repository. If no account is right, the answer is
 
 A row carries `ticket`, `lastEvent`, `commentCount` and `lastComment`. One issue's read carries `history` and `activity`. The mapping's `intake` carries `lastPolledAt` and `error`. The stream sends `jira.activity`.
 
+### Change sets
+
+A change set is what a session and a person agreed on about tickets ([RFC 0018](./rfcs/0018-discuss-tickets-in-a-session.md)). A client shows it as one card. Nothing of it is written before an apply. No route proposes one: a session does, through the machine's MCP server.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/changes` | The sets that wait for a person, newest first, 100 at most. `state=all` adds the ones that are over. `session` keeps one session's. |
+| GET | `/changes/{id}` | One set. `rows` say what each change would do, with the text before and after, and what became of it. |
+| POST | `/changes/{id}/apply` | Writes the ticked rows. Body `{ hash, rows, approver? }`. 409 `changes_moved` when `hash` is not the card's, and `changes_stale` when a row is out of date: nothing is sent, and `current` says why. |
+| POST | `/changes/{id}/dismiss` | Puts a set away. What it did already stays done. |
+
+A set is `open`, `applying`, `partial`, `applied`, `dismissed` or `replaced`. A `partial` one has rows that did not go through: apply it again with the same `hash`. A row that was sent and whose answer never came is `unknown`, and the machine never sends it again. The stream sends `changes.changed` with the set's id. A set of an agent in a terminal is also an item of the inbox (`kind: changes`).
+
 ### Inbox, digest and notices
 
 | Method | Path | Does |

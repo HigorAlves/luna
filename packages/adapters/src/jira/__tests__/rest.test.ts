@@ -437,6 +437,15 @@ describe("createJira", () => {
     });
   });
 
+  it("reads what an issue goes under and its level, and the level of each issue type", async () => {
+    const { jira } = wire([
+      { json: { ...issueJson, fields: { ...issueJson.fields, issuetype: { name: "Story", hierarchyLevel: 0 }, parent: { key: "PLAT-9", fields: { summary: "The epic" } } } } },
+      { json: { issueTypes: [{ id: "1", name: "Epic", subtask: false, hierarchyLevel: 1 }, { id: "2", name: "Sub-task", subtask: true, hierarchyLevel: -1 }] } },
+    ]);
+    expect(await jira.issue("PLAT-123")).toMatchObject({ parent: "PLAT-9", level: 0 });
+    expect(await jira.issueTypes("PLAT")).toEqual([{ id: "1", name: "Epic", subtask: false, level: 1 }, { id: "2", name: "Sub-task", subtask: true, level: -1 }]);
+  });
+
   it("writes a rich field as a document", async () => {
     const { jira, calls } = wire({ status: 204 });
     await jira.transition("PLAT-1", "41", { customfield_3: { markdown: "hi" }, resolution: { id: "1" } });

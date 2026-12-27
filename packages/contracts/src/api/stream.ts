@@ -34,11 +34,13 @@ export type Invalidation =
   | { type: "budgets.changed"; scope: "ticket" | "project" | "day" | "repo"; id: string }
   | { type: "job.changed"; id: string; state: "queued" | "running" | "done" | "failed" | "cancelled" }
   /** A project or its settings changed (RFC 0015, B9): the client reads it again. */
-  | { type: "project.changed"; id: string };
+  | { type: "project.changed"; id: string }
+  /** A change set was made or moved on (RFC 0018): the client reads `GET /changes/{id}` again. */
+  | { type: "changes.changed"; id: string };
 
 /** What `GET /events?areas=` may keep. Messages are grouped by `areaOf`; `reset`, `ready` and `ping` always pass. */
 export const STREAM_AREAS = [
-  "tasks", "runs", "planner", "metrics", "budgets", "github", "jira", "inbox", "notices", "floor", "backlog", "tickets", "compliance", "economy", "repos", "settings", "credentials", "jobs", "projects",
+  "tasks", "runs", "planner", "metrics", "budgets", "github", "jira", "inbox", "notices", "floor", "backlog", "tickets", "compliance", "economy", "repos", "settings", "credentials", "jobs", "projects", "changes",
 ] as const;
 export type StreamArea = (typeof STREAM_AREAS)[number];
 
@@ -51,7 +53,7 @@ const AREA_OF: Record<string, StreamArea> = {
   "jira.changed": "jira", "jira.activity": "jira",
   "inbox.changed": "inbox", "notices.changed": "notices", "floor.changed": "floor", "backlog.changed": "backlog", "tickets.changed": "tickets",
   "compliance.changed": "compliance", "economy.changed": "economy", "repos.changed": "repos",
-  "settings.changed": "settings", "credentials.changed": "credentials", "job.changed": "jobs", "project.changed": "projects",
+  "settings.changed": "settings", "credentials.changed": "credentials", "job.changed": "jobs", "project.changed": "projects", "changes.changed": "changes",
 };
 
 /** The area of a message type; null for `reset`, which every stream gets. */

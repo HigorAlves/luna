@@ -12,6 +12,10 @@
       "development": "./src/build/index.ts",
       "default": "./dist/build/index.mjs"
     },
+    "./changes": {
+      "development": "./src/changes/index.ts",
+      "default": "./dist/changes/index.mjs"
+    },
     "./compliance": {
       "development": "./src/compliance/index.ts",
       "default": "./dist/compliance/index.mjs"
@@ -113,6 +117,7 @@
     "exports": {
       "./agents": "./dist/agents/index.mjs",
       "./build": "./dist/build/index.mjs",
+      "./changes": "./dist/changes/index.mjs",
       "./compliance": "./dist/compliance/index.mjs",
       "./e2e": "./dist/e2e/index.mjs",
       "./economy": "./dist/economy/index.mjs",

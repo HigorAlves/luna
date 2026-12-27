@@ -10,14 +10,14 @@ export interface ScreenFields {
 
 const empty = (value: unknown): boolean => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 
-/** `offScreen: "pass"` sends a field the screen does not list as it is (a declared one of luna.yaml), instead of refusing it. */
-export function screenFields(screen: readonly JiraField[], input: Record<string, unknown>, options: { offScreen?: "refuse" | "pass" } = {}): ScreenFields {
+/** `offScreen: "pass"` sends a field the screen does not list as it is (a declared one of luna.yaml), instead of refusing it. `form` names what lists the fields. */
+export function screenFields(screen: readonly JiraField[], input: Record<string, unknown>, options: { offScreen?: "refuse" | "pass"; form?: string } = {}): ScreenFields {
   const out: ScreenFields = { values: {}, problems: {} };
   for (const [id, value] of Object.entries(input)) {
     const field = screen.find((f) => f.id === id);
     if (!field) {
       if (options.offScreen === "pass") out.values[id] = value;
-      else out.problems[id] = `${id.slice(0, 100)} is not on the transition's screen`;
+      else out.problems[id] = `${id.slice(0, 100)} is not on ${options.form ?? "the transition's screen"}`;
       continue;
     }
     if (value === undefined || value === "") continue;

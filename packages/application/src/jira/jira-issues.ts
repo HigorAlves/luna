@@ -104,6 +104,12 @@ export function jiraErrorCode(error: unknown): string {
   return "internal";
 }
 
+/** Whether an error says that nothing was sent: Jira refused the call, or the machine did before it. Any other leaves the outcome unknown. */
+export function jiraRefused(error: unknown): boolean {
+  if (error instanceof JiraOutcomeUnknownError) return false;
+  return isFenced(error) || error instanceof JiraError || error instanceof NoTransitionError || error instanceof StaleTextError || error instanceof FieldsRequiredError || error instanceof NoIssueError;
+}
+
 export interface JiraListQuery {
   view: JiraIssueView;
   site?: string;
@@ -153,6 +159,26 @@ export interface JiraIssuesOptions {
   /** A checkout's intake poll (`JiraIntake.polled`). */
   intakeOf?(repoPath: string): { lastPolledAt: string; error: string | null } | null;
   now?: () => Date;
+}
+
+/** What an issue is and where it stands, for a change that is about it. */
+export interface JiraIssueAbout {
+  site: string;
+  key: string;
+  url: string;
+  title: string;
+  status: string | null;
+  type: string | null;
+  /** `JiraIssue.level`; null when the site did not say. */
+  level: number | null;
+  parent: string | null;
+}
+
+/** What the machine itself adds to an import: a draft made from another ticket goes where that one is, waits for the drafts before it, and runs untrusted when it does. */
+export interface JiraImportMore {
+  home?: { repo: string | null; repoPath: string | null } | undefined;
+  dependsOn?: readonly string[];
+  untrustedOrigin?: boolean;
 }
 
 /** What an edit can write. */
@@ -277,12 +303,7 @@ export class JiraIssues {
   async transition(site: string, key: string, input: JiraTransitionInput): Promise<JiraIssueDetail> {
     const on = this.options.sites.resolve(site);
     const before = await this.issue(on, key);
-    const list = await on.jira.transitions(key, { fields: true }).catch(noIssue(key));
-    const wanted = input.to?.trim().toLowerCase();
-    const found = input.id !== undefined ? list.find((t) => t.id === input.id) : list.find((t) => t.to.name.toLowerCase() === wanted);
-    if (!found) throw new NoTransitionError(key, input.to ?? input.id ?? "");
-    const { values, problems } = screenFields(found.fields ?? [], input.fields ?? {});
-    if (Object.keys(problems).length > 0) throw new FieldsRequiredError(problems);
+    const { found, values } = await this.moveOf(on, key, input);
     await sent(on.jira.transition(key, found.id, Object.keys(values).length > 0 ? values : undefined));
     // The move is made: what follows only shows it, and its failure must not read as the move's.
     const after = await this.issue(on, key).catch(() => ({ ...before, status: found.to.name, statusCategory: found.to.categoryKey }));
@@ -293,6 +314,34 @@ export class JiraIssues {
     });
     this.options.publishChanged?.(on.site);
     return { ...this.view(on, after, await this.open()), activity: await this.activityOf(site, key) };
+  }
+
+  /** The transition that a move names, with its fields held to its screen. */
+  private async moveOf(on: JiraSite, key: string, input: JiraTransitionInput) {
+    const list = await on.jira.transitions(key, { fields: true }).catch(noIssue(key));
+    const wanted = input.to?.trim().toLowerCase();
+    const found = input.id !== undefined ? list.find((t) => t.id === input.id) : list.find((t) => t.to.name.toLowerCase() === wanted);
+    if (!found) throw new NoTransitionError(key, input.to ?? input.id ?? "");
+    const { values, problems } = screenFields(found.fields ?? [], input.fields ?? {});
+    if (Object.keys(problems).length > 0) throw new FieldsRequiredError(problems);
+    return { found, values };
+  }
+
+  /** The status that a move would reach; throws what `transition` would, and moves nothing. */
+  async canMove(site: string, key: string, input: JiraTransitionInput): Promise<{ name: string; category: string | null }> {
+    const { found } = await this.moveOf(this.options.sites.resolve(site), key, input);
+    return { name: found.to.name, category: found.to.categoryKey };
+  }
+
+  /** The site a call would go to: the named one, or the only one. */
+  siteNamed(site?: string): string {
+    return this.options.sites.resolve(site).site;
+  }
+
+  async about(key: string, site?: string): Promise<JiraIssueAbout> {
+    const on = this.options.sites.resolve(site);
+    const issue = await this.issue(on, key);
+    return { site: on.site, key: issue.key, url: issue.url, title: issue.summary, status: issue.status, type: issue.issueType, level: issue.level ?? null, parent: issue.parent ?? null };
   }
 
   /** The parts of an issue that an edit can write, with the version an edit gives back. */
@@ -343,10 +392,17 @@ export class JiraIssues {
   private async formFields(on: JiraSite, input: JiraNewIssueInput, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
     const type = (await on.jira.issueTypes(input.project)).find((t) => t.name.toLowerCase() === input.issueType.toLowerCase());
     if (!type) throw new FieldsRequiredError({ issuetype: `${input.project} has no issue type ${input.issueType}` });
-    const form = (await on.jira.createFields(input.project, type.id)).filter((f) => !SAID.has(f.id));
-    const { values, problems } = screenFields(form, fields);
+    const form = await on.jira.createFields(input.project, type.id);
+    const { values, problems } = screenFields(form.filter((f) => !SAID.has(f.id)), fields, { form: "the project's create form" });
+    const said = new Map<string, boolean>([["parent", !!input.parent], ["labels", (input.labels ?? []).length > 0], ["priority", !!input.priority]]);
+    for (const f of form) if (said.get(f.id) === false && f.required && !f.hasDefault) problems[f.id] = `${f.name} is required`;
     if (Object.keys(problems).length > 0) throw new FieldsRequiredError(problems);
     return values;
+  }
+
+  /** Throws what the project's create form would refuse of a new issue, and sends nothing. */
+  async canCreate(input: JiraNewIssueInput): Promise<void> {
+    await this.formFields(this.options.sites.resolve(input.site), input, input.fields ?? {});
   }
 
   async create(input: JiraNewIssueInput): Promise<JiraIssueRow> {
@@ -362,12 +418,12 @@ export class JiraIssues {
   }
 
   /** Tickets from issues, in order, each by itself: one that fails says why and the rest go on. */
-  async import(input: JiraImportInput): Promise<JiraImportRow[]> {
+  async import(input: JiraImportInput, more: JiraImportMore = {}): Promise<JiraImportRow[]> {
     const out: JiraImportRow[] = [];
     for (const { site, key } of input.issues) {
       try {
         const on = this.options.sites.resolve(site);
-        const made = await this.options.locks.run(issueId(on.site, key), () => this.importOne(on, key, input));
+        const made = await this.options.locks.run(issueId(on.site, key), () => this.importOne(on, key, input, more));
         if ("error" in made) {
           out.push({ site: on.site, key, ok: false, error: made.error, message: made.message });
           continue;
@@ -397,7 +453,7 @@ export class JiraIssues {
     return (await this.options.sites.resolve(site).jira.statuses(project)).map((s) => ({ name: s.name, category: s.categoryKey }));
   }
 
-  async issueTypes(site: string, project: string): Promise<Array<{ id: string; name: string; subtask: boolean }>> {
+  async issueTypes(site: string, project: string): Promise<Array<{ id: string; name: string; subtask: boolean; level?: number }>> {
     return this.options.sites.resolve(site).jira.issueTypes(project);
   }
 
@@ -450,14 +506,14 @@ export class JiraIssues {
     return null;
   }
 
-  private async importOne(on: JiraSite, key: string, input: JiraImportInput): Promise<{ task: TaskRow; created: boolean } | { error: string; message: string }> {
+  private async importOne(on: JiraSite, key: string, input: JiraImportInput, more: JiraImportMore): Promise<{ task: TaskRow; created: boolean } | { error: string; message: string }> {
     const holder = await this.options.pipeline.findByJiraKey(key, on.site);
     if (holder && !isTerminal(holder.state)) return { task: holder, created: false };
     const pass = on.pass();
     const fetched = await this.issue(on, key);
     const mapped = await this.options.mapping.reposOf(on.site, projectOf(key));
-    const repo = input.repo ?? (await this.homeOf(mapped, input.projectId));
-    const repoPath = repo ? await this.options.resolveRepo(repo) : null;
+    const repo = more.home ? more.home.repo : (input.repo ?? (await this.homeOf(mapped, input.projectId)));
+    const repoPath = more.home ? more.home.repoPath : repo ? await this.options.resolveRepo(repo) : null;
     if (input.repo && !repoPath) return { error: "no_checkout", message: `${input.repo} has no checkout on this machine` };
     // Read with a credential that is not in use any more: no ticket is made of it.
     pass.check();
@@ -472,8 +528,10 @@ export class JiraIssues {
       description: cardText(issue.description),
       criteria: parseChecklist(issue.description),
       ...(repoPath ? { repoPath } : {}),
+      ...(more.home?.repo ? { repo: more.home.repo } : {}),
+      ...(more.dependsOn && more.dependsOn.length > 0 ? { stack: { dependsOn: [...more.dependsOn] } } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}),
-      source: { kind: "jira", key: issue.key, url: issue.url, issueType: issue.issueType, site: on.site, ...(issue.labels.length > 0 ? { labels: issue.labels.slice(0, 50).map((l) => l.slice(0, 100)) } : {}) },
+      source: { kind: "jira", key: issue.key, url: issue.url, issueType: issue.issueType, site: on.site, ...(more.untrustedOrigin ? { untrustedOrigin: true } : {}), ...(issue.labels.length > 0 ? { labels: issue.labels.slice(0, 50).map((l) => l.slice(0, 100)) } : {}) },
       ...(issue.reporter ? { reporter: { ...issue.reporter, channel: "jira" } } : {}),
     });
     const linked = await this.options.pipeline.setJira(task.id, { ...linkOf(fetched, this.now()), linkedAt: null, site: on.site, timeZone: on.me?.timeZone ?? null });

@@ -412,6 +412,47 @@ describe("an issue of a breakdown", () => {
   });
 });
 
+describe("what a change set asks of an issue", () => {
+  const types = [{ id: "1", name: "Epic", subtask: false, level: 1 }, { id: "2", name: "Story", subtask: false, level: 0 }];
+  const one = (over: Partial<FakeJiraOptions> = {}) => wire({ options: { [ACME]: { issues: [{ key: "PLAT-1", summary: "Export", parent: "PLAT-9", level: 0 }, { key: "PLAT-9", issueType: "Epic", level: 1 }], transitions: WORKFLOW, issueTypes: types, ...over } } });
+
+  it("says what it is and what it goes under, on the only site when none is named", async () => {
+    const { issues } = one();
+    expect(await issues.about("PLAT-1")).toEqual({ site: ACME, key: "PLAT-1", url: "https://acme.atlassian.net/browse/PLAT-1", title: "Export", status: "To Do", type: "Story", level: 0, parent: "PLAT-9" });
+    expect(await issues.about("PLAT-9", ACME)).toMatchObject({ level: 1, parent: null });
+    await expect(issues.about("PLAT-404")).rejects.toBeInstanceOf(NoIssueError);
+  });
+
+  it("answers the status that a move would reach, with the move's fields held to its screen, and moves nothing", async () => {
+    const screen: JiraField = { id: "resolution", name: "Resolution", required: true, hasDefault: false, type: "resolution", items: null, custom: null, allowed: null };
+    const { issues, fakes } = one({ transitions: { "To Do": [{ id: "5", name: "Close", to: { name: "Closed", categoryKey: "done" }, hasScreen: true, fields: [screen] }] } });
+    expect(await issues.canMove(ACME, "PLAT-1", { to: "closed", fields: { resolution: "Won't do" } })).toEqual({ name: "Closed", category: "done" });
+    await expect(issues.canMove(ACME, "PLAT-1", { to: "closed" })).rejects.toBeInstanceOf(FieldsRequiredError);
+    await expect(issues.canMove(ACME, "PLAT-1", { to: "Done" })).rejects.toBeInstanceOf(NoTransitionError);
+    expect(fakes[ACME]!.writes).toEqual([]);
+  });
+
+  it("holds a new issue to its create form before anything is sent, in the form's own words", async () => {
+    const team: JiraField = { id: "customfield_7", name: "Team", required: true, hasDefault: false, type: "string", items: null, custom: null, allowed: null };
+    const labels: JiraField = { id: "labels", name: "Labels", required: true, hasDefault: false, type: "array", items: "string", custom: null, allowed: null };
+    const { issues, fakes } = one({ fields: [team, labels] });
+    const input = { site: ACME, project: "PLAT", issueType: "Story", summary: "CSV", description: "" };
+    const refused = await issues.canCreate({ ...input, fields: { nope: 1 } }).catch((e: unknown) => e);
+    expect((refused as FieldsRequiredError).fields).toEqual({ nope: "nope is not on the project's create form", customfield_7: "Team is required", labels: "Labels is required" });
+    await issues.canCreate({ ...input, labels: ["csv"], fields: { customfield_7: "core" } });
+    expect(fakes[ACME]!.writes).toEqual([]);
+  });
+
+  it("makes the draft of a new issue in the repository of the ticket it came from, waiting for the tickets before it, and untrusted like it", async () => {
+    const { issues, created, rows } = one();
+    const input = imported({ issues: [{ site: ACME, key: "PLAT-1" }] });
+    const [row] = await issues.import(input, { home: { repo: null, repoPath: "/r/ops" }, dependsOn: ["task-0"], untrustedOrigin: true });
+    expect(row).toMatchObject({ ok: true, created: true, start: null });
+    expect(created[0]).toMatchObject({ repoPath: "/r/ops", source: { kind: "jira", key: "PLAT-1", untrustedOrigin: true }, stack: { dependsOn: ["task-0"] } });
+    expect(rows.size).toBe(1);
+  });
+});
+
 describe("the mapping in force", () => {
   it("is luna.yaml with the settings over it, per repository, with no host path", async () => {
     const { issues } = wire({ repos: { "github.com/acme/app": { site: BETA, project: "OPS", on: { closed: "Shipped" } } } });

@@ -13,6 +13,7 @@ import type { graphifyGraph } from "@hardness/adapters/graph";
 import type { AccessReview } from "@hardness/application/compliance";
 import type { Backlog } from "@hardness/application/tickets";
 import type { ChangeEvidence } from "@hardness/application/compliance";
+import type { ChangeSets } from "@hardness/application/changes";
 import type { createIssueClassifier } from "@hardness/application/agents";
 import type { DecisionLog } from "@hardness/application/agents";
 import type { DecisionTruth } from "@hardness/application/agents";
@@ -191,6 +192,9 @@ export interface Machine {
   vulns: Vulns;
   statusReport: StatusReport | null;
   compliance: NonNullable<AppDeps["compliance"]>;
+
+  // changes.ts
+  changes: ChangeSets;
 
   // areas/index.ts
   areas: readonly Area[];

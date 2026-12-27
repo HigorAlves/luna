@@ -489,6 +489,20 @@ describe("JiraSync: a reply and the questions go to the card's own issue", () =>
   });
 });
 
+describe("JiraSync and a change set", () => {
+  it("says nothing and moves nothing for an end that a change set made: the set wrote to the issue itself", async () => {
+    const { pipeline, jira, sync } = wire(jiraPolicy({ on: { archived: "In Progress" } }));
+    const quiet = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.archive(quiet.id, "cancelled", { quiet: true });
+    await sync.idle();
+    expect(jira.writes).toEqual([]);
+    const told = await pipeline.createTask({ title: "PLAT-123 Login page", repoPath: "/r/a" });
+    await pipeline.archive(told.id, "cancelled");
+    await sync.idle();
+    expect(jira.writes.map((w) => w[0])).toEqual(["comment", "transition"]);
+  });
+});
+
 describe("JiraSync for a split ticket", () => {
   /** `linked`: the parts carry the origin's issue, as a split makes them now; a part from before that has none. */
   async function umbrella({ backend: other = "/r/backend", linked = false, policy }: { backend?: string; linked?: boolean; policy?: JiraPolicy } = {}) {
