@@ -1,7 +1,7 @@
 import { fsPort } from "@hardness/testing/adapters/fs";
 import { gitPort } from "@hardness/testing/adapters/git";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ import { changedFilesSinceBase, detectWeb, e2eRunner, missingQaImageRunner, touc
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { OpenAppInput } from "../../app-session.ts";
 import { parseLunaConfig } from "@hardness/domain/projects";
+import { FACTORY_DEFAULTS } from "@hardness/contracts";
 
 const ports = { fs: fsPort, git: gitPort };
 
@@ -1001,5 +1002,118 @@ describe("changedFilesSinceBase", () => {
     expect(await changedFilesSinceBase(git, "/wt", "/repo", "a".repeat(40))).toEqual(["web/page.tsx"]);
     expect(await changedFilesSinceBase(git, "/wt", "/repo")).toEqual(["web/page.tsx"]);
     expect(from).toEqual(["a".repeat(40), "0".repeat(40)]);
+  });
+});
+
+describe("the spec healer after a browser run that failed because of a spec (RFC 0020)", () => {
+  const cases = [
+    { title: "login works", criterion: null, approach: "Given a user, When they sign in, Then the page greets them" },
+    { title: "logout works", criterion: null, approach: "Given a session, When they sign out, Then the login page shows" },
+  ];
+  const cause = (choice: string) => ({ cause: { choice, confidence: 0.9 } });
+  const spec = (title: string, locator: string, expected = "Hi") =>
+    `import { test, expect } from "/opt/luna/lib/node_modules/playwright/test";\ntest(${JSON.stringify(title)}, async ({ page }) => {\n  await page.click(${JSON.stringify(locator)});\n  await expect(page.locator("#hi")).toHaveText(${JSON.stringify(expected)});\n});\n`;
+  const LOGIN = "1-login-works.spec.ts";
+  const LOGOUT = "2-logout-works.spec.ts";
+  const row = (text: string, result: string) => ({ text, result, evidence: [], ...(result === "pass" ? {} : { note: "the button was not found" }) });
+  const failing = answered({ verdict: "fail", summary: "login broke", criteria: [row("login works", "fail"), row("logout works", "pass")] });
+  const passing = answered({ verdict: "pass", summary: "ok", criteria: [row("login works", "pass"), row("logout works", "pass")], healed: [{ scenario: "login works", change: "the button is found by its role" }] });
+
+  /** A stage whose first browser run leaves two specs, one failed, and whose healer does `heal` to the folder before it answers `healed`. */
+  function harness(opts: { heal?: (pw: string) => void; healed?: StageResult; rounds?: number; first?: (pw: string) => void; choice?: string; stateDir?: boolean } = {}) {
+    const stateDir = mkdtempSync(join(tmpdir(), "e2e-heal-"));
+    const ctx = { ...context(), approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases } }] } as unknown as StageContext;
+    const out = join(stateDir, "runs", ctx.runId, "out");
+    const pw = join(out, "files", "qa", "pw");
+    const calls: Array<{ pack: string; qaSpecs: unknown; files: string[]; stale: boolean }> = [];
+    const leave =
+      opts.first ??
+      (() => {
+        writeFileSync(join(pw, LOGIN), spec("login works", "#sign-in"));
+        writeFileSync(join(pw, LOGOUT), spec("logout works", "#sign-out"));
+        writeFileSync(join(pw, "results.json"), JSON.stringify({ recording: null, scenarios: [{ n: 1, title: "login works", spec: LOGIN, status: "failed", error: "Error: locator('#sign-in') not found" }, { n: 2, title: "logout works", spec: LOGOUT, status: "passed", error: null }] }));
+      });
+    const runPack = vi.fn(async (_c: StageContext, extra?: { qaSpecs?: unknown }, pack?: string) => {
+      const heal = pack === "e2e_heal";
+      calls.push({ pack: pack ?? "e2e", qaSpecs: extra?.qaSpecs, files: existsSync(pw) ? readdirSync(pw).sort() : [], stale: existsSync(join(out, "stale.txt")) });
+      mkdirSync(pw, { recursive: true });
+      if (!heal) {
+        writeFileSync(join(out, "stale.txt"), "x");
+        leave(pw);
+        return failing;
+      }
+      (opts.heal ?? ((folder: string) => writeFileSync(join(folder, LOGIN), spec("login works", "role=button[name=Sign in]"))))(pw);
+      return opts.healed ?? passing;
+    });
+    const policy = async () => ({ qa: "web" as const, factory: { verify: { env_flake_retries: 1, e2e: { ...FACTORY_DEFAULTS.verify.e2e, heal_rounds: opts.rounds ?? 2 } } } });
+    const decide = vi.fn<Decide>(async () => cause(opts.choice ?? "test_bug"));
+    const run = () => e2eRunner({ ...ports, runPack: runPack as never, detectWeb: async () => true, decide, overrides: async () => ({}), policy, ...(opts.stateDir === false ? {} : { stateDir }) })(ctx);
+    return { run, calls, runPack, pw };
+  }
+
+  it("runs the healer on the specs of the failed run, and passes with the healed scenario marked", async () => {
+    const h = harness();
+    const result = await h.run();
+    expect(h.calls.map((c) => c.pack)).toEqual(["e2e", "e2e_heal"]);
+    expect(h.calls[1]!.qaSpecs).toEqual([
+      { name: LOGIN, scenario: "login works", error: "Error: locator('#sign-in') not found" },
+      { name: LOGOUT, scenario: "logout works", error: null },
+    ]);
+    // The healer starts from the specs alone: nothing else of the failed run is in its folder.
+    expect(h.calls[1]).toMatchObject({ files: [LOGIN, LOGOUT], stale: false });
+    expect(result.outcome).toBe("pass");
+    expect(result.detail).toMatchObject({ cause: "test_bug", healed: [{ scenario: "login works", spec: LOGIN }] });
+    const rows = (result.detail as { manifest: Array<{ title: string; healed?: boolean }> }).manifest;
+    expect(rows.map((r) => [r.title, r.healed ?? false])).toEqual([["login works", true], ["logout works", false]]);
+  });
+
+  it("refuses a heal that changes what a spec proves: the scenario fails with the guard's reason, and no further round runs", async () => {
+    const h = harness({ heal: (pw) => writeFileSync(join(pw, LOGIN), spec("login works", "#sign-in", "Hello")) });
+    const result = await h.run();
+    expect(h.runPack).toHaveBeenCalledTimes(2);
+    expect(result.outcome).toBe("fail");
+    expect(result.detail).toMatchObject({ cause: "test_bug", healRefused: [{ scenario: "login works", spec: LOGIN, reason: expect.stringContaining("changed an assertion") }] });
+    const finding = result.findings!.find((f) => f.title.endsWith("login works"))!;
+    expect(finding.body).toContain("changed an assertion");
+    expect(result.findings).toHaveLength(1);
+  });
+
+  it("refuses a heal that deletes a spec or writes a new one", async () => {
+    const gone = await harness({ heal: (pw) => rmSync(join(pw, LOGOUT)) }).run();
+    expect(gone.detail).toMatchObject({ healRefused: [{ scenario: "logout works", spec: LOGOUT, reason: "the heal deleted the spec" }] });
+    const added = await harness({ heal: (pw) => writeFileSync(join(pw, "3-extra.spec.ts"), spec("extra", "#x")) }).run();
+    expect(added.outcome).toBe("fail");
+    expect(added.detail).toMatchObject({ healRefused: [{ spec: "3-extra.spec.ts", reason: "the heal wrote a new spec" }] });
+  });
+
+  it("gives the healer `verify.e2e.heal_rounds` rounds, then sends the card back to Build with the cause", async () => {
+    const h = harness({ healed: failing, heal: () => {}, rounds: 2 });
+    const result = await h.run();
+    expect(h.calls.map((c) => c.pack)).toEqual(["e2e", "e2e_heal", "e2e_heal"]);
+    expect(result.outcome).toBe("fail");
+    expect(result.detail).toMatchObject({ cause: "test_bug" });
+    expect(result.findings!.map((f) => f.title)).toEqual(["scenario failed (test_bug): login works"]);
+  });
+
+  it("runs no healer with 0 rounds, for another cause, with no spec on disk, or with no state folder", async () => {
+    for (const opts of [{ rounds: 0 }, { choice: "product_bug" }, { first: () => {} }, { stateDir: false }]) {
+      const h = harness(opts);
+      const result = await h.run();
+      expect(h.calls.map((c) => c.pack), JSON.stringify(opts)).toEqual(["e2e"]);
+      expect(result.outcome).toBe("fail");
+    }
+  });
+
+  it("reads only regular spec files with the image's names: a link, a folder and another name are not handed to the healer", async () => {
+    const h = harness({
+      first: (pw) => {
+        writeFileSync(join(pw, LOGIN), spec("login works", "#sign-in"));
+        symlinkSync("/etc/hosts", join(pw, "2-linked.spec.ts"));
+        mkdirSync(join(pw, "3-folder.spec.ts"));
+        writeFileSync(join(pw, "helper.spec.ts"), "x");
+      },
+    });
+    await h.run();
+    expect(h.calls[1]).toMatchObject({ qaSpecs: [{ name: LOGIN, scenario: "", error: null }], files: [LOGIN] });
   });
 });

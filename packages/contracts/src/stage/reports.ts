@@ -96,7 +96,7 @@ export const VerifyReport = z.object({
     scenarios: z.array(z.object({ text: z.string(), result: z.string() })),
     artifacts: z.array(z.string()),
     /** v2.2: the run by approved scenario, as the machine checked the manifest (artifacts are names of files that exist in the run's folder). */
-    rows: z.array(z.object({ scenario: z.string(), title: z.string(), criterion: z.string().nullable().optional(), result: z.string(), seen: z.string(), artifacts: z.array(z.string()) })).optional(),
+    rows: z.array(z.object({ scenario: z.string(), title: z.string(), criterion: z.string().nullable().optional(), result: z.string(), seen: z.string(), artifacts: z.array(z.string()), healed: z.boolean().optional() })).optional(),
   }),
   /** Whether the sandbox reproduces the failure: null until wave 11. */
   envReproduction: z.string().nullable(),

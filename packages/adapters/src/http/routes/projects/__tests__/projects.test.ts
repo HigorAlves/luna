@@ -90,6 +90,18 @@ describe("the projects routes", () => {
     expect(a.sent).toContainEqual({ type: "project.changed", id });
   });
 
+  it("take the spec healer's rounds for one project (`verify.e2e.heal_rounds`): saved and in force, and a bad value is an issue", async () => {
+    const a = app();
+    const id = (await a.get("/projects")).body.projects[0].id as string;
+    expect((await a.get(`/projects/${id}/settings`)).body.effective.verify.e2e.heal_rounds).toBe(2);
+    const saved = await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { heal_rounds: 0 } } }, { "if-match": "1" });
+    expect(saved).toMatchObject({ status: 200, body: { rev: 2, values: { verify: { e2e: { heal_rounds: 0 } } }, effective: { verify: { e2e: { heal_rounds: 0 } } } } });
+    expect((await a.get(`/projects/${id}/settings`)).body.effective.verify.e2e).toMatchObject({ heal_rounds: 0, start: { port: 3000 } });
+    expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { heal_rounds: 6 } } }, { "if-match": "2" })).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: ["verify", "e2e", "heal_rounds"] }] } });
+    expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { heal_rounds: 1.5 } } } })).toMatchObject({ status: 200, body: { ok: false, issues: [{ path: ["verify", "e2e", "heal_rounds"] }] } });
+    expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { heal_rounds: 5 } } } })).toMatchObject({ status: 200, body: { ok: true } });
+  });
+
   it("check, import and reset; import says no_file when the checkout has none", async () => {
     const a = app();
     const id = (await a.get("/projects")).body.projects[0].id as string;
