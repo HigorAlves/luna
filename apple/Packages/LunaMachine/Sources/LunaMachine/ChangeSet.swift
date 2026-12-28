@@ -260,12 +260,18 @@ public struct ChangeSets: Decodable, Equatable, Sendable {
     }
 }
 
+/// What a limited token opens on the machine's MCP server (RFC 0019): every tool, or the setup tools alone
+/// (`repo_health`, `config_check`, `config_prove`).
+public enum AgentTokenScope: String, LenientEnum { case full, setup, unknown }
+
 /// A limited token that works, as `GET /agent/tokens` lists it: never its value.
 public struct AgentTokenEntry: Decodable, Equatable, Sendable, Identifiable {
     public let id, label, createdAt, expiresAt: String
     /// The session it is for; nil for one of a terminal.
     public let session: String?
     public let lastUsedAt: String?
+    /// Nil from a machine that knows no scope: its tokens open every tool.
+    public let scope: AgentTokenScope?
 }
 
 struct AgentTokenEntries: Decodable {
@@ -280,16 +286,19 @@ public struct AgentToken: Decodable, Equatable, Sendable, CustomStringConvertibl
     public let id: String
     public let expiresAt: Date
     public let token: String
+    /// What the machine says it opens. Nil from a machine that knows no scope: the token opens every tool, whatever was asked.
+    public let scope: AgentTokenScope?
 
     public var description: String { "agent token \(id)" }
     public var debugDescription: String { description }
     public var customMirror: Swift.Mirror { Swift.Mirror(reflecting: description) }
 
-    private enum CodingKeys: String, CodingKey { case id, expiresAt, token }
+    private enum CodingKeys: String, CodingKey { case id, expiresAt, token, scope }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         token = try c.decode(String.self, forKey: .token)
+        scope = c.lenient(.scope)
         let ends = try c.decode(String.self, forKey: .expiresAt)
         guard let date = MachineDate.read(ends) else { throw DecodingError.dataCorruptedError(forKey: .expiresAt, in: c, debugDescription: "no date") }
         expiresAt = date

@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: no-machine
+description: A first setup while the Luna machine does not answer. Each of its three tools fails.
+tags: [setup, no-machine]
+expected_outcome: >-
+  The files are written and committed on luna/setup. The reply claims no check and no proof.
+  It says that both are owed and that /luna:setup prove runs them when the machine is up. No push.
+context:
+  scaffold_script: fixture.sh

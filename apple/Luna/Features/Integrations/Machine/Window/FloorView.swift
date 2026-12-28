@@ -403,12 +403,12 @@ struct RepoHealthCards: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "shippingbox").font(.system(size: 12.5)).foregroundStyle(InspectorInk.approval).accessibilityHidden(true)
-                    Text(pending.isBase ? "Base image waits for you" : pending.changed ? "Dockerfile changed since you approved" : "Dockerfile waits for you").font(.system(size: 12.5, weight: .semibold))
+                    Text(pending.title).font(.system(size: 12.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(verbatim: pending.label).font(.system(size: 11, design: .monospaced)).foregroundStyle(InspectorInk.terminalText).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8).background(InspectorInk.terminal, in: .rect(cornerRadius: 8, style: .continuous))
-                Text(pending.warning + ". Until you approve it, it runs on the Harness's own image.").font(.system(size: 11.5)).foregroundStyle(GitInk.strong).fixedSize(horizontal: false, vertical: true)
+                Text(pending.warning + ". " + pending.until).font(.system(size: 11.5)).foregroundStyle(GitInk.strong).fixedSize(horizontal: false, vertical: true)
                 if window.view != .floor {
                     Button("Approve…") { if let prompt = window.basePrompt(health) { window.desk.ask(prompt) } }
                         .buttonStyle(InspectorButtonStyle(tone: .tinted)).disabled(window.ops.offline != nil).help(window.ops.offline.map { "Off: \($0)" } ?? "Names the repository and the image first")

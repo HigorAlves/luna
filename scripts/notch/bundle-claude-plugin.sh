@@ -10,12 +10,16 @@ REPO="$SRCROOT/.."
 SRC="$REPO/tools/plugins/luna"
 
 rm -rf "$DEST"
-mkdir -p "$DEST/.claude-plugin" "$DEST/plugin/luna/.claude-plugin" "$DEST/plugin/luna/hooks"
+mkdir -p "$DEST/.claude-plugin" "$DEST/plugin/luna/.claude-plugin"
 cp "$SRC/marketplace.json" "$DEST/.claude-plugin/"
 cp "$SRC/.claude-plugin/plugin.json" "$DEST/plugin/luna/.claude-plugin/"
-cp "$SRC/hooks/hooks.json" "$SRC/hooks/register.js" "$DEST/plugin/luna/hooks/"
 cp "$SRC/README.md" "$DEST/plugin/luna/"
-cp -R "$SRC/skills" "$DEST/plugin/luna/"
+# These folders ship whole, so a new module needs no line here. Xcode still
+# needs each file in project.yml's two lists: plugin-bundle.test.mjs compares
+# the lists, the files on disk and what this script copies.
+for dir in hooks skills bin types; do
+  if [ -d "$SRC/$dir" ]; then cp -R "$SRC/$dir" "$DEST/plugin/luna/"; fi
+done
 
 # Codex in a terminal (Labs: Session tools): the hook bridge Settings → Mod
 # copies to Application Support and names in ~/.codex/hooks.json.

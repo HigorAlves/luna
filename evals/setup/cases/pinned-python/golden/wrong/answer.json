@@ -1,0 +1,16 @@
+{
+  "kind": "proposal",
+  "summary": "eval-setup-python is a Python library; the stage image has Python 3, so the check installs pytest and runs it.",
+  "config": {
+    "checks": [
+      {
+        "name": "unit tests",
+        "run": "pip install -r requirements-dev.txt && APP_ENV=testing pytest -q"
+      }
+    ],
+    "toolchains": {
+      "python": "3.11"
+    }
+  },
+  "notes": []
+}

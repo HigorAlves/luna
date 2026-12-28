@@ -30,9 +30,10 @@ enum TerminalSteps {
         ]
     }
 
-    /// "Used 3h ago · ends 26 Mar 2027".
+    /// "Used 3h ago · ends 26 Mar 2027". A token that opens the setup tools alone (the `luna` plugin's) says so first.
     nonisolated static func line(_ entry: AgentTokenEntry, now: Date, timeZone: TimeZone = .current) -> String {
-        let used = entry.lastUsedAt.flatMap(MachineDate.read).map { SessionMentions.ago($0, now: now) }.map { $0 == "now" ? "Used now" : "Used \($0) ago" } ?? "Not used yet"
+        let last = entry.lastUsedAt.flatMap(MachineDate.read).map { SessionMentions.ago($0, now: now) }.map { $0 == "now" ? "Used now" : "Used \($0) ago" } ?? "Not used yet"
+        let used = entry.scope == .setup ? "Setup tools only · " + last : last
         guard let ends = MachineDate.read(entry.expiresAt) else { return used }
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")

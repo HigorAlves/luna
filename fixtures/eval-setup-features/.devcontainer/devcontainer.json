@@ -1,0 +1,10 @@
+{
+  "name": "eval-setup-features",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "20.18.1" },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "postCreateCommand": "npm ci && cp .env.example .env",
+  "remoteUser": "vscode"
+}

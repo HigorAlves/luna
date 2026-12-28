@@ -126,6 +126,9 @@ struct TerminalDeskTests {
         #expect(try row(nil) == "Not used yet · ends 26 Mar 2027")
         #expect(try row("2026-12-26T11:59:40.000Z") == "Used now · ends 26 Mar 2027")
         #expect(try row("2026-12-26T09:00:00.000Z") == "Used 3h ago · ends 26 Mar 2027")
+        // The plugin's token is listed with a terminal's: its row says what it opens.
+        let setup = try JSONDecoder().decode(AgentTokenEntry.self, from: Data(#"{"id":"k9","label":"Claude Code plugin","session":null,"scope":"setup","createdAt":"2026-12-26T10:00:00.000Z","expiresAt":"2027-03-26T10:00:00.000Z","lastUsedAt":null}"#.utf8))
+        #expect(TerminalSteps.line(setup, now: MachineDate.read("2026-12-26T12:00:00.000Z")!, timeZone: .gmt) == "Setup tools only · Not used yet · ends 26 Mar 2027")
     }
 }
 #endif

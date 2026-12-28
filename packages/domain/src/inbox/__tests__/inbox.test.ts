@@ -336,6 +336,20 @@ describe("what an item names", () => {
     expect(one({ prs: [pr("ci_failed")] })).toMatchObject({ ref: { host: null }, who: { login: "them", host: null }, pr: { host: null } });
   });
 
+  it("says of a Dockerfile that waits which draft it is of", () => {
+    const items = inboxItems(facts({ bases: [{ repo: "acme/app", kind: "dockerfile", ref: "dockerfile=sha256:ab", path: ".devcontainer/Dockerfile", changed: false, draftRef: "luna/setup" }] }), now);
+    expect(items.map((i) => [i.key, i.why, i.actions.map((a) => a.id)])).toEqual([["base:acme/app:dockerfile", ".devcontainer/Dockerfile of the draft luna/setup waits for approval", ["approve"]]]);
+    // With the commit that the proof read it at: the click approves that commit's file, wherever the branch is by then.
+    const at = inboxItems(facts({ bases: [{ repo: "acme/app", kind: "dockerfile", ref: "dockerfile=sha256:ab", path: ".devcontainer/Dockerfile", changed: true, draftRef: "luna/setup", draftCommit: "1a2b3c4d5e6f".padEnd(40, "0") }] }), now);
+    expect(at[0]!.why).toBe(".devcontainer/Dockerfile of the draft luna/setup at 1a2b3c4 changed since approval");
+    expect(items[0]!.ref).toEqual({ label: "app", repo: "acme/app", number: null, url: null, host: null, branch: "luna/setup" });
+  });
+
+  it("names no branch for the default branch's own Dockerfile, nor for a base", () => {
+    const items = inboxItems(facts({ bases: [{ repo: "acme/app", kind: "dockerfile", ref: "dockerfile=sha256:ab", path: ".devcontainer/Dockerfile", changed: true }, { repo: "acme/web", kind: "base", ref: "node:22" }] }), now);
+    expect(items.map((i) => i.ref)).toEqual([{ label: "app", repo: "acme/app", number: null, url: null, host: null }, { label: "web", repo: "acme/web", number: null, url: null, host: null }]);
+  });
+
   it("a draft, a base and an MCP login carry their labels", () => {
     const draft = { ticket: "LUNA-9", id: "d1", kind: "split", status: "waiting", title: "Split it", since: null, hash: "h1" };
     const compliance = { id: "c1", kind: "policy", status: "waiting", title: "Rule", summary: "", since: "2026-10-22T00:00:00.000Z", hash: "h2" };

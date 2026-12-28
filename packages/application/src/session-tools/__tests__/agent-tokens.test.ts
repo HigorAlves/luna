@@ -24,6 +24,21 @@ describe("the tokens of agents", () => {
     expect(await tokens.holder(made.token)).toMatchObject({ id: made.id, label: "Codex", session: null });
   });
 
+  it("opens every tool when nobody says, and the setup tools alone when it is asked to", async () => {
+    const [full, setup] = [await tokens.make({ label: "Codex" }), await tokens.make({ label: "Luna mod for Claude Code", scope: "setup" })];
+    expect([full.scope, setup.scope]).toEqual(["full", "setup"]);
+    expect(await tokens.holder(setup.token)).toMatchObject({ scope: "setup", session: null });
+    expect((await tokens.list()).map((t) => t.scope).sort()).toEqual(["full", "setup"]);
+    // A setup token is a terminal's: it lives as long as one.
+    later(89 * 24);
+    expect(await tokens.holder(setup.token)).not.toBeNull();
+  });
+
+  it("makes no setup token for a session", async () => {
+    await expect(tokens.make({ label: "Export", session: "s1", scope: "setup" })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+    expect(store.rows()).toEqual([]);
+  });
+
   it("lives for a day for a session, for 90 days for a terminal, or for as long as it was asked", async () => {
     const [session, terminal, hour] = [await tokens.make({ label: "Export", session: "s1" }), await tokens.make({ label: "Codex" }), await tokens.make({ label: "Short", hours: 1 })];
     later(1);

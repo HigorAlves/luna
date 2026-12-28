@@ -242,6 +242,24 @@ describe("agent stages through packs", () => {
       expect((await reasonFor({ why: "no_base" })).options.join(" ")).not.toContain("approve the base");
     });
 
+    it("names the repository's open setup pull request, whose merge gives the repository its image (RFC 0019)", async () => {
+      const asked: string[] = [];
+      const setupPr = async (repoPath: string) => (asked.push(repoPath), { url: "https://github.com/acme/shop/pull/12", number: 12 });
+      const result = await agentRunners({ ...deps(vi.fn()), repoImages: images({ why: "no_base" }), setupPr }).triage!(context("triage"));
+      const detail = result.detail as { reason: string; options: string[] };
+      expect(asked).toEqual([context("triage").task.repoPath]);
+      expect(detail).toMatchObject({ escalation: "env_broken", step: "toolchain" });
+      expect(detail.reason).toContain(stopLine);
+      expect(detail.reason).toMatch(/The setup pull request https:\/\/github\.com\/acme\/shop\/pull\/12 is open: merging it gives the repository its image/);
+      expect(detail.options[0]).toBe("merge the setup pull request #12 (https://github.com/acme/shop/pull/12), then resume");
+      // With none open, or when it cannot be asked, the stop reads as before.
+      for (const none of [async () => null, async () => { throw new Error("GitHub is down"); }]) {
+        const plain = (await agentRunners({ ...deps(vi.fn()), repoImages: images({ why: "no_base" }), setupPr: none }).triage!(context("triage"))).detail as { reason: string; options: string[] };
+        expect(plain.reason).not.toContain("setup pull request");
+        expect(plain.options[0]).toContain("add a devcontainer");
+      }
+    });
+
     it("runs the stage as before when there is no stop line", async () => {
       const sandbox = fakeSandbox(output());
       const check = vi.fn(async () => ({ stop: [], note: ["a note"], why: "no_base" as const }));

@@ -28,10 +28,10 @@ describe("the repository routes", () => {
   });
 
   it("prove a luna.yaml by either name", async () => {
-    const start = vi.fn(async (repoPath: string) => ({ id: "j", repoPath, state: "running" as const, startedAt: "t" }));
+    const start = vi.fn(async ({ repoPath }: { repoPath: string }) => ({ id: "j", repoPath, state: "running" as const, startedAt: "t", draft: false, configFrom: "settings" as const, reports: [] }));
     const { send } = areaApp({ routes: reposRoutes(deps({ configProofs: { start } as unknown as ConfigProofs })) });
     for (const repoPath of SLUGS) expect((await send("POST", "/repos/config/prove", { repoPath })).status).toBe(202);
-    expect(start.mock.calls).toEqual(SLUGS.map(() => [REPO]));
+    expect(start.mock.calls).toEqual(SLUGS.map(() => [{ repoPath: REPO }]));
   });
 
   it("set a repository up by either name, and make no card for a name they do not know", async () => {

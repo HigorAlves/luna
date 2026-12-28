@@ -1,5 +1,6 @@
 // What a repository's `.devcontainer/devcontainer.json` gives the machine: an image, a Dockerfile to build, and non-secret container env.
 // The file is JSONC and repo-controlled text. Every other key is listed as "not applied" with the reason, never silently ignored.
+import { isAbsolute, posix } from "node:path";
 
 /** JSON with `//` and block comments and trailing commas removed; text inside strings is kept as it is. */
 export function stripJsonc(text: string): string {
@@ -41,6 +42,18 @@ export interface DevcontainerDockerfile {
   dockerfile: string;
   context: string | null;
   args: Record<string, string>;
+}
+
+const ARG_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Where the build of a devcontainer.json is, as paths from the repository root, and the args docker gets. `dir` is the folder of the devcontainer.json. */
+export function devcontainerBuildAt(dir: string, build: DevcontainerDockerfile): { ok: true; path: string; contextRel: string; args: Record<string, string> } | { ok: false; reason: string } {
+  const relOf = (raw: string) => posix.normalize(posix.join(dir, raw)).replace(/(.)\/+$/, "$1");
+  const leaves = (raw: string) => isAbsolute(raw) || raw.startsWith("/") || relOf(raw) === ".." || relOf(raw).startsWith("../");
+  const context = build.context ?? ".";
+  if (leaves(build.dockerfile)) return { ok: false, reason: "the Dockerfile leaves the repository (through .. or an absolute path)" };
+  if (leaves(context)) return { ok: false, reason: "the build context leaves the repository (through .. or an absolute path)" };
+  return { ok: true, path: relOf(build.dockerfile), contextRel: relOf(context), args: Object.fromEntries(Object.entries(build.args).filter(([name]) => ARG_NAME.test(name))) };
 }
 
 export type Devcontainer = { ok: true; image: string | null; dockerfile: DevcontainerDockerfile | null; containerEnv: Record<string, string>; notApplied: string[] } | { ok: false; reason: string };

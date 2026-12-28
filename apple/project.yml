@@ -90,7 +90,8 @@ targetTemplates:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     postBuildScripts:
       # Settings → Mod installs the luna mod from inside the app. A file the mod
-      # ships must be listed in both lists and in bundle-claude-plugin.sh.
+      # ships must be listed in both lists (plugin-bundle.test.mjs compares them
+      # with the files on disk and with what bundle-claude-plugin.sh copies).
       - name: Bundle the luna Claude Code plugin
         script: "\"$SRCROOT/../scripts/notch/bundle-claude-plugin.sh\""
         # Never print the build's environment in the log: a release build's
@@ -101,7 +102,22 @@ targetTemplates:
           - $(SRCROOT)/../tools/plugins/luna/marketplace.json
           - $(SRCROOT)/../tools/plugins/luna/.claude-plugin/plugin.json
           - $(SRCROOT)/../tools/plugins/luna/hooks/hooks.json
-          - $(SRCROOT)/../tools/plugins/luna/hooks/register.js
+          - $(SRCROOT)/../tools/plugins/luna/hooks/register.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/commands.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/events.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/permission.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/poll.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/socket.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/state.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/tools.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/buddy.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/facts.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/machine.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/pane.tsx
+          - $(SRCROOT)/../tools/plugins/luna/hooks/record.ts
+          - $(SRCROOT)/../tools/plugins/luna/hooks/view.ts
+          - $(SRCROOT)/../tools/plugins/luna/bin/luna
+          - $(SRCROOT)/../tools/plugins/luna/types/index.d.ts
           - $(SRCROOT)/../tools/plugins/luna/README.md
           - $(SRCROOT)/../tools/plugins/luna/skills/setup/SKILL.md
           - $(SRCROOT)/../tools/plugins/luna/skills/setup/references/check-splitting.md
@@ -112,7 +128,22 @@ targetTemplates:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/.claude-plugin/marketplace.json
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/.claude-plugin/plugin.json
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/hooks.json
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/register.js
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/register.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/commands.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/events.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/permission.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/poll.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/socket.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/state.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/tools.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/buddy.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/facts.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/machine.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/pane.tsx
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/record.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/hooks/view.ts
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/bin/luna
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/types/index.d.ts
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/README.md
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/skills/setup/SKILL.md
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ClaudePlugin/plugin/luna/skills/setup/references/check-splitting.md

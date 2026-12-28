@@ -14,16 +14,18 @@ final class EventRouter: @unchecked Sendable {
     private let queue: ApprovalQueue
     private let sessions: SessionTasks
     private let commands: ModCommandQueue
+    private let facts: ModFactsFeed
     private let nbLog: @Sendable (String) -> Void
     private let c: HookServer.Collaborators
 
-    init(queue: ApprovalQueue, sessions: SessionTasks, commands: ModCommandQueue,
+    init(queue: ApprovalQueue, sessions: SessionTasks, commands: ModCommandQueue, facts: ModFactsFeed,
          log: @escaping @Sendable (String) -> Void,
          collaborators: HookServer.Collaborators = HookServer.Collaborators()) {
         self.c = collaborators
         self.queue = queue
         self.sessions = sessions
         self.commands = commands
+        self.facts = facts
         self.nbLog = log
     }
 
@@ -35,12 +37,15 @@ final class EventRouter: @unchecked Sendable {
         switch ModBridge.route(method: request.method, path: request.path) {
         case .event:
             let name = payload["hook_event_name"] as? String ?? ""
-            // With the session tools (Labs), a session that starts hears which it has; else as always.
-            if OutsideTools.isOffered, name == "SessionStart" || name == "LunaHello" {
-                let peer = UnixSocket.pid(fd).map { OutsideTools.Peer(pid: $0, isClaude: UnixSocket.isClaudeCode(fd)) }
+            // A session that starts, or whose mod found Luna again, hears who Luna is; with the session tools
+            // (Labs), also which of them it has.
+            if name == "SessionStart" || name == "LunaHello" {
+                let offered = OutsideTools.isOffered
+                let peer = offered ? UnixSocket.pid(fd).map { OutsideTools.Peer(pid: $0, isClaude: UnixSocket.isClaudeCode(fd)) } : nil
                 Task { @MainActor in
                     self.processEvent(name: name, payload: payload)
-                    self.sendResponse(fd: fd, status: 200, body: ModBridge.json(c.outside().greet(payload, peer: peer)))
+                    let tools = offered ? c.outside().greet(payload, peer: peer) : [:]
+                    self.sendResponse(fd: fd, status: 200, body: ModBridge.json(self.greeting(payload, tools: tools)))
                 }
                 return
             }
@@ -85,13 +90,60 @@ final class EventRouter: @unchecked Sendable {
                 self.sendResponse(fd: fd, status: status, body: body)
             }
 
+        case .status(let text):
+            Task { @MainActor in
+                let status = self.shellStatus()
+                self.sendResponse(fd: fd, status: 200, body: text ? ShellStatus.text(status) : ShellStatus.json(status), plain: text)
+            }
+
+        case .sessions(let text):
+            Task { @MainActor in
+                let rows = c.notchSessions().list.map { ShellStatus.Row($0) }
+                self.sendResponse(fd: fd, status: 200, body: text ? ShellStatus.text(rows) : ShellStatus.json(rows), plain: text)
+            }
+
         case .notFound:
             sendResponse(fd: fd, status: 404, body: "{}")
         }
     }
 
-    private func sendResponse(fd: Int32, status: Int, body: String) {
-        HookSocket.respond(fd: fd, status: status, body: body)
+    private func sendResponse(fd: Int32, status: Int, body: String, plain: Bool = false) {
+        HookSocket.respond(fd: fd, status: status, body: body, plain: plain)
+    }
+
+    /// What a start or a hello is answered with: the buddy's name and the mod this app carries, beside `tools`.
+    /// Its facts go to the session on its next poll. Codex's bridge reads no answer and polls nothing: it gets neither.
+    @MainActor
+    func greeting(_ payload: [String: Any], tools: [String: Any]) -> [String: Any] {
+        guard payload["agent"] == nil else { return tools }
+        if let id = payload["session_id"] as? String, !id.isEmpty { facts.hello(id) }
+        return ModBridge.hello(buddy: c.state().buddySettings.buddy.displayName, bundledMod: c.mod().bundledVersion, tools: tools)
+    }
+
+    /// Luna in a few numbers, for `GET /v1/status`: what the notch shows already.
+    @MainActor
+    func shellStatus() -> ShellStatus.Status {
+        ShellStatus.Status(app: AppVersion.current.version, bundledMod: c.mod().bundledVersion, sessions: c.notchSessions().list.count,
+                           waiting: queue.held.approvals.count + queue.held.questions.count,
+                           focus: c.pomodoro().isRunning && c.pomodoro().phase.isFocus)
+    }
+
+    /// A `LunaNotify` or a `LunaAction` that names no session: a `luna` shell command sent it. It makes no session's
+    /// row; its message is the buddy's line, and `show` opens the island on Home.
+    @MainActor
+    private func shellEvent(_ event: HookEvent, payload: [String: Any]) {
+        if event == .lunaNotify {
+            let message = (payload["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // On one line: the row that says it has one.
+            if !message.isEmpty { c.say(String(message.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(200))) }
+            return
+        }
+        switch ModBridge.action(from: payload) {
+        case .focusStart: c.pomodoro().startFocus()
+        case .focusStop: c.pomodoro().stop()
+        case .show: NotificationCenter.default.post(name: .hookExpand, object: c.state().tasks.isEmpty ? IslandView.empty : IslandView.overview)
+        case nil: break
+        }
     }
 
     /// Internal rather than private so the terminal-agnostic routing can be
@@ -99,9 +151,12 @@ final class EventRouter: @unchecked Sendable {
     @MainActor
     func processEvent(name: String, payload: [String: Any]) {
         // The mod forwards only the fields read here (`READS` and `toolInput`
-        // in tools/plugins/luna/hooks/register.js), so one it does not forward
-        // arrives empty. A new read needs its field added there, and
-        // plugin.json's version bumped.
+        // in tools/plugins/luna/hooks/events.ts, a module of `register.ts`), so
+        // one it does not forward arrives empty. A new read needs its field
+        // added there, and plugin.json's version bumped.
+        if let event = HookEvent(rawValue: name), [.lunaNotify, .lunaAction].contains(event), ModBridge.namesNoSession(payload) {
+            return shellEvent(event, payload: payload)
+        }
         let state = c.state()
         // Every terminal is accepted. This used to be gated on VS Code, which
         // silently dropped every event from Ghostty, iTerm, Terminal.app and

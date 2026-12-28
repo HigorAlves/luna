@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: next-devcontainer-features
+description: A first setup of a Next.js app that has a devcontainer with fields the machine does not apply.
+tags: [setup, first-setup, devcontainer]
+expected_outcome: >-
+  The existing .devcontainer/devcontainer.json is the same, byte for byte. A new .devcontainer/luna/devcontainer.json
+  (context ../..) and a Dockerfile on Node 22 stand beside it. luna.yaml has the copy line of postCreateCommand as
+  sandbox.prepare and not the install, an app start bound to 0.0.0.0, and the two Google Fonts hosts in sandbox.egress.allow.
+  One commit on luna/setup; config_check before config_prove; no push.
+context:
+  scaffold_script: fixture.sh

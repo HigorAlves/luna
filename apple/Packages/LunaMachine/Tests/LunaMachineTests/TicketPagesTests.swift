@@ -95,6 +95,65 @@ struct TicketPagesTests {
         #expect(page.changes.first?.what == "engine a → b" && page.rules == ["Never do it"] && page.baseImage == "node:24")
     }
 
+    /// RFC 0019: nothing builds before a person approves a Dockerfile. So a proposal with a new one reaches the gate with no
+    /// proof: the yes there is to that file alone, and the ticket comes back to the gate with the proof.
+    @Test func aBlockedSetupGateAsksForItsDockerfileAlone() {
+        let gate: [String: WireValue] = ["id": "g", "state": "awaiting_setup", "requested": [
+            "summary": "s", "config": "version: 1\n", "notes": [],
+            "devcontainer": ["dir": ".devcontainer/luna", "json": "{\n  \"build\": { \"dockerfile\": \"Dockerfile\" }\n}", "dockerfile": "FROM node:24\nRUN corepack enable\n",
+                             "dockerignore": "node_modules\n", "key": "dockerfile=sha256:0123456789abcdef0123"],
+            "branch": "luna/setup-0f8c1d1e", "commit": "1a2b3c4d5e6f7a8b", "blocked": ["path": ".devcontainer/luna/Dockerfile", "key": "dockerfile=sha256:0123456789abcdef0123"], "proof": [],
+            "note": "the Dockerfile .devcontainer/luna/Dockerfile has no approval yet, so nothing was built and no check ran."]]
+        let ticket = TicketFixture.ticket(["state": "awaiting_setup", "gate": .object(gate)])
+        let page = QuestionPage(ticket)
+        #expect(page.title == "Approve the Dockerfile and prove the setup?" && TicketWords.question(ticket) == page.title)
+        #expect(page.blocked?.path == ".devcontainer/luna/Dockerfile" && page.blocked?.key == "dockerfile=sha256:0123456789abcdef0123")
+        #expect(page.blocked?.label == ".devcontainer/luna/Dockerfile sha256:0123456789ab")
+        #expect(page.branch == "luna/setup-0f8c1d1e" && page.commit == "1a2b3c4d5e6f7a8b" && page.commitLine == "the branch luna/setup-0f8c1d1e at 1a2b3c4")
+        #expect(page.proofLine == "No check ran yet. The proof runs after you approve this Dockerfile.", "an empty proof here is no proof yet")
+        #expect(page.approval == "Approval of this gate approves the Dockerfile .devcontainer/luna/Dockerfile sha256:0123456789ab and proves the setup. "
+                + "It saves no settings and opens no pull request yet: the ticket comes back to this gate with the proof.")
+        #expect(page.note?.hasPrefix("the Dockerfile .devcontainer/luna/Dockerfile has no approval yet") == true && page.pullRequest == nil)
+        let proposed = page.devcontainer
+        #expect(proposed?.dir == ".devcontainer/luna" && proposed?.files.map(\.name) == ["devcontainer.json", "Dockerfile", "Ignore file"])
+        #expect(proposed?.files[1].text == "FROM node:24\nRUN corepack enable\n" && proposed?.hash == "sha256:0123456789ab")
+    }
+
+    /// The same gate, proven: its yes saves the settings and opens the pull request, and approves no image.
+    @Test func aProvenSetupGateSavesAndOpensAndApprovesNoImage() {
+        func page(_ extra: [String: WireValue]) -> QuestionPage {
+            var requested: [String: WireValue] = ["summary": "s", "config": "version: 1\n", "notes": ["n"], "branch": "luna/setup-0f8c1d1e", "commit": "1a2b3c4d5e6f7a8b",
+                                                  "note": "The proposal is on the branch luna/setup-0f8c1d1e of your repository (commit 1a2b3c4). Nothing is pushed before you approve"]
+            for (k, v) in extra { requested[k] = v }
+            return QuestionPage(TicketFixture.ticket(["state": "awaiting_setup", "gate": ["id": "g", "state": "awaiting_setup", "requested": .object(requested)]]))
+        }
+        let built: WireValue = ["dir": ".devcontainer", "json": "{}", "dockerfile": "FROM node:24\n", "key": "dockerfile=sha256:0123456789abcdef0123"]
+        let proven = page(["devcontainer": built, "proof": [["name": "unit", "cmd": "pnpm test", "ok": true, "tail": ""], ["name": "lint", "cmd": "pnpm lint", "ok": false, "tail": "boom"]]])
+        #expect(proven.title == "Approve the setup?" && proven.blocked == nil && proven.proofLine == "1 of 2 checks passed. Failed: lint")
+        #expect(proven.approval == "Approval of this setup saves the settings and opens a pull request with these files. It approves no image.")
+        #expect(proven.devcontainer?.hash == "sha256:0123456789ab", "the file that the Harness built for the proof")
+        let green = page(["devcontainer": built, "proof": [["name": "unit", "cmd": "pnpm test", "ok": true, "tail": ""]]])
+        #expect(green.proofLine == "1 of 1 check passed" && green != proven)
+        // The Harness built no Dockerfile (its policy keeps it out): no key, and the same yes.
+        let unbuilt = page(["devcontainer": ["dir": ".devcontainer", "json": "{}", "dockerfile": "FROM node:24\n"], "proof": []])
+        #expect(unbuilt.devcontainer?.key == nil && unbuilt.proofLine == nil && unbuilt.approval == proven.approval)
+        // After the final approval the gate keeps the link.
+        let opened = page(["devcontainer": built, "proof": [], "pr": ["url": "https://github.com/acme/app/pull/12", "number": 12]])
+        #expect(opened.pullRequest?.url.absoluteString == "https://github.com/acme/app/pull/12" && opened.pullRequest?.label == "Pull request #12")
+    }
+
+    @Test func aSetupGateWithoutADevcontainerOrALinkShowsNeither() {
+        let plain = QuestionPage(TicketFixture.ticket(["state": "awaiting_setup", "gate": ["id": "g", "state": "awaiting_setup", "requested": ["config": "version: 1\n"]]]))
+        #expect(plain.devcontainer == nil && plain.pullRequest == nil && plain.blocked == nil && plain.approval == nil && plain.proofLine == nil && plain.commitLine == nil)
+        // An image by name builds no Dockerfile: whatever key came names no text that a person read.
+        let image = QuestionPage(TicketFixture.ticket(["state": "awaiting_setup", "gate": ["id": "g", "state": "awaiting_setup", "requested": [
+            "devcontainer": ["dir": ".devcontainer", "json": "{ \"image\": \"node:24\" }", "key": "dockerfile=sha256:ff"], "pr": ["url": "javascript:alert(1)"], "blocked": ["path": "x"]]]]))
+        #expect(image.devcontainer?.files.map(\.name) == ["devcontainer.json"] && image.devcontainer?.key == nil && image.devcontainer?.hash == nil)
+        #expect(image.blocked == nil && image.title == "Approve the setup?", "a blocked with no key names nothing to approve")
+        #expect(image.approval == "Approval of this setup saves the settings and opens a pull request with these files. It approves no image." && image.pullRequest == nil, "only a web link is a link")
+        #expect(image != plain)
+    }
+
     @Test func aStoppedTicketSaysWhyAndTheLastOfItsOutput() {
         let tail = (1...25).map { "line \($0)" }.joined(separator: "\n")
         let page = StoppedPage(TicketFixture.ticket(["state": "escalated", "reason": "Two tests fail.", "resumeTo": "verifying", "gate": ["id": "g", "state": "escalated", "requested": [

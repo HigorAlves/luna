@@ -63,6 +63,14 @@ describe("the pull request a task holds locally", () => {
     expect(localPr(base())).toBeNull();
   });
 
+  it("is, for a setup ticket, the pull request that its approval opened (RFC 0019); a feature ticket's own pull request is never its repository's setup", () => {
+    const setup = { kind: "setup.pr_opened", payload: { url: "https://github.com/acme/app/pull/12", number: 12, branch: "luna/setup-0a1b2c3d" } };
+    const ticket = { ...base().task, branch: null, state: "closed" as const };
+    expect(localPr(base({ task: { ...ticket, route: "setup" }, events: [setup] }))).toEqual({ repo: "acme/app", number: 12, url: "https://github.com/acme/app/pull/12", state: "open", headRef: "luna/setup-0a1b2c3d", baseRef: null });
+    expect(localPr(base({ task: { ...ticket, route: "feature" }, events: [setup] }))).toBeNull();
+    expect(localPr(base({ task: { ...ticket, route: "feature" }, events: [setup, opened(7)] }))).toMatchObject({ number: 7 });
+  });
+
   it("is merged once the log says it merged, and never a pull request of a host other than github.com", () => {
     expect(localPr(base({ events: [opened(7), { kind: "ship.merged", payload: {} }] }))).toMatchObject({ number: 7, state: "merged" });
     expect(localPr(base({ task: { ...base().task, repo: "git.example.com/acme/app" }, events: [opened(7)] }))).toBeNull();

@@ -31,6 +31,10 @@ export interface InstallChoices {
   yarnBerry: boolean;
 }
 
+/** The names of what an install leaves in a work folder, at any depth: the dependencies that the install's stamp says are there. A step that removes
+ *  build output from a clone keeps every path with one of these names in it, so the stamp stays true and no install runs again for nothing. */
+export const INSTALL_OUTPUTS: readonly string[] = ["node_modules", ".venv", "vendor", ".yarn", ".pnp.cjs", ".pnp.loader.mjs", ".pnp.data.json"];
+
 const NO_SCRIPT_INSTALL = new Set(["poetry.lock", "Pipfile.lock", "Gemfile.lock"]);
 
 function stepOf(lockfile: string, { scripts, yarnBerry }: InstallChoices): InstallStep | null {

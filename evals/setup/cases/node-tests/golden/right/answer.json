@@ -12,6 +12,11 @@
       "node": "24"
     }
   },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"golden-task (Luna sandbox)\",\n  // The context is the repository root.\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }\n}\n",
+    "dockerfile": "FROM node:24-bookworm\n"
+  },
   "notes": [
     "No lockfile and no dependencies: nothing needs installing before the tests."
   ]

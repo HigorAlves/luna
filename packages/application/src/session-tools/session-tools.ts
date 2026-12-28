@@ -1,5 +1,6 @@
 // The tools of the machine's MCP server at work (RFC 0018): what an agent asks is read from the board, GitHub, Jira and the backlog, and what it proposes
 // becomes a card. A wrong name, a refusal and a failure are the tool's answer, in words that let the agent ask again.
+// A token of the `setup` scope runs the setup tools and no other (RFC 0019).
 import { randomBytes } from "node:crypto";
 
 import { z } from "zod";
@@ -14,20 +15,25 @@ import { pullOf } from "@hardness/domain/tasks";
 import { SiteRequiredError } from "@application/jira/jira.ts";
 import { OwnTicket, heldTicket } from "./own-ticket.ts";
 import type { SessionToolsOptions } from "./ports.ts";
+import { SetupTools } from "./setup-tools.ts";
 import { type ProposedRow, SESSION_TOOLS, type SessionToolName, type ToolArgs } from "./tool-list.ts";
 import { Wrong } from "./wrong.ts";
 
 export interface ToolAnswer {
   text: string;
   isError: boolean;
+  /** The same answer as a few fixed words, for a client that reads no text. Only `repo_health` has one. */
+  structured?: Record<string, string>;
 }
+/** What a tool gives back: its text, or its text with the fixed words beside it. */
+type Told = string | { text: string; structured: Record<string, string> };
 /** Who asks: the holder of the token, and what tells the machine that nobody waits for the answer any more. */
 interface Call {
   caller: AgentToken;
   mark: string;
   signal: AbortSignal | undefined;
 }
-type Handlers = { [N in SessionToolName]: (args: ToolArgs<N>, call: Call) => Promise<string> };
+type Handlers = { [N in SessionToolName]: (args: ToolArgs<N>, call: Call) => Promise<Told> };
 
 const WAIT_MS = 4 * 60_000;
 /** The rows that one place gives to a search of them all. */
@@ -45,25 +51,29 @@ function pull(name: string): { repo: string; number: number } {
   return named;
 }
 const sameName = (a: string | null | undefined, b: string): boolean => a?.toLowerCase() === b.toLowerCase();
+const SETUP_TOOLS = Object.entries(SESSION_TOOLS).flatMap(([name, { setup }]) => (setup ? [name] : []));
 
 export class SessionTools {
   private readonly rate = new ToolRate();
   private readonly now: () => Date;
   private readonly waitMs: number;
   private readonly own: OwnTicket;
-  /** What an MCP server lists. Those of a session's `own` ticket are for a caller that has a session. */
-  readonly list = Object.entries(SESSION_TOOLS).map(([name, { description, input, readOnly, own }]) => ({ name: name as SessionToolName, description, input, readOnly: readOnly ?? true, own: own ?? false }));
+  private readonly setup: SetupTools;
+  /** What an MCP server lists. Those of a session's `own` ticket are for a caller that has a session. A token of the `setup` scope gets the `setup` ones alone. */
+  readonly list = Object.entries(SESSION_TOOLS).map(([name, { description, input, readOnly, own, setup }]) => ({ name: name as SessionToolName, description, input, readOnly: readOnly ?? true, own: own ?? false, setup: setup ?? false }));
 
   constructor(private readonly on: SessionToolsOptions) {
     this.now = on.now ?? (() => new Date());
     this.waitMs = on.waitMs ?? WAIT_MS;
     this.own = new OwnTicket(on.own);
+    this.setup = new SetupTools({ setup: on.setup, proofs: on.proofs, tickets: () => on.reads.tickets(), waitMs: this.waitMs });
   }
 
   async call(name: string, args: unknown, caller: AgentToken, signal?: AbortSignal): Promise<ToolAnswer> {
     const call: Call = { caller, mark: randomBytes(4).toString("hex"), signal };
     try {
-      return { text: this.on.redact(await this.run(name, args, call)), isError: false };
+      const told = await this.run(name, args, call);
+      return typeof told === "string" ? { text: this.on.redact(told), isError: false } : { text: this.on.redact(told.text), isError: false, structured: told.structured };
     } catch (error) {
       if (error instanceof Wrong) return { text: this.on.redact(error.message), isError: true };
       if (!(error instanceof Error)) throw error;
@@ -72,15 +82,17 @@ export class SessionTools {
     }
   }
 
-  private run(name: string, given: unknown, call: Call): Promise<string> {
+  private run(name: string, given: unknown, call: Call): Promise<Told> {
     if (!Object.hasOwn(SESSION_TOOLS, name)) throw new Wrong(`There is no tool ${said(name)}.`);
     const known = name as SessionToolName;
-    const { input, outside } = SESSION_TOOLS[known] as { input: z.ZodObject; outside?: (args: unknown) => boolean };
+    const { input, outside, setup } = SESSION_TOOLS[known] as { input: z.ZodObject; outside?: (args: unknown) => boolean; setup?: true };
+    // The server lists a setup token these tools alone. This holds whatever a server lists.
+    if (call.caller.scope !== "full" && !setup) throw new Wrong(`A setup token does not run ${known}. It runs ${SETUP_TOOLS.join(", ")}.`);
     const read = input.safeParse(given ?? {});
     if (!read.success) throw new Wrong(z.prettifyError(read.error));
     const reaches = outside?.(read.data) ?? false;
     if (!this.rate.take(call.caller.id, reaches, this.now().getTime())) throw new Wrong(`That is ${reaches ? `${OUTSIDE_CALLS_A_MINUTE} calls to Jira or GitHub` : `${CALLS_A_MINUTE} calls`} a minute at most: wait, and ask for less.`);
-    return (this.handlers[known] as (args: unknown, call: Call) => Promise<string>)(read.data, call);
+    return (this.handlers[known] as (args: unknown, call: Call) => Promise<Told>)(read.data, call);
   }
 
   private readonly handlers: Handlers = {
@@ -119,6 +131,12 @@ export class SessionTools {
       return this.own.check({ ...held, subtasks: await this.on.reads.subtasks(held.id) }, args);
     },
     task_update: async (args, { caller }) => this.own.update(await this.held(caller), args),
+    repo_health: async (args, { mark }) => {
+      const { text, structured } = await this.setup.health(args, mark);
+      return { text, structured: { ...structured } };
+    },
+    config_check: async (args) => this.setup.check(args),
+    config_prove: (args, { mark, signal }) => this.setup.prove(args, mark, signal),
     changes_propose: (args, call) => this.propose(args, call),
     changes_status: async ({ id }, { caller, mark }) => {
       const mine = sourceOf(caller).id;

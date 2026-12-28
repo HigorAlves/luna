@@ -90,6 +90,30 @@ struct ModSettingsPane: View {
                     .monospacedDigit()
                     .foregroundStyle(connected > 0 ? .green : .secondary)
             }
+            if manager.installed?.isEnabled == true, manager.setupTools != .noHarness {
+                SettingsRow(title: "Harness tools", symbol: "wrench.and.screwdriver", subtitle: Self.setupSubtitle(manager.setupTools)) {
+                    if manager.setupTools == .notSaved {
+                        Button("Set Up") {
+                            Task {
+                                await manager.setUpTools()
+                                flash(manager.setupTools == .notSaved ? "Could not set up the Harness tools — see Details." : "The mod has the Harness's setup tools.")
+                            }
+                        }
+                        .disabled(manager.isWorking || !manager.cliIsRecentEnough)
+                    } else {
+                        Text("Set up")
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the plugin's token is for, and that Luna keeps it current.
+    nonisolated static func setupSubtitle(_ tools: ClaudePluginManager.SetupTools) -> String? {
+        switch tools {
+        case .noHarness: nil
+        case .notSaved: "Give the mod a token that opens the Harness's setup tools only: /luna:setup reads and proves with it, and applies nothing."
+        case .saved(let until): "/luna:setup reads and proves on your Harness. Its token opens the setup tools only and ends \(ClaudePluginInstaller.day(until)); Luna replaces it before then."
         }
     }
 
@@ -98,7 +122,7 @@ struct ModSettingsPane: View {
         case .noCLI:
             return "Install Claude Code, then come back to this pane."
         case .ready where !manager.cliIsRecentEnough:
-            return "Mods need \(ClaudePluginInstaller.minimumVersion) or later — run claude update. The mod installs now and loads once Claude Code is updated."
+            return "The mod needs \(ClaudePluginInstaller.minimumVersion) or later — run claude update. The mod installs now and loads once Claude Code is updated."
         default:
             return nil
         }
@@ -197,11 +221,11 @@ struct ModSettingsPane: View {
     #if APPSTORE
     private var appStoreInstructions: some View {
         let marketplace = ClaudePluginInstaller.bundledMarketplace?.path ?? "/Applications/Luna.app/Contents/Resources/ClaudePlugin"
-        let commands = "claude plugin marketplace add \"\(marketplace)\"\nclaude plugin install luna@luna"
+        let commands = Self.appStoreCommands(marketplace: marketplace)
         return VStack(alignment: .leading, spacing: 12) {
             SettingsCard {
                 SettingsRow(title: "Install from Terminal", symbol: "terminal",
-                            subtitle: "Luna's App Store version cannot run Claude Code itself. Paste these two commands into a terminal.") {
+                            subtitle: "Luna's App Store version cannot run Claude Code itself. Paste these commands into a terminal.") {
                     Button("Copy") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(commands, forType: .string)
@@ -219,10 +243,20 @@ struct ModSettingsPane: View {
                         .foregroundStyle(connected > 0 ? .green : .secondary)
                 }
             }
+            SettingsFootnote(text: Self.appStoreHarnessNote)
             SettingsFootnote(text: "Requires Claude Code \(ClaudePluginInstaller.minimumVersion) or later. If you move Luna, run the first command again.")
         }
     }
     #endif
+
+    /// The lines a person pastes. No token is in them: the last one only lists the mod's two options for a Harness.
+    nonisolated static func appStoreCommands(marketplace: String) -> String {
+        "claude plugin marketplace add \"\(marketplace)\"\nclaude plugin install \(ClaudePluginInstaller.pluginId)\n\(ClaudePluginInstaller.configureByHand)"
+    }
+
+    /// Where the two options are set, and where their token comes from.
+    nonisolated static let appStoreHarnessNote = "The last command lists the mod's two options for a Harness. Set them in Claude Code with \(ClaudePluginInstaller.configureInClaude), which asks for each: no token goes in a pasted line. "
+        + "The token comes from your Harness: ask it for one with the scope “setup” (POST /agent/tokens)."
 }
 
 /// Luna's old settings hooks, if any are left. The App Store build reaches

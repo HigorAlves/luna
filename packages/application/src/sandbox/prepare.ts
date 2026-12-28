@@ -8,7 +8,7 @@
 // stamp (`<state>/tasks/<task>/install/<sha1 of the clone>.json`, field `prepared`), so a reused clone does not run it again; an install that runs
 // rewrites the stamp, and the commands run again over the new dependencies.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type SandboxExec } from "@application/shared/ports/sandbox.ts";
@@ -27,6 +27,10 @@ export type PrepareDeps = Pick<InstallDeps, "stateDir" | "policies" | "repoImage
   /** The repository's devcontainer `containerEnv`, for the commands' own container. */
   containerEnvOf?(repoPath: string): Promise<Record<string, string>>;
   egress?: EgressPolicy;
+  /** The clones that stay between runs of different configs (a repository's proof clones). In one of them, what other prepare commands built is
+   *  removed before these run, and when there are none any more: a run must not pass on what the commands of another config left.
+   *  `removeBuilt` removes what the commit ignores, except what the install made. Absent, nothing is removed. */
+  kept?: { is(workspace: string): boolean; removeBuilt(workspace: string): Promise<unknown> };
 };
 
 const tail = (text: string): string => safe(text.trimEnd().split("\n").slice(-TAIL_LINES).join("\n")).slice(0, 2000);
@@ -41,13 +45,36 @@ function failingLine(text: string): string {
 /** The install's stamp for a clone: the file `ensureInstalled` writes, which this step adds a field to. */
 const stampOf = (stateDir: string, taskId: string, workspace: string): string => join(stateDir, "tasks", taskId, "install", `${createHash("sha1").update(workspace).digest("hex")}.json`);
 
+/** Which prepare commands may have left output in a kept clone: written before they run, so a run that failed half way counts too. It is a file of its
+ *  own, because an install that runs writes the stamp anew. */
+const builtOf = (stateDir: string, taskId: string, workspace: string): string => stampOf(stateDir, taskId, workspace).replace(/\.json$/, ".built.json");
+
+/** Forgets that the prepare commands ran in a clone: for one that moved to another commit (a repository's proof clone), where what they built is of
+ *  the old commit. The install's own key stays, so the install is still skipped while the image and the lockfiles are the same. */
+export async function forgetPrepared(stateDir: string, taskId: string, workspace: string): Promise<void> {
+  const stamp = stampOf(stateDir, taskId, workspace);
+  const stamped = await readFile(stamp, "utf8").then((t) => JSON.parse(t) as Record<string, unknown>, () => null);
+  if (!stamped || !("prepared" in stamped)) return;
+  const { prepared: _prepared, ...rest } = stamped;
+  await writeFile(stamp, JSON.stringify(rest));
+}
+
 /** Runs the repository's prepare commands in the clone unless its stamp says they were run since the last install. */
 export async function ensurePrepared(deps: PrepareDeps, input: InstallInput): Promise<InstallOutcome> {
   const none: InstallOutcome = { ok: true, ran: [], notes: [], blocked: [] };
   const policy = await deps.policies.for(input.repoPath);
   const commands = policy.factory.sandbox.prepare ?? [];
-  if (commands.length === 0) return none;
-  const key = createHash("sha1").update(JSON.stringify(commands)).digest("hex");
+  const key = commands.length === 0 ? null : createHash("sha1").update(JSON.stringify(commands)).digest("hex");
+  const built = deps.kept?.is(input.workspace) ? builtOf(deps.stateDir, input.taskId, input.workspace) : null;
+  if (built) {
+    const was = await readFile(built, "utf8").then((t) => (JSON.parse(t) as { prepared?: unknown }).prepared, () => undefined);
+    if (typeof was === "string" && was !== key) {
+      await deps.kept!.removeBuilt(input.workspace);
+      await forgetPrepared(deps.stateDir, input.taskId, input.workspace);
+      await rm(built, { force: true });
+    }
+  }
+  if (key === null) return none;
   const stamp = stampOf(deps.stateDir, input.taskId, input.workspace);
   const stamped = await readFile(stamp, "utf8").then((t) => JSON.parse(t) as Record<string, unknown>, () => ({}) as Record<string, unknown>);
   if (stamped.prepared === key) return none;
@@ -61,6 +88,10 @@ export async function ensurePrepared(deps: PrepareDeps, input: InstallInput): Pr
   const timings: StepTiming[] = [];
   let failed: string | null = null;
   const dirtyBefore = await deps.dirtyFiles(input.workspace).catch(() => []);
+  if (built) {
+    await mkdir(join(built, ".."), { recursive: true });
+    await writeFile(built, JSON.stringify({ prepared: key }));
+  }
   for (const command of commands) {
     const began = Date.now();
     const result: ExecResult & { blocked?: BlockedRow[] } = await deps.exec(

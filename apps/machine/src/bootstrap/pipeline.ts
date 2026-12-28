@@ -18,9 +18,9 @@ import { uniqueRepoForProject } from "@hardness/application/pipeline";
 import { candidateRepos } from "@hardness/application/planning";
 import { priorityTruth, escalationTruthWriter, evidenceFeedbackWriter, groundTruthWriter, writeTruthFile } from "@hardness/application/agents";
 import type { DedupAnswer } from "@hardness/application/github";
-import { expireKept } from "@hardness/application/sandbox";
+import { approveSetupDockerfile, expireKept } from "@hardness/application/sandbox";
 import { ownCalls } from "@hardness/application/agents";
-import { Pipeline } from "@hardness/application/pipeline";
+import { Pipeline, openSetupPr } from "@hardness/application/pipeline";
 import { GIT, SANDBOX } from "@hardness/application/shared";
 import { Container } from "../container.ts";
 import { repoRefs } from "@hardness/application/projects";
@@ -230,6 +230,21 @@ export async function buildPipeline(m: Machine): Promise<Pick<Machine, "serializ
     policies: { for: (repoPath) => m.jira.mapping.for(repoPath) },
     // Whether a repository has settings, and where the setup gate's approval is saved: the database, never a file.
     settings: policies.settings,
+    // What an approval of the setup gate does beside that (RFC 0019): the Dockerfile's approval while the gate waits for it, then the proposal's pull request.
+    setup: {
+      approveImage: async (repoPath, commit, key) => {
+        if (!agentDeps) return { ok: false, reason: "repository images are off on this machine" };
+        const { approvals, imageSource, repoImages } = agentDeps;
+        return approveSetupDockerfile({ knownRepos: () => m.knownRepos(), policyOf: (repo) => policies.for(repo), sourceOf: (repo) => imageSource.for(repo), sourceAt: (repo, at) => imageSource.forCommit(repo, at, null), approvals, approved: (repo) => repoImages.approved(repo) }, repoPath, commit, key);
+      },
+      openPr: (target) => openSetupPr({ git: Container.get(GIT), exec, worktreesDir: config.worktreesDir, github }, target),
+      prOpen: async (repoPath, number) => {
+        const slug = await originSlugOf(repoPath);
+        if (!slug) return false;
+        const state = await github.prMerged(slug, number);
+        return state.state === "open" && !state.merged;
+      },
+    },
     // The queue's usage windows go by the engine each stage really runs on, credential fallback included.
     ...(agentDeps ? { credentials: agentDeps.credentials } : {}),
     jiraSites: () => m.jira.siteNames(),

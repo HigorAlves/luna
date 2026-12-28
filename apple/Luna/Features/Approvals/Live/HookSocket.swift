@@ -21,9 +21,9 @@ final class HookSocket: @unchecked Sendable {
     /// Listens on its own thread.
     func start() { Thread.detachNewThread { self.listen() } }
 
-    /// Answers the mod's request and closes its connection.
-    static func respond(fd: Int32, status: Int, body: String) {
-        UnixSocket.write(HTTPRequest.response(status: status, body: body), to: fd)
+    /// Answers the mod's request and closes its connection. `plain`: lines for a shell, not JSON.
+    static func respond(fd: Int32, status: Int, body: String, plain: Bool = false) {
+        UnixSocket.write(HTTPRequest.response(status: status, body: body, contentType: plain ? "text/plain; charset=utf-8" : "application/json"), to: fd)
         close(fd)
     }
 

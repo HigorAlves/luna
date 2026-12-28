@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { replayMcp } from "@hardness/adapters/mcp";
+import { setupDevcontainerProblem } from "@hardness/domain/sandbox";
 import { loadCases, mcpServersOf, mountsOf } from "./cases.ts";
 import { Expect, runCheck } from "./expect.ts";
 import { casesTable } from "./preflight.ts";
@@ -143,16 +144,30 @@ describe("the stage packs' cases (the stage-evals plan)", () => {
     expect(cases.find((c) => c.id === "non-browser-scenario")!.expect.rubric).toMatch(/partial/);
   });
 
-  it("has the setup cases: node tests, a Go CLI, a watcher script and a compose database, on read-only checkouts", () => {
+  it("has the setup cases: node tests, a Go CLI, a watcher script, a compose database, a pinned Python and a devcontainer with features, on read-only checkouts", () => {
     const cases = loadCases(EVALS, "setup");
-    expect(cases.map((c) => c.id)).toEqual(expect.arrayContaining(["compose-postgres", "go-cli", "node-tests", "watcher-script"]));
+    expect(cases.map((c) => c.id)).toEqual(["compose-postgres", "devcontainer-features", "go-cli", "node-tests", "pinned-python", "watcher-script"]);
     const repo = Object.fromEntries(cases.map((c) => [c.id, c.input.task.repoPath]));
-    expect(repo).toMatchObject({ "compose-postgres": "fixtures/eval-setup-pg", "go-cli": "fixtures/golden-cli", "node-tests": "fixtures/golden-task", "watcher-script": "fixtures/eval-setup-watch" });
+    expect(repo).toEqual({ "compose-postgres": "fixtures/eval-setup-pg", "devcontainer-features": "fixtures/eval-setup-features", "go-cli": "fixtures/golden-cli", "node-tests": "fixtures/golden-task", "pinned-python": "fixtures/eval-setup-python", "watcher-script": "fixtures/eval-setup-watch" });
     for (const c of cases) expect(c.expect.checks.map((k) => k.kind), c.id).toContain("configValid");
     const text = (id: string) => JSON.stringify(cases.find((c) => c.id === id)!.expect.checks);
     expect(text("watcher-script")).toContain("--watch");
     expect(text("compose-postgres")).toContain("@postgres:5432");
     expect(text("compose-postgres")).not.toContain('"run"');
+    // RFC 0019: every setup ends with a devcontainer. A repository with none gets `.devcontainer`; one whose own has a field that the machine does not apply gets `.devcontainer/luna` beside it.
+    const dir = (id: string) => cases.find((c) => c.id === id)!.expect.checks.find((k) => k.kind === "equals" && k.path === "devcontainer.dir");
+    for (const c of cases) expect(dir(c.id), c.id).toMatchObject({ value: c.id === "devcontainer-features" ? ".devcontainer/luna" : ".devcontainer" });
+    expect(text("pinned-python")).toContain("python:3.12");
+    expect(text("devcontainer-features")).toContain("cp .env.example .env");
+    for (const id of ["pinned-python", "devcontainer-features"]) {
+      expect(text(id), id).not.toContain('"run"');
+      expect(existsSync(join(cases.find((c) => c.id === id)!.caseDir!, "golden", "wrong", "answer.json")), id).toBe(true);
+    }
+    // A right answer's devcontainer is one the setup stage takes: its devcontainer.json builds the Dockerfile beside it.
+    for (const c of cases) {
+      const right = JSON.parse(readFileSync(join(c.caseDir!, "golden", "right", "answer.json"), "utf8")) as { devcontainer: Parameters<typeof setupDevcontainerProblem>[0] };
+      expect(setupDevcontainerProblem(right.devcontainer), c.id).toBeNull();
+    }
   });
 });
 

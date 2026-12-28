@@ -181,6 +181,24 @@ export type ProposalsInput = z.infer<typeof ProposalsInput>;
 /** A luna.yaml's text to check (`POST /repos/config/check`): at most 256 KiB, as the machine reads the file. */
 export const ConfigCheckInput = z.object({ text: z.string().max(256 * 1024) });
 export type ConfigCheckInput = z.infer<typeof ConfigCheckInput>;
+
+/** `POST /repos/config/prove`: prove a repository's config in the sandbox. With only `repoPath` (and `checks`), its settings in the machine on the default branch.
+ *  A `ref`, a `text` or a `smoke` makes the proof a draft (RFC 0019): it runs before any merge, on the config's own policy and the commit's own devcontainer, with no project secret.
+ *  Each of the three is a caller's own word, so none of them runs where the project's secrets are. */
+export const ConfigProveInput = z.object({
+  repoPath: z.string().trim().min(1),
+  /** A branch or a commit of that checkout. The commit needs no push. */
+  ref: z.string().trim().min(1).max(255).optional(),
+  /** The config under proof, at most 256 KiB. Without it, a draft reads `luna.yaml` at the commit, then the settings in the machine. */
+  text: z.string().max(256 * 1024).optional(),
+  /** The checks to run, by name; a name the config does not have is a 400. Absent, every check and the app start. With a list, the app starts only when
+   *  the list names `luna-app`: the machine keeps that name for the app, so no check has it. */
+  checks: z.array(z.string().min(1).max(200)).max(100).optional(),
+  /** One more check, named `agent smoke`: the command an agent types for one test, from the root, with no env in front. Two minutes at most.
+   *  It makes the proof a draft. A config that has a check of that name is a 400. */
+  smoke: z.string().trim().min(1).max(2000).optional(),
+});
+export type ConfigProveInput = z.infer<typeof ConfigProveInput>;
 export type NewTaskInput = z.infer<typeof NewTaskInput>;
 
 /** `PATCH /tasks/:id`: only the fields given change. */
@@ -1098,8 +1116,10 @@ export interface RepoHealth {
     lastFailure: string | null;
     /** A base the repository's luna.yaml names that no person approved yet (flattened, capped); it runs on the machine's image until `POST /repos/base/approve`. */
     pendingBase: string | null;
-    /** A Dockerfile the repository's devcontainer.json builds from that no person approved (this exact content): `path` is repo-relative, `key` is what `POST /repos/base/approve` takes as `base` (`dockerfile=sha256:<hex>`), `changed` is true when an earlier Dockerfile was approved. Its build runs with network access. Absent when none waits. */
-    pendingDockerfile?: { path: string; key: string; changed: boolean };
+    /** A Dockerfile the repository's devcontainer.json builds from that no person approved (this exact content): `path` is repo-relative, `key` is what `POST /repos/base/approve` takes as `base` (`dockerfile=sha256:<hex>`), `changed` is true when an earlier Dockerfile was approved. Its build runs with network access. Absent when none waits.
+     *  `ref` is set when the Dockerfile is of a draft that waits (RFC 0019): the branch or the commit its proof named, with `commit`, the commit that the proof read it at.
+     *  An approval of the key is refused once `ref` names another commit. The default branch's own shows first, with no `ref`. */
+    pendingDockerfile?: { path: string; key: string; changed: boolean; ref?: string; commit?: string };
   };
   /** What the machine's sandbox policy dropped or refused from this repository's luna.yaml (egress hosts, the base image), one sentence each; absent when nothing was. */
   bounds?: string[];

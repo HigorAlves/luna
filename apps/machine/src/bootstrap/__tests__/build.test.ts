@@ -646,7 +646,7 @@ describe("the MCP server for agents", () => {
 
   it("reads the machine's own tickets, and its token opens no other route", async () => {
     const { m, call } = await machine();
-    expect((await call("GET", "/capabilities")).body).toMatchObject({ areas: expect.arrayContaining([{ id: "agentMcp", enabled: true, ownTicket: true }]) });
+    expect((await call("GET", "/capabilities")).body).toMatchObject({ areas: expect.arrayContaining([{ id: "agentMcp", enabled: true, ownTicket: true, setupTools: true }]) });
     const { id } = await m.pipeline.createTask({ title: "Login", description: `The key is ${API}`, repoPath: "/r/a" });
     await m.db.query("update tasks set state = 'awaiting_approval' where id = $1", [id]);
     const { token } = (await call("POST", "/agent/tokens", { label: "Codex" })).body as unknown as { token: string };
@@ -675,6 +675,48 @@ describe("the MCP server for agents", () => {
     }
     expect(tried).toBeGreaterThan(100);
     expect(opened).toEqual([]);
+  });
+
+  it("gives a setup token the setup tools alone: a repository's health, the check of a text, and words for what this machine cannot do", async () => {
+    const { m, call } = await machine();
+    await m.pipeline.createTask({ title: "Login", repoPath: "/r/a" });
+    const made = await call("POST", "/agent/tokens", { label: "Luna mod for Claude Code", scope: "setup" });
+    expect(made).toMatchObject({ status: 201, body: { id: expect.any(String), expiresAt: expect.any(String), scope: "setup", session: null } });
+    expect((await call("GET", "/agent/tokens")).body).toMatchObject({ tokens: [{ label: "Luna mod for Claude Code", scope: "setup" }] });
+    const { token } = made.body as unknown as { token: string };
+    const listed = await call("POST", "/agent/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream" });
+    expect((listed.body as unknown as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name)).toEqual(["repo_health", "config_check", "config_prove"]);
+
+    // A folder inside the checkout of an open ticket: the machine knows that checkout by its path.
+    const health = await tool(call, token, "repo_health", { repo: "/r/a/src" });
+    expect(health.isError).toBe(false);
+    const { text } = health.content[0]!;
+    expect(text.split("\n")[0]).toBe("a: not linked, no settings, the machine's image, nothing waits, the machine has problems, no sandbox");
+    for (const words of ["Luna machine: has problems\n  sandbox: off\n  agents: off\n  problems:\n  - no GitHub account", "luna.yaml on the default branch: unknown", "Repository: a\n  seen by the machine: yes\n  path: /r/a\n  default branch: none", "Project: not linked", "Settings: none\n  source: none\n  rev: 0\n  importedAt: never", "Image\n  in use: the machine's image", "Waiting on a person: nothing", "Last environment stop: none"]) expect(text).toContain(words);
+    expect(text).not.toContain(API);
+    const unseen = await tool(call, token, "repo_health", { repo: "/r/b" });
+    expect(unseen).toMatchObject({ isError: false, content: [{ text: expect.stringMatching(/^\/r\/b: the machine does not see a repository at this path\n/) }] });
+    expect((await tool(call, token, "repo_health", { repo: "acme/web" })).content[0]!.text).toMatch(/^acme\/web: the machine does not see this repository\n/);
+
+    expect((await tool(call, token, "config_check", { text: "checks:\n  - { name: unit, run: pnpm test }\npolcy: {}\n" })).content[0]!.text).toBe("Check of the luna.yaml text: ok\n  problems: none\n  warnings: none\n  unknown keys:\n  - polcy\n\nThe machine reads the text as it is written. Nothing was saved.");
+    // Agents are off here: there is no sandbox to prove in.
+    // A proof waits, so its answer is a stream.
+    const proof = await buildApp(m).request("/agent/mcp", {
+      method: "POST", headers: { host: "127.0.0.1:4317", authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "config_prove", arguments: { repo: "/r/a", ref: "luna/setup" } } }),
+    });
+    expect(proof.headers.get("content-type")).toContain("text/event-stream");
+    expect(await proof.text()).toContain("This machine has no sandbox to prove in");
+    for (const name of ["ticket_list", "work_status", "changes_status"]) expect(await tool(call, token, name), name).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("not found") }] });
+    // Nothing was linked, imported or made for the repository.
+    expect((await m.projectDirectory.rows()).length).toBe(0);
+    expect(await m.policies.settings.list()).toEqual([]);
+
+    // Every other token has the setup tools beside its own.
+    const full = (await call("POST", "/agent/tokens", { label: "Codex" })).body as unknown as { token: string; scope: string };
+    expect(full.scope).toBe("full");
+    expect((await tool(call, full.token, "repo_health", { repo: "/r/a" })).isError).toBe(false);
+    expect((await tool(call, full.token, "ticket_list")).isError).toBe(false);
   });
 
   it("lets a session work the ticket it holds and hand it over, each on the machine's own record", async () => {

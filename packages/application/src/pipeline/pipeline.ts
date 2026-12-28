@@ -15,6 +15,7 @@ import { type BudgetStore, TODAY } from "@application/tickets/budget-store.ts";
 import type { ChangeLog } from "@application/tasks/changes.ts";
 import type { HintSource } from "@application/planning/hints.ts";
 import type { RecipeSource } from "./recipes.ts";
+import { type SetupPr, type SetupTarget, setupFilesOf, setupPrText } from "./setup-branch.ts";
 import { recipeStages, recipeText } from "@hardness/domain/pipeline";
 import { Refusal } from "@application/tickets/refusal.ts";
 import { HeldSafetyError } from "@application/tickets/ticket-refusals.ts";
@@ -228,6 +229,17 @@ export class ConfigRebuildError extends Error {
   }
 }
 
+/** How many of a repository's newest tickets are asked for the setup pull request the machine opened. */
+const SETUP_PR_TASKS = 50;
+
+/** The setup gate waits for its Dockerfile, and the approval of that file was refused (RFC 0019): the ticket stays at the gate. */
+export class SetupImageError extends Error {
+  constructor(reason: string) {
+    super(`the setup's Dockerfile was not approved: ${reason}`);
+    this.name = "SetupImageError";
+  }
+}
+
 /** The states before Build: a card here has no workspace and no PR, so merging it loses nothing. */
 const BEFORE_BUILD: ReadonlySet<TaskState> = new Set<TaskState>(["draft", "setup", "awaiting_setup", "triage", "awaiting_answers", "test_design", "awaiting_approval", "awaiting_test_check"]);
 
@@ -297,6 +309,15 @@ export interface PipelineOptions {
   restoreCard?: {
     prOpen: (pr: { slugOf: string; number: number } | { repoPath: string; number: number }) => Promise<boolean>;
     seed: (task: TaskRow) => Promise<{ path: string; branch: string }>;
+  };
+  /** What an approval of the setup gate does beside saving the settings (RFC 0019). `approveImage` approves the Dockerfile of the proposal at `commit` by its key, in the
+   *  store and with the check of `POST /repos/base/approve`. `openPr` pushes the proposal's branch and opens its draft pull request (`openSetupPr`): a setup ticket closes
+   *  only when it opened, or when the repository can have none. `prOpen` says whether a pull request of the repository is open on GitHub. Absent, an approval saves the
+   *  settings and does no more. */
+  setup?: {
+    approveImage(repoPath: string, commit: string, key: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+    openPr(target: SetupTarget & { title: string; body: string }): Promise<SetupPr>;
+    prOpen(repoPath: string, number: number): Promise<boolean>;
   };
   /** Writes a comment of the machine's on the card's own page, once per `once`. Absent, none is written. */
   comment?: (taskId: string, text: string, once: string) => Promise<void>;
@@ -632,6 +653,7 @@ export class Pipeline {
   private readonly jiraSites: () => readonly string[];
   private readonly splitTickets: PipelineOptions["splitTickets"] | null;
   private readonly comment: PipelineOptions["comment"];
+  private readonly setup: PipelineOptions["setup"];
   private readonly sourceHeld: PipelineOptions["sourceHeld"] | null;
   private readonly dependencyDiff: PipelineOptions["dependencyDiff"] | null;
   private readonly sourceReleased: PipelineOptions["sourceReleased"] | null;
@@ -643,6 +665,8 @@ export class Pipeline {
   /** The abort signal of each task currently driving a stage. Its size is the active count. */
   private readonly loops = new Map<string, AbortController>();
   private readonly resumeTimers = new Map<string, NodeJS.Timeout>();
+  /** The setup pull request that is being opened now, by ticket (`setupPrOnce`). */
+  private readonly setupPrs = new Map<string, Promise<boolean>>();
   /** Per credential, the epoch ms until which queued work that would spend it is held: one usage
    *  window is shared by every stage on that credential, and by no other. */
   private readonly latches = new Map<CredentialOwner, number>();
@@ -715,6 +739,7 @@ export class Pipeline {
     this.jiraSites = options.jiraSites ?? (() => (oneSite ? [oneSite] : []));
     this.splitTickets = options.splitTickets ?? null;
     this.comment = options.comment;
+    this.setup = options.setup;
     this.sourceHeld = options.sourceHeld ?? null;
     this.dependencyDiff = options.dependencyDiff ?? null;
     this.sourceReleased = options.sourceReleased ?? null;
@@ -1025,8 +1050,9 @@ export class Pipeline {
     return this.get(id);
   }
 
-  /** `:setup <repo>`: a setup-only task for the checkout, started at once. Its one gate is the
-   *  proposed settings (as luna.yaml text); approving saves them as the repository's and closes the task. No file is written. */
+  /** `:setup <repo>`: a setup-only task for the checkout, started at once. Its one gate is the proposed settings (as luna.yaml text) and the
+   *  proposed devcontainer; approving saves the settings as the repository's and opens the proposal's pull request, and the task closes when
+   *  it opened. No file is written in the checkout. */
   async setupRepo(repoPath: string): Promise<TaskRow> {
     const task = await this.createTask({
       title: `Set up ${basename(repoPath)}`,
@@ -1038,7 +1064,7 @@ export class Pipeline {
   }
 
   /** A config proposal for `repoPath`: a card on the `config` route, made already at the setup gate with the new luna.yaml, the one it replaces
-   *  and the changes. No stage runs. Approving writes the file (as the setup gate does) and closes the card; rejecting archives it, and the
+   *  and the changes. No stage runs. Approving saves the settings (no file is written, and no pull request opened) and closes the card; rejecting archives it, and the
    *  changes stay on it for `declinedConfigChanges`. A repo has one open proposal: a second replaces what the first asked. A file that would
    *  not load throws, and nothing is made. */
   async proposeConfig(repoPath: string, changes: ConfigChange[]): Promise<TaskRow> {
@@ -3486,9 +3512,31 @@ export class Pipeline {
     if (before.state === "awaiting_setup" && event.type === "approved" && (await this.approvals(id)).some((a) => a.decision === null && a.requested.kind === "context")) return this.provideContext(id, {});
     // Approving the dedup gate is "neither": the card is not a duplicate and goes on.
     if (before.state === "awaiting_setup" && event.type === "approved" && (await this.approvals(id)).some((a) => a.decision === null && a.requested.kind === "dedup")) return this.answerDedup(id, { choice: "neither" });
-    // Approving the setup gate saves the settings first: if that fails the task stays at the gate.
-    if (before.state === "awaiting_setup" && event.type === "approved") await this.writeApprovedConfig(before);
-    const step = await this.apply(id, event, extra);
+    let applied = event;
+    let setupGate: ApprovalRow | undefined;
+    if (before.state === "awaiting_setup" && event.type === "approved") {
+      const open = (await this.approvals(id)).find((a) => a.kind === "awaiting_setup" && a.decision === null);
+      if (before.route !== "config" && open && objectOf(open.requested.blocked)) {
+        // The gate waits for its Dockerfile: this approval is of that file. Nothing is saved yet: the stage proves the same proposal, and the gate comes back.
+        await this.approveSetupImage(before, open);
+        applied = { type: "approved", gate: "setup_image" };
+      } else {
+        // Approving the setup gate saves the settings first: if that fails the task stays at the gate. A setup gate can be approved twice (below), and a person
+        // can edit the settings between the two: a gate that saved them once does not save over that edit.
+        if (open?.requested.settingsSaved !== true) {
+          await this.writeApprovedConfig(before);
+          if (before.route === "setup" && open) await this.onSetupGate(id, open.id, { settingsSaved: true });
+        }
+        // A setup ticket closes when its pull request opens, so the pull request comes before the close. A try that failed leaves the ticket at this gate, as a
+        // machine that stops here does: the next approval tries again.
+        if (before.route === "setup" && open) {
+          if (!(await this.setupPrOnce(before, open))) return this.get(id);
+        } else if (before.route !== "config") setupGate = open;
+      }
+    }
+    const step = await this.apply(id, applied, extra);
+    // A feature ticket goes on with or without the pull request. Only the request that closed the gate goes on to push, and a failure is said on the ticket.
+    if (setupGate) await this.openSetupPr(before, setupGate);
     if (step.effect.kind === "run") {
       await this.schedule(id, step.effect.stage);
     }
@@ -3519,6 +3567,80 @@ export class Pipeline {
     }
     await this.writeConfig(task.repoPath, text, task.route);
     await this.log(task.id, "config.written", { saved: "settings", bytes: text.length });
+  }
+
+  /** Approves the Dockerfile that the open setup gate waits for (RFC 0019). The gate shows the file's text, so the person approves what they read. Throws
+   *  `SetupImageError` when the machine refuses it: the ticket stays at the gate. */
+  private async approveSetupImage(task: TaskRow, gate: ApprovalRow): Promise<void> {
+    const waits = gate.requested.blocked as { path?: unknown; key?: unknown };
+    const commit = gate.requested.commit;
+    if (!this.setup || !task.repoPath || typeof waits.key !== "string" || typeof commit !== "string") throw new SetupImageError("this machine cannot approve an image, or the gate does not name the file's key and commit");
+    const out = await this.setup.approveImage(task.repoPath, commit, waits.key);
+    if (!out.ok) throw new SetupImageError(out.reason);
+    await this.log(task.id, "setup.image_approved", { path: typeof waits.path === "string" ? waits.path : "", key: waits.key });
+  }
+
+  /** The setup pull request of a ticket, opened once at a time: a second approval that comes while the first one pushes waits for it, and opens nothing. */
+  private setupPrOnce(task: TaskRow, gate: ApprovalRow): Promise<boolean> {
+    const opening = this.setupPrs.get(task.id) ?? this.openSetupPr(task, gate).finally(() => this.setupPrs.delete(task.id));
+    this.setupPrs.set(task.id, opening);
+    return opening;
+  }
+
+  /** The final approval of a setup gate (RFC 0019): the proposal's branch is pushed and its draft pull request opened, from the texts the gate showed.
+   *  The link is kept on the gate (`requested.pr`) and on the ticket (`setup.pr_opened`). The settings are saved before this runs, so it never throws.
+   *  It answers whether the setup is settled. A try that failed answers false: the ticket says what failed and how to open the pull request by hand,
+   *  and a setup ticket's gate says it too, because that ticket waits there. A repository that cannot have a pull request has none, and the ticket says why. */
+  private async openSetupPr(task: TaskRow, gate: ApprovalRow): Promise<boolean> {
+    if (!this.setup || !task.repoPath) return true;
+    const { id } = task;
+    const files = setupFilesOf(gate.requested);
+    if (!files) return true;
+    const out = await this.setup.openPr({ repoPath: task.repoPath, taskId: id, files, ...setupPrText(gate.requested, files) }).catch((error: unknown): SetupPr => ({ kind: "failed", branch: "", reason: error instanceof Error ? error.message : String(error), byHand: "write the files that the setup gate shows in your checkout, commit them on a branch and open a pull request from it" }));
+    try {
+      // A setup ticket waits at its gate after a try that failed, so the gate's note says why. A later try then says there how it ended.
+      const waits = task.route === "setup";
+      const failures = (await this.events(id)).filter((event) => event.kind === "setup.pr_failed").length;
+      const said =
+        out.kind === "opened"
+          ? `The setup's pull request is open: ${out.url}. The settings are saved. The merge gives the repository its files and its image.`
+          : out.kind === "nothing"
+            ? "The settings are saved. The setup opened no pull request: the default branch holds these files already."
+            : out.kind === "unavailable"
+              ? `The settings are saved. The setup opened no pull request: ${out.reason}. By hand: ${out.byHand}.`
+              : `The settings are saved, but the setup's pull request was not opened: ${out.reason}.${waits ? " Approve the setup again to try again." : ""} To open it by hand: ${out.byHand}.`;
+      const fields = { ...(out.kind === "opened" ? { pr: { url: out.url, number: out.number } } : {}), ...(waits && (out.kind === "failed" || failures > 0) ? { note: said } : {}) };
+      if (Object.keys(fields).length > 0) await this.onSetupGate(id, gate.id, fields);
+      if (out.kind === "opened") await this.log(id, "setup.pr_opened", { url: out.url, number: out.number, branch: out.branch });
+      else if (out.kind === "failed") await this.log(id, "setup.pr_failed", { error: out.reason, byHand: out.byHand, branch: out.branch });
+      else await this.log(id, "setup.pr_skipped", out.kind === "nothing" ? { reason: "the default branch holds these files already", branch: out.branch } : { reason: out.reason, byHand: out.byHand, branch: out.branch });
+      // Each try that failed is its own comment: the same key with other words is refused.
+      if (out.kind !== "nothing") await this.comment?.(id, said, out.kind === "failed" ? `setup-pr:${gate.id}:${failures + 1}` : `setup-pr:${gate.id}`);
+    } catch (error) {
+      console.warn(`setup: could not record the pull request of ${id}`, error);
+    }
+    return out.kind !== "failed";
+  }
+
+  /** Adds fields to a setup gate's payload, open or decided: the pull request's link, or why it did not open. */
+  private async onSetupGate(id: string, gateId: string, fields: Record<string, unknown>): Promise<void> {
+    await this.store.withTaskLock(id, async (_task, tx) => {
+      const gate = (await tx.listApprovals(id)).find((a) => a.id === gateId);
+      if (gate) await tx.updateApprovalRequested(gate, { ...gate.requested, ...fields });
+    });
+  }
+
+  /** The repository's open setup pull request that the machine opened (RFC 0019): the newest link a setup gate of its tickets keeps, while GitHub says the
+   *  pull request is open. Null when there is none, when it merged or closed, or when GitHub cannot be asked. */
+  async setupPrOf(repoPath: string): Promise<{ url: string; number: number } | null> {
+    if (!this.setup) return null;
+    const tasks = (await this.store.listTasks()).filter((t) => t.repoPath === repoPath && (t.route === "setup" || t.route === "feature")).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    for (const task of tasks.slice(0, SETUP_PR_TASKS)) {
+      const pr = (await this.store.listApprovals(task.id)).findLast((a) => a.kind === "awaiting_setup" && objectOf(a.requested.pr) !== undefined)?.requested.pr as { url?: unknown; number?: unknown } | undefined;
+      if (!pr || typeof pr.url !== "string" || typeof pr.number !== "number") continue;
+      return (await this.setup.prOpen(repoPath, pr.number).catch(() => false)) ? { url: pr.url, number: pr.number } : null;
+    }
+    return null;
   }
 
   /** The memory review's proposal and whether the approval kept it, if the gate carried one. */

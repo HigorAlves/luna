@@ -83,7 +83,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 
 ### Live/SessionTools/
 - `ChangeDesk.swift` — what sessions propose on the machine's own server: a session's cards, a terminal's, `apply` the one way out
-- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address, the session's limited token and what it serves; a terminal's (`luna-terminal`) is off in Luna's sessions; + `TicketSaid`: what a call there says of the session's own ticket
+- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address, the session's limited token, what it serves and which calls pass with no permission card (`passes`: all but a proof that starts); a terminal's (`luna-terminal`) is off in Luna's sessions; + `TicketSaid`: what a call there says of the session's own ticket
 - `OutsideTools.swift` — the mod's: a capability a session
 - `ProposalDesk.swift` — cards held, accept the one way out
 - `ProposalPort.swift` — every write there is

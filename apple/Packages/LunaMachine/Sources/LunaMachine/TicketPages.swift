@@ -285,6 +285,56 @@ public struct QuestionPage: Equatable, Sendable {
         public let why: String?
     }
     public struct Change: Equatable, Sendable { public let pack: String; public let what: String; public let why: String? }
+    /// The devcontainer that a setup proposes (RFC 0019): its folder and its files as text.
+    public struct Devcontainer: Equatable, Sendable {
+        public struct File: Equatable, Sendable, Identifiable {
+            public let name: String
+            public let text: String
+            public var id: String { name }
+        }
+        /// `.devcontainer`, or `.devcontainer/luna` beside a devcontainer that the Harness can't apply whole.
+        public let dir: String
+        /// `devcontainer.json`, the Dockerfile, the ignore file: those that the proposal has, in that order.
+        public let files: [File]
+        /// The key of its Dockerfile: of the file that waits at a blocked gate, or of the file that the Harness built for
+        /// the proof. Nil when the Harness built none. The approval of a proven gate approves no key.
+        public let key: String?
+
+        /// "sha256:0123456789ab": the start of the Dockerfile's hash, as the repository's row shows it.
+        public var hash: String? { key.map(QuestionPage.hash) }
+
+        init?(_ asked: WireValue?) {
+            guard let asked, let json = asked["json"]?.text else { return nil }
+            dir = OpsText.line(asked["dir"]?.text ?? ".devcontainer", max: 120)
+            var files = [File(name: "devcontainer.json", text: OpsText.block(json))]
+            let dockerfile = asked["dockerfile"]?.text
+            if let dockerfile { files.append(File(name: "Dockerfile", text: OpsText.block(dockerfile))) }
+            if let text = asked["dockerignore"]?.text { files.append(File(name: "Ignore file", text: OpsText.block(text))) }
+            self.files = files
+            // A key with no Dockerfile shown would name text nobody read.
+            key = dockerfile == nil ? nil : asked["key"]?.text
+        }
+    }
+    /// The Dockerfile that a setup gate waits for (RFC 0019). Nothing was built and no check ran. The approval of the gate
+    /// approves this file by its key and proves the setup: it saves no settings and opens no pull request.
+    public struct Blocked: Equatable, Sendable {
+        public let path: String
+        public let key: String
+        /// ".devcontainer/Dockerfile sha256:0123456789ab", as the repository's row names a Dockerfile that waits.
+        public var label: String { "\(path) \(QuestionPage.hash(key))" }
+
+        init?(_ asked: WireValue?) {
+            guard let asked, let key = asked["key"]?.text else { return nil }
+            path = OpsText.line(asked["path"]?.text ?? "Dockerfile", max: 255)
+            self.key = key
+        }
+    }
+    /// The pull request that the approval opened.
+    public struct PullRequest: Equatable, Sendable {
+        public let url: URL
+        public let number: Int?
+        public var label: String { number.map { "Pull request #\($0)" } ?? "Pull request" }
+    }
 
     public let title: String
     public let questions: [Question]
@@ -300,6 +350,36 @@ public struct QuestionPage: Equatable, Sendable {
     public let note: String?
     /// The base image a setup names: approving the setup doesn't approve it.
     public let baseImage: String?
+    public let devcontainer: Devcontainer?
+    /// The setup gate waits for the approval of this Dockerfile; nil at a gate that is proven, or that proposes none.
+    public let blocked: Blocked?
+    /// Where the Harness committed the proposal: its own branch in the repository, and the commit.
+    public let branch: String?
+    public let commit: String?
+    /// The proof's checks in a few words; nil when the gate has none to say.
+    public let proofLine: String?
+    /// From the gate's payload, else the ticket's own.
+    public let pullRequest: PullRequest?
+
+    /// What the approval of a setup gate does in the state it is in (RFC 0019); nil for a gate with no devcontainer.
+    /// A blocked gate takes the approval of its Dockerfile alone. A proven one saves and opens, and approves no image.
+    public var approval: String? {
+        if let blocked {
+            return "Approval of this gate approves the Dockerfile \(blocked.label) and proves the setup. It saves no settings and opens no pull request yet: the ticket comes back to this gate with the proof."
+        }
+        guard devcontainer != nil else { return nil }
+        return "Approval of this setup saves the settings and opens a pull request with these files. It approves no image."
+    }
+
+    /// "the branch luna/setup-0f8c1d1e at 1a2b3c4"; nil when the Harness committed nothing.
+    public var commitLine: String? {
+        guard let branch else { return nil }
+        return OpsText.ref(branch) + (commit.map { " at \($0.prefix(7))" } ?? "")
+    }
+
+    static func hash(_ key: String) -> String {
+        "sha256:" + OpsText.line(String(key.replacingOccurrences(of: "dockerfile=sha256:", with: "").prefix(12)))
+    }
 
     public init(_ ticket: MachineTicket, _ detail: TicketDetail? = nil) {
         let asked = ticket.card.requested ?? detail?.open?.requested ?? [:]
@@ -327,6 +407,27 @@ public struct QuestionPage: Equatable, Sendable {
         error = asked["error"]?.text
         note = asked["note"]?.text
         baseImage = asked["sandboxBase"]?.text
+        devcontainer = Devcontainer(asked["devcontainer"])
+        blocked = Blocked(asked["blocked"])
+        branch = asked["branch"]?.text.map { OpsText.line($0, max: 120) }
+        commit = asked["commit"]?.text.map { OpsText.line($0, max: 64) }
+        let checks = (asked["proof"]?.list ?? []).compactMap { c in c["name"]?.text.map { (name: OpsText.line($0, max: 60), ok: c["ok"]?.bool ?? false) } }
+        if blocked != nil {
+            // An empty proof here is no proof yet, never a setup with no check.
+            proofLine = "No check ran yet. The proof runs after you approve this Dockerfile."
+        } else if checks.isEmpty {
+            proofLine = nil
+        } else {
+            let failed = checks.filter { !$0.ok }.map(\.name)
+            proofLine = "\(checks.count - failed.count) of \(OpsText.count(checks.count, "check")) passed" + (failed.isEmpty ? "" : ". Failed: \(failed.prefix(4).joined(separator: ", "))" + (failed.count > 4 ? ", and \(failed.count - 4) more" : ""))
+        }
+        if let url = OpsText.link(asked["pr"]?["url"]?.string) {
+            pullRequest = PullRequest(url: url, number: asked["pr"]?["number"]?.int)
+        } else if let pr = detail?.pr, let url = OpsText.link(pr.url) {
+            pullRequest = PullRequest(url: url, number: pr.number)
+        } else {
+            pullRequest = nil
+        }
     }
 
     static func questions(_ asked: WireValue) -> [Question] {
@@ -338,6 +439,8 @@ public struct QuestionPage: Equatable, Sendable {
     public static func == (a: QuestionPage, b: QuestionPage) -> Bool {
         (a.title, a.questions, a.candidates, a.missing, a.config) == (b.title, b.questions, b.candidates, b.missing, b.config)
             && (a.changes, a.rules, a.notes, a.error, a.note) == (b.changes, b.rules, b.notes, b.error, b.note)
+            && (a.devcontainer, a.pullRequest, a.blocked) == (b.devcontainer, b.pullRequest, b.blocked)
+            && (a.branch, a.commit, a.proofLine) == (b.branch, b.commit, b.proofLine)
             && a.settled.elementsEqual(b.settled) { $0 == $1 }
     }
 }

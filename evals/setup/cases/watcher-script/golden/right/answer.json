@@ -12,6 +12,11 @@
       "node": "24"
     }
   },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"eval-setup-watch (Luna sandbox)\",\n  // The context is the repository root.\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }\n}\n",
+    "dockerfile": "FROM node:24-bookworm\n"
+  },
   "notes": [
     "`npm test` is `node --test --watch` and never exits; the check uses `npm run test:once` (`node --test`)."
   ]

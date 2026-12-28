@@ -144,8 +144,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 2.1.287 is the first Claude Code that loads mods; latest is today's.
-        claude: ['2.1.287', latest]
+        # 2.1.352 is the oldest Claude Code the mod takes (`engines` in its
+        # plugin.json); latest is today's.
+        claude: ['2.1.352', latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,8 +157,12 @@ jobs:
         run: |
           npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$CLAUDE_VERSION"
           echo "$RUNNER_TEMP/cc/node_modules/.bin" >> "$GITHUB_PATH"
+      # Also the mod's type check: validate checks its TypeScript modules against
+      # this build's own declarations, and --strict fails on a type error.
       - run: claude plugin validate --strict tools/plugins/luna
       - run: claude plugin test tools/plugins/luna
+      # The `luna` shell command (bin/luna), against a listener on a Unix socket. Node and curl only.
+      - run: node --test tools/plugins/luna/tests/luna-cli.test.mjs
 
   release-tools:
     # scripts/release: the notes, the feed's writers, release.sh's plan, the

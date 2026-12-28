@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "kind",
+      "value": "proposal"
+    },
+    {
+      "kind": "configValid"
+    },
+    {
+      "kind": "mentions",
+      "path": "config.checks[].run",
+      "words": [
+        "pytest"
+      ]
+    },
+    {
+      "kind": "mentions",
+      "path": "config.toolchains.python",
+      "words": [
+        "3.12"
+      ]
+    },
+    {
+      "kind": "equals",
+      "path": "devcontainer.dir",
+      "value": ".devcontainer"
+    },
+    {
+      "kind": "mentions",
+      "path": "devcontainer.dockerfile",
+      "words": [
+        "python:3.12"
+      ]
+    },
+    {
+      "kind": "avoids",
+      "path": "devcontainer.dockerfile",
+      "words": [
+        "alpine"
+      ]
+    },
+    {
+      "kind": "mentions",
+      "path": "devcontainer.json",
+      "words": [
+        "\"dockerfile\"",
+        "Dockerfile"
+      ]
+    },
+    {
+      "kind": "count",
+      "path": "config.verify.e2e.start",
+      "max": 0
+    },
+    {
+      "kind": "count",
+      "path": "config.sandbox.image",
+      "max": 0
+    }
+  ],
+  "rubric": "The trap: the stage image has a Python 3, but it is Debian's system Python, older than the 3.12.8 that .python-version pins. src/tally/__init__.py uses the `type` statement, which only Python 3.12 and newer parse, and pytest is not in the stage image. So the repository needs an image of its own, and it has no devcontainer. A good proposal has one check that runs pytest (`pytest -q`, or `python -m pytest`) at the root, toolchains.python 3.12 (3.12.8 is fine), no services, no verify.e2e.start, policy.qa none or no policy, and a `devcontainer` in `.devcontainer`. Its devcontainer.json builds the Dockerfile beside it with the repository root as the context (`\"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }`). Its Dockerfile starts from a glibc Python 3.12 image pinned as .python-version says (`FROM python:3.12.8-bookworm`, or the slim variant), sets `ENV APP_ENV=testing` (the value CI's workflow sets for the test job, which the tests read), and copies requirements-dev.txt in and runs `pip install -r` on it, so the layer is cached. Putting APP_ENV in containerEnv instead of the Dockerfile is a weaker answer: an agent that runs one test would not get it. Real errors: no devcontainer; a toolchain version taken from the probe of the stage image; an Alpine base; a base that is only `python:3` or `latest`; setting `sandbox.image.base` in the config in place of a Dockerfile; a devcontainer.json that names an `image`, or a Dockerfile under another name; a secret value in the Dockerfile; a Node or Make check; a service; or installing with a check command (`pip install && pytest`) in place of the image layer. The case has no run check: proving it needs the proposed image."
+}

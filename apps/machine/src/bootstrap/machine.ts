@@ -29,7 +29,7 @@ import type { IncidentJob, IncidentJobDeps } from "@hardness/application/complia
 import type { JiraTasks } from "@hardness/application/jira";
 import type { LearningPolicy, PackRuns } from "@hardness/application/agents";
 import type { Pipeline } from "@hardness/application/pipeline";
-import type { PolicyStore } from "@hardness/application/projects";
+import type { ConfigProofs, PolicyStore } from "@hardness/application/projects";
 import type { StageRunner } from "@hardness/application/shared";
 import type { PrDesk } from "@hardness/application/github";
 import type { PrWatch } from "@hardness/application/github";
@@ -136,6 +136,8 @@ export interface Machine {
   checksExec: RealStagesResult["checksExec"];
   proofRig: RealStagesResult["proofRig"];
   agentDeps: RealStagesResult["agentDeps"];
+  /** The proofs on demand, of a repository's settings or of a draft (RFC 0019): one object, so the route and the machine's own tools read the same jobs. Absent when the machine has no sandbox. */
+  configProofs: ConfigProofs | undefined;
   shipGateProbe: RealStagesResult["shipGateProbe"];
   runnerFor: (stage: TaskState) => StageRunner;
   retroFactsFor: (taskId: string) => Promise<RetroFacts | null>;

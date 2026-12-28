@@ -95,11 +95,26 @@ struct HarnessToolsTests {
             p.hasHarness = attached
             return try p.receive(["type": "control_request", "request_id": "r", "request": ["subtype": "can_use_tool", "tool_name": tool, "input": ["title": "Split it"]]])
         }
-        for name in HarnessTools.names {
+        for name in HarnessTools.names where name != "config_prove" {
             #expect(try ask("mcp__luna_harness__\(name)", attached: true).permissions.isEmpty, "\(name)")
             #expect(try ask("mcp__luna_harness__\(name)", attached: false).permissions.count == 1, "a server of the user's that has the name asks as any does")
         }
         #expect(try ask("mcp__luna_harness__upload_everything", attached: true).permissions.count == 1, "only what the Harness serves")
+    }
+
+    /// The setup tools of RFC 0019. A proof that starts asks: its text names the hosts that its checks may reach, so a session
+    /// that follows a hostile text could send a repository's files there. To wait on one that runs starts nothing.
+    @Test func aProofThatStartsAsksAndAWaitDoesNot() throws {
+        #expect(HarnessTools.names.isSuperset(of: ["repo_health", "config_check", "config_prove"]))
+        func cards(_ input: [String: Any]) throws -> Int {
+            var p = ClaudeProtocol(prompt: nil, sessionId: "s")
+            p.hasHarness = true
+            return try p.receive(["type": "control_request", "request_id": "r",
+                                  "request": ["subtype": "can_use_tool", "tool_name": "mcp__luna_harness__config_prove", "input": input]]).permissions.count
+        }
+        #expect(try cards(["repo": "acme/shop", "text": "sandbox:"]) == 1 && cards([:]) == 1)
+        #expect(try cards(["job": "j1"]) == 0 && cards(["job": "j1", "seen": 2]) == 0)
+        #expect(try cards(["job": "j1", "repo": "acme/shop"]) == 1 && cards(["seen": 2]) == 1 && cards(["job": 3]) == 1)
     }
 
     /// The server that Settings adds for your terminals has the same tools on a terminal's token: a session of Luna's
@@ -121,14 +136,24 @@ struct HarnessToolsTests {
         #expect(its["tool_timeout_sec"] as? Int == 360 && its["required"] as? Bool == false && config["mcp_servers.luna"] != nil, "a proposal waits longer than Codex's own minute")
         let plain = CodexFrames.threadStart(cwd: cwd, model: nil, mode: "workspace-write", effort: nil, mcpConfig: nil)
         #expect((plain["config"] as? [String: Any])?["mcp_servers.luna_harness"] == nil)
-        func ask(attached: Bool) -> CodexStep {
+        /// As 0.180.0 asks before a tool runs: `_meta` names the tool and its arguments.
+        func ask(attached: Bool, tool: String? = "ticket_read", params: [String: Any] = [:], message: String = "Allow?") -> CodexStep {
             var s = CodexStream(threadId: "t")
             s.hasHarness = attached
-            return s.receive(.request(id: 3, method: "mcpServer/elicitation/request", params: JSONValue.wrap(
-                ["threadId": "t", "serverName": "luna_harness", "mode": "form", "message": "Allow?", "requestedSchema": ["type": "object", "properties": [:]]])))
+            var request: [String: Any] = ["threadId": "t", "serverName": "luna_harness", "mode": "form", "message": message, "requestedSchema": ["type": "object", "properties": [:]]]
+            if let tool { request["_meta"] = ["codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": params] }
+            return s.receive(.request(id: 3, method: "mcpServer/elicitation/request", params: JSONValue.wrap(request)))
         }
-        #expect(ask(attached: true).replies.first?.contains(#""action":"accept""#) == true)
-        #expect(ask(attached: false).replies.isEmpty && ask(attached: false).forms.count == 1)
+        func passes(_ step: CodexStep) -> Bool { step.forms.isEmpty && step.replies.first?.contains(#""action":"accept""#) == true }
+        func asks(_ step: CodexStep) -> Bool { step.replies.isEmpty && step.forms.count == 1 }
+        #expect(passes(ask(attached: true)) && asks(ask(attached: false)))
+        #expect(asks(ask(attached: true, tool: "config_prove", params: ["repo": "acme/shop"])), "a proof that starts is the user's to allow")
+        #expect(passes(ask(attached: true, tool: "config_prove", params: ["job": "j1", "seen": 2])), "a wait starts nothing")
+        #expect(asks(ask(attached: true, tool: "upload_everything")), "only what the Harness serves")
+        // With no `_meta`, the question itself names the tool. One that names none is the user's.
+        #expect(passes(ask(attached: true, tool: nil, message: #"Allow the luna_harness MCP server to run tool "ticket_read"?"#)))
+        #expect(asks(ask(attached: true, tool: nil, message: #"Allow the luna_harness MCP server to run tool "config_prove"?"#)))
+        #expect(asks(ask(attached: true, tool: nil)))
     }
 
     /// How the thread shows it, and how the desk finds the call that waits: by the title, on both engines.

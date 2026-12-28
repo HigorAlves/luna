@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LunaCore
 
 /// The Harness's own MCP server (`POST /agent/mcp`, RFC 0018) as one session reaches it: its address and that
 /// session's limited token, which opens nothing else there. Its tools read, and propose sets of changes; what a set
@@ -12,13 +13,38 @@ struct HarnessTools: Sendable, Equatable, CustomStringConvertible, CustomDebugSt
     /// The one that Settings → Harness has a person add for their terminals (`TerminalSteps`): the same tools, on a terminal's token.
     nonisolated static let terminalServer = "luna-terminal"
     nonisolated static let propose = "changes_propose"
-    /// Every tool it serves, as this build knows them: these pass without a permission card, no other does.
+    nonisolated static let prove = "config_prove"
+    /// Every tool it serves, as this build knows them.
     nonisolated static let names: Set<String> = [
         "luna_search", "ticket_list", "ticket_read", "work_status", "pr_list", "pr_read", "jira_search", "jira_read", "jira_options",
         "backlog_list", propose, "changes_status", "task_read", "task_comment", "task_status", "task_check", "task_update",
+        // The setup tools (RFC 0019). Every token lists them.
+        "repo_health", "config_check", prove,
     ]
-    /// As Claude Code names them.
-    nonisolated static let claudeNames = Set(names.map { "mcp__\(server)__\($0)" })
+
+    /// Whether a call passes with no permission card: each tool that this build knows, except a proof that starts.
+    /// The text under proof names the hosts that its checks may reach, so a session that follows a hostile text could
+    /// send a repository's files there (RFC 0019). To wait on a proof that runs starts nothing.
+    nonisolated static func passes(_ tool: String, _ input: JSONValue?) -> Bool {
+        guard tool == prove else { return names.contains(tool) }
+        guard case .object(let given)? = input, given["job"]?.string != nil else { return false }
+        return given.keys.allSatisfy { $0 == "job" || $0 == "seen" }
+    }
+
+    /// The same, of a tool as Claude Code names it.
+    nonisolated static func passes(claude tool: String, _ input: JSONValue?) -> Bool {
+        let its = "mcp__\(server)__"
+        return tool.hasPrefix(its) && passes(String(tool.dropFirst(its.count)), input)
+    }
+
+    /// The same, of Codex's question before a tool runs: `_meta` names the tool and its arguments (0.180.0), else the
+    /// question's words name it. One that names no tool does not pass.
+    nonisolated static func passes(codex request: [String: JSONValue]) -> Bool {
+        let meta = request["_meta"]
+        let said = request["message"]?.string?.firstMatch(of: /run tool "([^"]+)"/).map { String($0.output.1) }
+        guard let tool = meta?["tool_name"]?.string ?? said else { return false }
+        return passes(tool, meta?["tool_params"])
+    }
 
     let url: String
     let token: String

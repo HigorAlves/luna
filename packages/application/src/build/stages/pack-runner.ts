@@ -97,6 +97,8 @@ export interface AgentDeps {
     /** What the image lacks of the project's `toolchains`; a stop line ends the stage before an agent runs. */
     toolchainCheck?(repoPath: string, signal?: AbortSignal): Promise<ToolchainStop>;
   };
+  /** The repository's open setup pull request that the machine opened (RFC 0019), for the toolchain stop to name; absent or null, the stop names none. */
+  setupPr?: (repoPath: string) => Promise<{ url: string; number: number } | null>;
   /** The image with browsers, used by the e2e pack. */
   qaImage: string;
   /** The image with the video tools, used by the recording pack; absent falls back to the QA image. */
@@ -504,7 +506,8 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
   // A tool the image lacks would fail the card late (Build, after ten minutes of test design); stop it here, once, with the way out.
   if (deps.repoImages?.toolchainCheck && !extra.checkout && !extra.image) {
     const check = await deps.repoImages.toolchainCheck(task.repoPath, context.signal);
-    if (check.stop.length > 0) return { outcome: "escalated", detail: toolchainDetail(check) };
+    // The image waits for a merge when a setup pull request is open: the stop says which. A read that fails names none.
+    if (check.stop.length > 0) return { outcome: "escalated", detail: toolchainDetail(check, await deps.setupPr?.(task.repoPath).catch(() => null)) };
   }
   chosen.image = stageImage;
   if (pack === "triage" && deps.graphReady) {

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { KeptAgentToken } from "@hardness/application/session-tools";
 import { freshTestDatabase } from "@hardness/testing/database";
 import { AddAgentTokens1796900000000 } from "../../migrations/1796900000000-AddAgentTokens.ts";
+import { AddAgentTokenScope1797000000000 } from "../../migrations/1797000000000-AddAgentTokenScope.ts";
 import { PgAgentTokenStore } from "../agent-token-store.ts";
 
 let db: DataSource;
@@ -23,7 +24,7 @@ beforeEach(async () => {
 const NOW = new Date("2026-12-27T12:00:00.000Z");
 const at = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000);
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const token = (n: number, over: Partial<KeptAgentToken> = {}): KeptAgentToken => ({ id: id(n), hash: `h${n}`, label: `Token ${n}`, session: null, createdAt: at(n / 100).toISOString(), expiresAt: at(24).toISOString(), lastUsedAt: null, ...over });
+const token = (n: number, over: Partial<KeptAgentToken> = {}): KeptAgentToken => ({ id: id(n), hash: `h${n}`, label: `Token ${n}`, session: null, scope: "full", createdAt: at(n / 100).toISOString(), expiresAt: at(24).toISOString(), lastUsedAt: null, ...over });
 
 describe("PgAgentTokenStore", () => {
   it("finds a token by its digest while it lives, and never answers the digest", async () => {
@@ -32,6 +33,12 @@ describe("PgAgentTokenStore", () => {
     expect(await store.live("h1", NOW)).toEqual(view);
     expect(await store.live("h2", NOW)).toBeNull();
     expect(await store.live("h1", at(24))).toBeNull();
+  });
+
+  it("keeps what a token opens", async () => {
+    for (const t of [token(1), token(2, { scope: "setup" })]) await store.add(t);
+    expect((await store.live("h2", NOW))?.scope).toBe("setup");
+    expect((await store.list(NOW)).map((t) => [t.label, t.scope])).toEqual([["Token 2", "setup"], ["Token 1", "full"]]);
   });
 
   it("lists the ones that live, newest first, with their last use", async () => {
@@ -48,14 +55,21 @@ describe("PgAgentTokenStore", () => {
     expect(await db.query("select label from agent_tokens")).toEqual([{ label: "Token 2" }]);
   });
 
-  it("goes back as it came", async () => {
+  it("goes back as it came, and a token made before it had a scope opens every tool", async () => {
     const runner = db.createQueryRunner();
-    const migration = new AddAgentTokens1796900000000();
+    const [table, scope] = [new AddAgentTokens1796900000000(), new AddAgentTokenScope1797000000000()];
     try {
-      await migration.down(runner);
+      await scope.down(runner);
+      expect(await runner.hasColumn("agent_tokens", "scope")).toBe(false);
+      await db.query("insert into agent_tokens (id, label, session, created_at, expires_at, last_used_at, hash) values ($1, 'Old', null, $2, $3, null, 'old')", [id(9), NOW, at(24)]);
+      await scope.up(runner);
+      expect(await store.live("old", NOW)).toMatchObject({ label: "Old", scope: "full" });
+      await scope.down(runner);
+      await table.down(runner);
       expect(await runner.hasTable("agent_tokens")).toBe(false);
-      await migration.up(runner);
-      expect(await runner.hasTable("agent_tokens")).toBe(true);
+      await table.up(runner);
+      await scope.up(runner);
+      expect(await runner.hasColumn("agent_tokens", "scope")).toBe(true);
     } finally {
       await runner.release();
     }

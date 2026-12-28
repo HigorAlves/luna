@@ -56,8 +56,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Sparkle, direct build only; it never starts in the test host or a Debug build.
         #if !APPSTORE
         c.updater.start()
+        keepPluginToken()
         #endif
     }
+
+    #if !APPSTORE
+    /// The `luna` plugin's token for the Harness lives 90 days: looked at now and once a day, for a Luna that stays open.
+    private func keepPluginToken() {
+        guard !HookServer.isTestHost else { return }
+        let plugin = c.plugin
+        Task {
+            while !Task.isCancelled {
+                await plugin.renewToken()
+                try? await Task.sleep(for: .seconds(24 * 3600))
+            }
+        }
+    }
+    #endif
 
     // MARK: - The board
 
@@ -529,5 +544,6 @@ private struct Collaborators {
     var machineBoard: MachineBoard = .shared
     var machine: MachineConnection = .shared
     var handoff: SettingsHandoff = .shared
+    var plugin: ClaudePluginManager = .shared
     #endif
 }

@@ -84,7 +84,7 @@ Drop a file on the notch; each buddy takes it its own way (Miso sits in it: if i
 3. **Optional**: an Anthropic API key for chat, and the integrations you use — same window.
 
 > [!NOTE]
-> Beta. Needs macOS 26 (Xcode 27 to build) and Claude Code 2.1.287+. No notch? Luna draws its own. Window snapping is direct-download only: the App Store sandbox forbids it.
+> Beta. Needs macOS 26 (Xcode 27 to build) and Claude Code 2.1.352+. No notch? Luna draws its own. Window snapping is direct-download only: the App Store sandbox forbids it.
 
 > [!TIP]
 > Luna closed or stuck → the mod steps aside and Claude Code carries on in the terminal as if Luna weren't there. Permissions are granted, and emails sent, only from your own click.

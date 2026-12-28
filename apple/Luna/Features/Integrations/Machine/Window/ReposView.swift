@@ -137,8 +137,10 @@ struct ProofCard: View {
     let proof: ConfigProof
 
     var body: some View {
-        MachineCardBox(title: "luna.yaml", trailing: { MachineTag(text: proof.isRunning ? "Proving" : proof.state == .failed ? "Failed" : "Proved", tone: proof.isRunning ? .working : proof.state == .failed ? .error : .finished) }) {
+        let tag = Self.tag(proof)
+        MachineCardBox(title: "luna.yaml", trailing: { MachineTag(text: tag.text, tone: tag.tone) }) {
             Text(proof.summary).foregroundStyle(GitInk.strong).fixedSize(horizontal: false, vertical: true)
+            if let draft = proof.draftLine { MachineFact("Draft", draft) }
             if let check = proof.check { ConfigLines(check: check) }
             ForEach(proof.checks) { check in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -155,6 +157,16 @@ struct ProofCard: View {
             if let why = proof.appReason { MachineFact("The app", why, tone: .approval) }
             if !proof.refused.isEmpty { MachineFact("Refused", proof.refused.joined(separator: ", "), tone: .approval) }
             if !proof.suggestedAllow.isEmpty { MachineFact("To allow", proof.suggestedAllow.joined(separator: ", ")) }
+        }
+    }
+
+    /// A blocked draft waits for a person: it is no failure.
+    nonisolated static func tag(_ proof: ConfigProof) -> (text: String, tone: BotState) {
+        switch proof.state {
+        case .running: ("Proving", .working)
+        case .blocked: ("Waits for you", .approval)
+        case .failed: ("Failed", .error)
+        case .done, .unknown: ("Proved", .finished)
         }
     }
 }

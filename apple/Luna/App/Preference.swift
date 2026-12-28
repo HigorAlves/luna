@@ -17,6 +17,8 @@ enum Preference: String {
     case featureFlags, labsUnlocked
     case sessionSnippets
     case machineEndpoint, machineFolder, machineCommand, machineZoneTold, machineNotices
+    /// Which token Luna saved for the `luna` plugin, until when and for which Harness: never the token.
+    case pluginSetupToken
 
     /// Writes `value`. Not from the test host, which runs as Luna.app and
     /// would overwrite the user's own settings.

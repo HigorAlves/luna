@@ -279,7 +279,7 @@ struct InboxActs {
         let inbox = machine
         let question: String = switch verb {
         case .ignoreDraft: "Ignore \(m.title)?"
-        case .approveImage: "Approve the image for \(m.title)?"
+        case .approveImage: InboxVerbs.imageQuestion(m)
         default: "Approve \(m.title)?"
         }
         return KeyPrompt(Subject(id: m.key, name: m.title, rev: m.rev), question: question, facts: does(verb, item), verb: verb == .ignoreDraft ? "Ignore" : "Approve",

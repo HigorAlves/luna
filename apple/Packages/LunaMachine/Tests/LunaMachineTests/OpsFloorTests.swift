@@ -78,6 +78,23 @@ import Testing
         #expect(health[1].imageLine(age: { _ in "2 d" }) == "Own, on ghcr.io/acme/base:1 · built 2 d ago")
     }
 
+    /// RFC 0019: a draft's Dockerfile waits on the repository's row with its branch, and is approved by the same key.
+    @Test func aDraftsDockerfileNamesItsBranch() throws {
+        let health: [RepoHealth] = try opsRead(#"""
+        [{"repo":"acme/app","image":{"inUse":"x","pendingDockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:0123456789abcdef0123","changed":false,"ref":"luna/setup"}},"graph":{"on":false}},
+         {"repo":"acme/api","image":{"inUse":"x","pendingDockerfile":{"path":".devcontainer/luna/Dockerfile","key":"dockerfile=sha256:aa","changed":false,"ref":"0123456789abcdef0123456789abcdef01234567"}},"graph":{"on":false}},
+         {"repo":"acme/old","image":{"inUse":"x","pendingDockerfile":{"path":"Dockerfile","key":"dockerfile=sha256:bb","changed":true}},"graph":{"on":false}}]
+        """#)
+        let draft = try #require(health[0].pending), commit = try #require(health[1].pending), merged = try #require(health[2].pending)
+        #expect(draft.isDraft && draft.ref == "luna/setup" && draft.key == "dockerfile=sha256:0123456789abcdef0123" && draft.label == ".devcontainer/Dockerfile sha256:0123456789ab")
+        #expect(draft.title == "Dockerfile of the branch luna/setup waits for you")
+        #expect(draft.until == "Until you approve it, the draft proof of the branch luna/setup builds nothing and runs no check. Tickets keep the image of the default branch.")
+        #expect(commit.title == "Dockerfile of the commit 0123456 waits for you", "a whole hash is a commit")
+        #expect(!merged.isDraft && merged.ref == nil && merged.title == "Dockerfile changed since you approved" && merged.until == "Until you approve it, it runs on the Harness's own image.")
+        #expect(OpsFloorRepo.rows([], health).map(\.waits) == ["Dockerfile of the branch luna/setup waits for you", "Dockerfile of the commit 0123456 waits for you", "Dockerfile changed since you approved"])
+        #expect(health[0] != health[2] && OpsText.ref(" luna/setup\n") == "the branch luna/setup")
+    }
+
     @Test func enginesWithRunsComeFirstThenTheOnesWithASpendOrACap() throws {
         let m: OpsMetrics = try opsRead(metrics)
         let engines: [OpsEngine] = try opsRead(#"""
@@ -111,6 +128,47 @@ import Testing
         #expect(done.summary == "1 of 2 checks passed · the app didn't start" && done.checks.map(\.ok) == [true, false] && done.suggestedAllow == ["npm.acme"])
         let failed: ConfigProof = try opsRead(#"{"id":"p1","state":"failed","error":"no luna.yaml"}"#)
         #expect(!failed.isRunning && failed.summary == "no luna.yaml")
+    }
+
+    /// RFC 0019: a draft's job. Blocked is a wait for a person, never a failure; a running job says the checks that ended.
+    @Test func aDraftProofReadsBlockedRunningAndWithoutSecrets() throws {
+        let blocked: ConfigProof = try opsRead(#"{"id":"p2","state":"blocked","draft":true,"ref":"luna/setup","commit":"1a2b3c4d5e6f7a8b9c0d","dockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:0123"}}"#)
+        #expect(blocked.state == .blocked && blocked.isBlocked && !blocked.isRunning && blocked.isDraft && blocked.checks.isEmpty)
+        #expect(blocked.dockerfile?.key == "dockerfile=sha256:0123" && blocked.dockerfile?.path == ".devcontainer/Dockerfile")
+        #expect(blocked.summary == "It waits for your approval of the Dockerfile .devcontainer/Dockerfile. Nothing was built, and no check ran.")
+        #expect(blocked.draftLine == "the branch luna/setup at 1a2b3c4")
+
+        let running: ConfigProof = try opsRead(#"""
+        {"id":"p3","state":"running","draft":true,"ref":"luna/setup","commit":"1a2b3c4d","reports":[{"name":"unit","cmd":"pnpm test","ok":true,"tail":""},{"name":"lint","cmd":"pnpm lint","ok":false,"tail":"boom"}]}
+        """#)
+        #expect(running.isRunning && running.checks.map(\.name) == ["unit", "lint"] && running.checks.map(\.ok) == [true, false])
+        #expect(running.summary == "Proving in a throwaway clone… 1 of 2 checks that ended passed")
+
+        let done: ConfigProof = try opsRead(#"""
+        {"id":"p4","state":"done","draft":true,"ref":"luna/setup","commit":"1a2b3c4d","reports":[{"name":"old","cmd":"x","ok":false,"tail":""}],
+         "proof":{"proof":[{"name":"unit","cmd":"pnpm test","ok":true,"tail":""}],"app":{"ok":false,"needsSecrets":["STRIPE_KEY","DB_URL"]},"refused":[]}}
+        """#)
+        #expect(done.checks.map(\.name) == ["unit"], "the proof's own checks, once it has them")
+        #expect(done.needsSecrets == ["STRIPE_KEY", "DB_URL"] && done.summary == "1 of 1 check passed · the app wasn't started")
+        #expect(done.appReason == "Not started: a draft proof holds no secret, and the start names STRIPE_KEY and DB_URL.")
+
+        // A repository that the Harness does not know: its own words, whole.
+        let unknown: ConfigProof = try opsRead(#"{"id":"p7","repoPath":"/w/new","startedAt":"x","finishedAt":"y","draft":true,"state":"failed","error":"link the repository in Luna first (Machine → Projects): a person approves an image only for a repository that the machine knows. Then prove again."}"#)
+        #expect(unknown.state == .failed && unknown.summary == "link the repository in Luna first (Machine → Projects): a person approves an image only for a repository that the machine knows. Then prove again.")
+
+        let stored: ConfigProof = try opsRead(#"{"id":"p1","state":"running"}"#)
+        #expect(!stored.isDraft && stored.ref == nil && stored.commit == nil && stored.dockerfile == nil && stored.draftLine == nil && stored.needsSecrets.isEmpty)
+        let text: ConfigProof = try opsRead(#"{"id":"p5","state":"running","draft":true}"#)
+        #expect(text.draftLine == "the config text of the request")
+        let commit: ConfigProof = try opsRead(#"{"id":"p6","state":"running","draft":true,"ref":"0123456789abcdef0123456789abcdef01234567","commit":"0123456789abcdef0123456789abcdef01234567"}"#)
+        #expect(commit.draftLine == "the commit 0123456")
+    }
+
+    /// The app starts a proof of the stored settings: the body names the repository and nothing else.
+    @Test func aProofFromTheAppKeepsTheOldBody() async throws {
+        let wire = Wire(202, #"{"id":"p1","state":"running"}"#)
+        _ = try await wire.client.proveConfig(OpsRepo("/w/shop"))
+        #expect(wire.last?.httpMethod == "POST" && wire.last?.url?.path() == "/repos/config/prove" && wire.lastBody == ["repoPath": .string("/w/shop")])
     }
 
     @Test func proposalsSayWhatWouldChange() throws {

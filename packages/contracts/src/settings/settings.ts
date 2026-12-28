@@ -106,6 +106,8 @@ export const CapabilityArea = z.object({
   accounts: z.array(z.string()).optional(),
   /** `agentMcp`: its tools also work the ticket that a session holds, and propose a hand-off and what goes to GitHub. */
   ownTicket: z.boolean().optional(),
+  /** `agentMcp`: it has the tools that set a repository up (RFC 0019), and a token of the `setup` scope that opens them alone. */
+  setupTools: z.boolean().optional(),
 });
 export type CapabilityArea = z.infer<typeof CapabilityArea>;
 

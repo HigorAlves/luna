@@ -86,7 +86,8 @@ export interface GitPort {
   prWorktreePath(repoPath: string, worktreesDir: string, number: number, headRef: string): string;
   intakeCheckoutPath(repoPath: string, worktreesDir: string): string;
 
-  ensureClone(repoPath: string, workspace: Workspace, base?: { branch: string }): Promise<void>;
+  /** `base.branch` stacks the card on a parent's branch; `base.commit` puts the workspace at that commit of the user's repository, with no fetch (a proof's clone). */
+  ensureClone(repoPath: string, workspace: Workspace, base?: { branch: string } | { commit: string }): Promise<void>;
   moveToClone(repoPath: string, workspace: Workspace): Promise<void>;
   ensurePrClone(repoPath: string, headRef: string, path: string): Promise<void>;
   syncPrHead(repoPath: string, headRef: string, path: string): Promise<void>;
@@ -105,8 +106,12 @@ export interface GitPort {
   defaultBranchFile(repoPath: string, paths: string[], maxBytes?: number): Promise<string | null>;
   /** The default branch's commit (`origin/HEAD`, else main, else master), never HEAD; null when none exists. No fetch. */
   defaultBranchCommit(repoPath: string): Promise<{ ref: string; commit: string } | null>;
+  /** The commit a branch name, `HEAD` or a commit id names in the user's repository (a local branch, else origin's as last fetched); null when it names none. No fetch. */
+  commitOf(repoPath: string, ref: string): Promise<string | null>;
   /** What `path` is at `commit`, read from the object database; a link, a submodule and a file over `maxBytes` are `other`. Throws when git fails. */
   blobAt(repoPath: string, commit: string, path: string, maxBytes: number): Promise<BlobAt>;
+  /** The id of the tree that the folder `path` is at `commit` (`.` for the root), read from the object database. Throws when the commit has no folder there. */
+  treeAt(repoPath: string, commit: string, path: string): Promise<string>;
   onDefaultBranch(repoPath: string, paths: readonly string[]): Promise<Set<string>>;
   commonGitDir(repoPath: string): Promise<string>;
   gitIdentity(repoPath: string): Promise<{ name: string; email: string } | null>;

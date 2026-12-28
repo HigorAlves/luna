@@ -1,9 +1,11 @@
 // Each stage's runner: the real agent packs, Verify on a fresh clone, Deliver and Ship, and the stubs.
 import { type CheckSpec, FACTORY_DEFAULTS, Ledger } from "@hardness/contracts";
+import { resolve } from "node:path";
 import { Container } from "../container.ts";
 import { FS, GIT, PROCESS } from "@hardness/application/shared";
 import { imageId } from "@hardness/adapters/docker";
-import { hostBaselineWorkspace, hostFreshWorkspace } from "@hardness/adapters/git";
+import { gitIdentity, hostBaselineWorkspace, hostFreshWorkspace } from "@hardness/adapters/git";
+import { ConfigProofs } from "@hardness/application/projects";
 import { originSlugOf, lockfilesAt, reformattedSince } from "@hardness/adapters/git";
 import { designPairsPublished } from "@hardness/application/e2e";
 import { keepFolder, putBackTreeOf } from "@hardness/application/sandbox";
@@ -26,7 +28,7 @@ import type { Machine } from "./machine.ts";
  *  The review bots are read from `settings/github` at each use, so a change applies without a restart. */
 export const githubWatchOf = (m: Pick<Machine, "githubFence" | "settings">) => ({ fence: m.githubFence, trustedBots: async () => trustedBotsOf(m.settings.get("github").values) });
 
-export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReason" | "real" | "checksExec" | "proofRig" | "agentDeps" | "shipGateProbe" | "runnerFor" | "retroFactsFor">> {
+export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReason" | "real" | "checksExec" | "proofRig" | "agentDeps" | "configProofs" | "shipGateProbe" | "runnerFor" | "retroFactsFor">> {
   const { config, policies, decisionTruth, github, stubs, economy, graph, engineSpend, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, stackDeps } = m;
   const { stubReason, real, resolveConflicts, verifyPack, reproduceChecks, runTagged, readSource, checksExec, proofRig, agentDeps, shipGateProbe, compliance: complianceReview, docsDrift: docsDriftReview } = await buildRealStages(
     config,
@@ -88,6 +90,8 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     // The stage guards' judge: the listener binds it once PackRuns exists. Until then, and with no Jev credential, a guard has none.
     m.guardJudge.facade,
     retroGroundFor,
+    // The toolchain stop names the repository's open setup pull request (RFC 0019): read from the pipeline's rows when a stage stops.
+    (repoPath) => m.pipeline.setupPrOf(repoPath),
   );
   /** The retro's facts for a task, from the machine's own records. */
   async function retroFactsFor(taskId: string) {
@@ -104,6 +108,20 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     const changed = (finish?.detail?.scope as { facts?: { changed?: unknown } } | undefined)?.facts?.changed;
     return { slices: ledger.success ? ledger.data.slices : [], changed: Array.isArray(changed) ? changed.filter((p): p is string => typeof p === "string") : [] };
   }
+  // A draft reads its commit, its devcontainer and its image through the parts that read the default branch's. A blocked one waits on the repository's row: the lists that show it read again.
+  const configProofs =
+    checksExec && proofRig
+      ? new ConfigProofs({
+          exec: checksExec,
+          rig: proofRig,
+          gitIdentity,
+          machinePolicy: config.sandboxPolicy,
+          settings: policies.settings,
+          // A person approves an image only for a repository that the machine knows (`approveRepoBase`): a draft of any other one fails with the way out, and does not wait.
+          ...(agentDeps ? { draft: { git: Container.get(GIT), source: agentDeps.imageSource, images: agentDeps.repoImages, known: async (repoPath: string) => (await m.knownRepos()).some((known) => known === repoPath || resolve(known) === repoPath) } } : {}),
+          onBlocked: () => m.bus.publish({ type: "repos.changed" }),
+        })
+      : undefined;
   if (agentDeps) {
     m.graphImage = agentDeps.repoImageOf;
     agentDeps.imageEvents.sink = (event) => { if (event.taskId) void m.pipeline.recordImageEvent(event.taskId, event).catch(() => undefined); else console.warn(`repository image: ${JSON.stringify(event)}`); };
@@ -163,5 +181,5 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
       postVerdictRunner: postVerdictRunner({ github, truth: decisionTruth, stateDir: config.stateDir }),
     },
   });
-  return { stubReason, real, checksExec, proofRig, agentDeps, shipGateProbe, runnerFor, retroFactsFor };
+  return { stubReason, real, checksExec, proofRig, agentDeps, configProofs, shipGateProbe, runnerFor, retroFactsFor };
 }

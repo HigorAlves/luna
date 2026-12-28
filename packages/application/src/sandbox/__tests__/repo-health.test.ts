@@ -84,6 +84,34 @@ describe("a repository's image and graph health", () => {
     expect(none).not.toHaveProperty("notes");
   });
 
+  it("offers the Dockerfile of a draft that waits, with the draft's ref, and the default branch's own first", async () => {
+    const key = `dockerfile=sha256:${"e".repeat(64)}`;
+    const draftKey = `dockerfile=sha256:${"d".repeat(64)}`;
+    const [draft, both, none] = await repoHealthOf({
+      repos: ["/a/draft", "/a/both", "/a/none"],
+      policy: async () => ({ graph: true }),
+      machineImage: "hardness-runner:dev",
+      images: {
+        pending: async () => null,
+        status: () => null,
+        pendingDockerfile: async (r) => (r === "/a/both" ? { path: "Dockerfile", key, changed: false } : null),
+        pendingDraft: async (r) => (r === "/a/none" ? null : { path: ".devcontainer/Dockerfile", key: draftKey, changed: false, commit: "d".repeat(40), ref: "luna/setup" }),
+      },
+      graph: { stampOf: async () => null },
+      watch: { health: () => ({ building: false, lastFailure: null }) },
+      activity: async () => ({ queued: 0, recent: [], week: { runs: 0, firstPassRate: null, escalationRate: null, costUsd: 0 }, lastRunAt: new Date("2026-12-27T00:00:00Z") }),
+      now: () => new Date("2026-12-28T00:00:00Z"),
+    });
+    // The commit says which Dockerfile the key is of: the branch can move after its proof.
+    expect(draft!.image.pendingDockerfile).toEqual({ path: ".devcontainer/Dockerfile", key: draftKey, changed: false, ref: "luna/setup", commit: "d".repeat(40) });
+    expect(draft!.notes).toEqual(["Dockerfile .devcontainer/Dockerfile of the draft luna/setup at ddddddd awaits approval"]);
+    expect(draft!.activity!.status).toBe("needs_you");
+    // One Dockerfile is offered at a time: the default branch's own, then the draft's once that is approved.
+    expect(both!.image.pendingDockerfile).toEqual({ path: "Dockerfile", key, changed: false });
+    expect(both!.notes).toEqual(["Dockerfile Dockerfile awaits approval"]);
+    expect(none!.image).not.toHaveProperty("pendingDockerfile");
+  });
+
   it("shows the image's toolchain warnings as notes", async () => {
     const [row] = await repoHealthOf({
       repos: ["/a/shop"],

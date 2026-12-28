@@ -19,7 +19,8 @@ export const makeAgentTokenRoute = createRoute({
   summary: "Make a limited token for an agent",
   description:
     `It opens \`POST ${AGENT_MCP_PATH}\` and no other route: whoever holds it reads tickets, pull requests and Jira, and proposes changes, which only a person applies. The answer is the one time that \`token\` is shown. ` +
-    "`session` names the session that it is for: its proposals are that session's. Without it they are a terminal's, and wait in the inbox. It lives for `hours`: left out, a day for a session and 90 days for a terminal.",
+    "`session` names the session that it is for: its proposals are that session's. Without it they are a terminal's, and wait in the inbox. It lives for `hours`: left out, a day for a session and 90 days for a terminal. " +
+    "`scope` says which tools it opens: `full` (left out) opens every tool, and `setup` opens only `repo_health`, `config_check` and `config_prove`. A `setup` token takes no `session`. The answer says the `scope` that the token has.",
   request: jsonBody(AgentTokenInputSchema),
   responses: { 201: jsonContent(NewAgentTokenSchema, "The token, with its value"), ...errorResponses(400) },
 });
@@ -59,7 +60,8 @@ export const agentMcpRoute = createRoute({
   summary: "The machine's MCP server",
   description:
     "Streamable HTTP of the Model Context Protocol, without a session: each request stands alone. It takes an agent's token (`POST /agent/tokens`) and never the machine's own, also on a machine that asks for none. " +
-    "An answer is JSON; a call of `changes_propose`, which waits for a person for up to 4 minutes, is a stream of events. An agent makes 120 calls a minute at most, and 20 of them can reach Jira or GitHub. No tool applies what it proposes: `POST /changes/{id}/apply` does, with the machine's token.",
+    "An answer is JSON. A call of `changes_propose`, which waits for a person, or of `config_prove`, which waits for a check to end, is a stream of events: each waits 4 minutes at most. An agent makes 120 calls a minute at most, and 20 of them can reach Jira or GitHub. No tool applies what it proposes: `POST /changes/{id}/apply` does, with the machine's token. " +
+    "A token of the `setup` scope lists and runs only `repo_health`, `config_check` and `config_prove`. Every other token has those three beside its own tools.",
   security: AGENT_SECURITY,
   request: jsonBody(McpBody),
   responses: {

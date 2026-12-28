@@ -308,6 +308,8 @@ enum InboxStory {
         case .session: return bold("\(e?.quiet?.who ?? "A session") has gone quiet", [ago])
         case .base:
             let repo = m?.ref?.repo.map(GitInbox.shortName) ?? item.project?.name
+            // A draft holds no run back: only its own proof waits.
+            if let ref = m?.draftRef { return bold("The Dockerfile of \(OpsText.ref(ref)) waits for approval", ["its draft proof waits for it"]) }
             return bold(sentence(why) ?? "The sandbox image changed", [repo.map { "runs on \($0) wait for it" }])
         case .mcp: return bold("Not logged in", ["sessions that use it can't call it"], tone: .warn)
         case .budget: return bold("The budget is spent", [why], tone: .warn)
@@ -402,6 +404,10 @@ enum InboxStory {
             let repo = m?.ref?.repo.map(GitInbox.shortName) ?? item.project?.name ?? "The repository"
             var why = m?.why.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if why.lowercased().hasPrefix("the ") { why = String(why.dropFirst(4)) }
+            if let ref = m?.draftRef {
+                return InboxBox(tone: .accent, symbol: "server.rack", title: "A draft's Dockerfile waits for approval", right: ago,
+                                sentence: "\(repo) has a Dockerfile on \(OpsText.ref(ref)) that nobody approved. Its draft proof builds nothing until you approve it. Tickets on \(repo) keep the image they have.")
+            }
             return InboxBox(tone: .accent, symbol: "server.rack", title: "The sandbox image changed", right: ago,
                             sentence: "\(repo)'s \(why). Runs on \(repo) wait until you approve the new image.")
         case .mcp:

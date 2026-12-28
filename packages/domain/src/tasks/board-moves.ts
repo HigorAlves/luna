@@ -143,9 +143,17 @@ function rejectable(f: BoardFacts): string | null {
   return "Only a plan or a release question is rejected.";
 }
 
+/** What approving a setup gate does. A gate that waits for its Dockerfile takes the approval of that file first (RFC 0019); a config card saves settings only. */
+function setupConfirm(f: BoardFacts): string {
+  const waits = f.gate?.requested.blocked as { path?: unknown } | undefined;
+  if (f.route !== "config" && waits && typeof waits === "object") return `This approves the Dockerfile ${typeof waits.path === "string" ? `${waits.path.replace(/\s+/g, " ").slice(0, 200)} ` : ""}and proves the setup. The ticket comes back to this gate with the proof.`;
+  if (f.route === "config") return "This saves the proposed settings and closes the ticket.";
+  return f.route === "feature" ? "This saves the proposed settings and opens a pull request with the files." : "This saves the proposed settings, opens a pull request with the files and closes the ticket.";
+}
+
 function approveConfirm(f: BoardFacts): string | null {
   if (f.state === "awaiting_setup" && f.gate?.requested.kind === "dedup") return "This says the ticket is not a duplicate.";
-  if (f.state === "awaiting_setup" && f.gate?.requested.kind !== "context") return f.route === "feature" ? "This writes the proposed luna.yaml." : "This writes the proposed luna.yaml and closes the ticket.";
+  if (f.state === "awaiting_setup" && f.gate?.requested.kind !== "context") return setupConfirm(f);
   if (f.state === "escalated" && f.gate?.requested.taskCeiling) return "This lets the ticket spend one more ceiling.";
   if (f.state === "awaiting_ship" && isRelease(f)) return MERGES;
   if (f.state === "awaiting_ship" && f.route === "review") return "This posts the review.";

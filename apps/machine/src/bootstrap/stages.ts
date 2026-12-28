@@ -38,7 +38,7 @@ import { type PrReviewDeps, prReviewRunner, reviewRadiusOf } from "@hardness/app
 import { videoPipeline } from "@hardness/application/evidence";
 import { scanImages } from "@hardness/application/evidence";
 import { judgePrivacy } from "@hardness/application/evidence";
-import { setupRunner } from "@hardness/application/pipeline";
+import { commitSetup, setupRunner } from "@hardness/application/pipeline";
 import { mergeRunner } from "@hardness/application/ship";
 import { shipWatchRunner } from "@hardness/application/ship";
 import { type CheckProgress, type ReviewLoop, type ShipDecide } from "@hardness/application/ship";
@@ -65,8 +65,8 @@ import { type Grouping, withWriters, writerRoom } from "@hardness/application/bu
 import { groupsOf, independent, remaining } from "@hardness/domain/planning";
 import { removeNestedRepositories } from "@hardness/adapters/git";
 import { removeDiffFiles, writeDiffFiles } from "@hardness/application/review";
-import { ensureClone, inUseClones, isClone, localPrDiff, ownCommitsSince, removeClone, reviewClone, syncPrHead } from "@hardness/adapters/git";
-import { type ProofRig, proofAppDeps } from "@hardness/application/projects";
+import { defaultHead, hostProofWorkspace, inUseClones, isClone, localPrDiff, ownCommitsSince, removeClone, removeIgnored, reviewClone, syncPrHead } from "@hardness/adapters/git";
+import { type ProofRig, type ProofScope, proofAppDeps, scopedAppDeps, scopedSteps } from "@hardness/application/projects";
 import type { DesignBudget } from "@hardness/domain/e2e";
 import type { Waiver } from "@hardness/domain/e2e";
 import { sandboxSizeOf } from "@hardness/domain/shared";
@@ -77,7 +77,7 @@ import { randomUUID } from "node:crypto";
 import { resizeContainer } from "@hardness/adapters/docker";
 import { holdingSlot } from "@hardness/application/build";
 import { runSlots } from "@hardness/application/build";
-import { execInSandbox, guardImageProblem as guardImageProblemOf, imageExists, imageId, imageLabel, readHostCapacity, hostCapacity, removeLeftoverContainers, removeVerifyCacheVolumes, runSandbox, sandboxExecutor, setHostCapacity, setSecretsRoot } from "@hardness/adapters/docker";
+import { draftCacheVolumeFor, execInSandbox, guardImageProblem as guardImageProblemOf, imageExists, imageId, imageLabel, readHostCapacity, hostCapacity, removeLeftoverContainers, removeVerifyCacheVolumes, runSandbox, sandboxExecutor, setHostCapacity, setSecretsRoot } from "@hardness/adapters/docker";
 import { setCardCacheRemover } from "@hardness/application/pipeline";
 import { removeLeftoverApps } from "@hardness/adapters/docker";
 import { openCardNetwork, openPlainNetwork, removeLeftoverNetworks } from "@hardness/adapters/docker";
@@ -98,7 +98,7 @@ import { judgeRedCheck } from "@hardness/application/build";
 import { type SweepOutcome, runChecks, runSweep, sweepMemoriesOf } from "@hardness/application/verify";
 import { confirmOnBase, rebaseWhenBaseRed } from "@hardness/application/verify";
 import { answerKeep, baseAnswerStore } from "@hardness/adapters/fs";
-import { ensurePrepared, withPrepare } from "@hardness/application/sandbox";
+import { ensurePrepared, forgetPrepared, withPrepare } from "@hardness/application/sandbox";
 import { noIdentityDetail } from "@hardness/application/verify";
 import { rmSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
@@ -114,6 +114,12 @@ import { type ComplianceDeps } from "@hardness/application/review";
 import { type DocsDriftDeps } from "@hardness/application/verify";
 import { sharedWiki } from "@hardness/adapters/git";
 import { type ShipGateProbe, shipGateProbe } from "@hardness/application/ship";
+import { INSTALL_OUTPUTS } from "@hardness/domain/sandbox";
+
+/** The folders of a repository's two proof clones, beside its cards' work folders: one for the stored settings, one for drafts. */
+const PROOF_CLONE = "luna-proof";
+const PROOF_CLONE_DRAFT = "luna-proof-draft";
+const PROOF_CLONES = [PROOF_CLONE, PROOF_CLONE_DRAFT];
 
 /** What the designer agents' stages ask the pipeline (RFC 0013): the card's design budget now, and whether a person turned design off for it. */
 export interface DesignDecisions {
@@ -223,6 +229,8 @@ export async function buildRealStages(
   guardJudge?: AgentDeps["guardJudge"],
   /** The retro's counting data (ledger and changed files); absent, the retro stores no counts. */
   retroGround?: (taskId: string) => Promise<{ slices: Array<{ estLoc?: number | null | undefined; actualLoc?: number | null | undefined }>; changed: string[] }>,
+  /** The repository's open setup pull request that the machine opened (RFC 0019), bound once the pipeline exists; absent, the toolchain stop names none. */
+  setupPr?: AgentDeps["setupPr"],
 ): Promise<RealStagesResult> {
   if (!config.agents) {
     console.log("agents off (MACHINE_AGENTS=off): every stage is a stub");
@@ -279,6 +287,7 @@ export async function buildRealStages(
     },
     toolchainsOf: async (repoPath) => (await policies.for(repoPath)).toolchains,
     slugOf: repoSlug,
+    contextTree: (repoPath, commit, contextRel) => Container.get(GIT).treeAt(repoPath, commit, contextRel),
     docker: dockerImages(),
     approvals,
     onEvent: (event) => imageEvents.sink(event),
@@ -306,41 +315,53 @@ export async function buildRealStages(
     },
   });
   // The machine installs from the lockfile before a stage that writes, and before a check on a card's workspace (Verify's fresh one included).
-  const installOnly = (input: InstallInput): Promise<InstallOutcome> =>
-    ensureInstalled({ stateDir: config.stateDir, sandbox: Container.get(SANDBOX), policies, containerEnvOf, repoImages, imageId, lockfilesAt, nestedLockfilesAt, exec: execInSandbox, ...(egress ? { egress } : {}), removeNested: removeNestedRepositories, dirtyFiles, restoreFiles, configChanged: (i) => configFilesChanged({ cardBlobs: (w, c, names) => lockfilesAt(w, c, names), userBlobs: (r, c, names) => blobsAtRepo(r, c, names), baseOf: (w, r) => branchBase(w, r) }, i) }, input);
+  const installDeps = { stateDir: config.stateDir, sandbox: Container.get(SANDBOX), policies, containerEnvOf, repoImages, imageId, lockfilesAt, nestedLockfilesAt, exec: execInSandbox, ...(egress ? { egress } : {}), removeNested: removeNestedRepositories, dirtyFiles, restoreFiles, configChanged: (i: Parameters<typeof configFilesChanged>[1]) => configFilesChanged({ cardBlobs: (w, c, names) => lockfilesAt(w, c, names), userBlobs: (r, c, names) => blobsAtRepo(r, c, names), baseOf: (w, r) => branchBase(w, r) }, i) };
+  const installOnly = (input: InstallInput): Promise<InstallOutcome> => ensureInstalled(installDeps, input);
   // After a successful install, the repository's own `sandbox.prepare` commands run once in the same clone (packages/application/src/sandbox/prepare.ts); none set, nothing runs.
-  const install = withPrepare(installOnly, (input) => ensurePrepared({ stateDir: config.stateDir, sandbox: Container.get(SANDBOX), policies, containerEnvOf, repoImages, exec: execInSandbox, ...(egress ? { egress } : {}), removeNested: removeNestedRepositories, dirtyFiles, restoreFiles }, input));
-  const installFor = async (options: { repoPath?: string; cwd?: string; trust?: Trust; signal?: AbortSignal }): Promise<void> => {
-    if (options.repoPath && options.cwd && isClone(options.cwd)) {
-      const installed = await install({ taskId: "_checks", repoPath: options.repoPath, workspace: options.cwd, commit: await headCommit(options.cwd), ...(options.trust ? { trust: options.trust } : {}), ...(options.signal ? { signal: options.signal } : {}) });
-      if (!installed.ok) throw new InstallFailedError(installed.detail);
-    }
+  // A repository's proof clones stay between proofs of different configs: there, what the prepare commands of another config built is removed first.
+  const isProofClone = (workspace: string): boolean => PROOF_CLONES.includes(basename(workspace)) && resolve(workspace, "..", "..") === resolve(config.worktreesDir);
+  /** What the commit ignores goes, except what the install made. A repository that a command left in the folder goes first: host git reads no folder with one. */
+  const removeBuilt = async (workspace: string): Promise<void> => {
+    removeNestedRepositories(workspace);
+    await removeIgnored(workspace, INSTALL_OUTPUTS);
   };
+  const prepareDeps = { stateDir: config.stateDir, sandbox: Container.get(SANDBOX), policies, containerEnvOf, repoImages, exec: execInSandbox, ...(egress ? { egress } : {}), removeNested: removeNestedRepositories, dirtyFiles, restoreFiles, kept: { is: isProofClone, removeBuilt } };
+  const install = withPrepare(installOnly, (input) => ensurePrepared(prepareDeps, input));
   // The host's run slots (RFC 0014, `MACHINE_RUN_SLOTS`): one keeper for every Build container and every command of the machine's own checks.
   const slotKeeper = runSlots({ slots: config.runSlots });
   const slotOf = (options: { cwd?: string; repoPath?: string; timeoutMs?: number; signal?: AbortSignal }) => ({ card: options.cwd ?? options.repoPath ?? "checks", ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.signal ? { signal: options.signal } : {}) });
-  const checksExec: typeof sandboxChecks = Object.assign(
-    // Each command of the machine's own checks (a sweep step, a Verify check, the base comparison, the merge round's check, an install in a clean copy) holds one slot, install included.
-    (command: string, args: string[], options: Parameters<typeof sandboxChecks>[2] = {}) =>
-      holdingSlot(slotKeeper, slotOf(options), async () => {
-        await installFor(options);
-        return sandboxChecks(command, args, options);
-      }),
-    {
-      // A pass of checks shares one set of services; each check still installs first, as above.
-      session: async (opened: Parameters<typeof sandboxChecks.session>[0]) => {
-        const session = await sandboxChecks.session(opened);
-        return {
-          exec: (command: string, args: string[], options: Parameters<typeof session.exec>[2] = {}) =>
-            holdingSlot(slotKeeper, slotOf(options), async () => {
-              await installFor(options);
-              return session.exec(command, args, options);
-            }),
-          close: session.close,
-        };
+  /** A checks executor whose every command installs first (`installer`) and holds one run slot, install included. */
+  const installing = (checks: typeof sandboxChecks, installer: typeof install): typeof sandboxChecks => {
+    const installFor = async (options: { repoPath?: string; cwd?: string; trust?: Trust; signal?: AbortSignal }): Promise<void> => {
+      if (options.repoPath && options.cwd && isClone(options.cwd)) {
+        const installed = await installer({ taskId: "_checks", repoPath: options.repoPath, workspace: options.cwd, commit: await headCommit(options.cwd), ...(options.trust ? { trust: options.trust } : {}), ...(options.signal ? { signal: options.signal } : {}) });
+        if (!installed.ok) throw new InstallFailedError(installed.detail);
+      }
+    };
+    return Object.assign(
+      (command: string, args: string[], options: Parameters<typeof sandboxChecks>[2] = {}) =>
+        holdingSlot(slotKeeper, slotOf(options), async () => {
+          await installFor(options);
+          return checks(command, args, options);
+        }),
+      {
+        // A pass of checks shares one set of services; each check still installs first, as above.
+        session: async (opened: Parameters<typeof sandboxChecks.session>[0]) => {
+          const session = await checks.session(opened);
+          return {
+            exec: (command: string, args: string[], options: Parameters<typeof session.exec>[2] = {}) =>
+              holdingSlot(slotKeeper, slotOf(options), async () => {
+                await installFor(options);
+                return session.exec(command, args, options);
+              }),
+            close: session.close,
+          };
+        },
       },
-    },
-  );
+    );
+  };
+  // Each command of the machine's own checks (a sweep step, a Verify check, the base comparison, the merge round's check, an install in a clean copy) holds one slot, install included.
+  const checksExec = installing(sandboxChecks, install);
   // The app the browser run drives (`verify.e2e.start`): the repository's image, its own network with the check list, never the agent's.
   const appDeps: AppDeps = {
     policies,
@@ -358,27 +379,54 @@ export async function buildRealStages(
     checkRuntime: runtimeChecker(exec),
     checkSeccomp: seccompChecker(exec),
   };
-  // Where a luna.yaml is proven (the setup stage's proposal, `POST /repos/config/prove`): a throwaway clone made as a card's workspace is, never
-  // the person's checkout (a check's install wrote Linux binaries into one), and the app started by the browser run's own `openApp`, on the
-  // file being proven (its services, its start command, its egress list over the machine's).
+  // The steps of a draft's proof on its scope (RFC 0019): the policy of its text, the image and the container env of its commit, and the egress
+  // list of that policy. A draft is untrusted whatever its caller says: the untrusted runtime, and no store of secrets anywhere. Its cache is a
+  // volume of the repository's drafts alone, named by the checkout's path: no card and no ticket of an outside author mounts what a draft wrote.
+  const draftCache = (repoPath: string): string => draftCacheVolumeFor(repoSlug(repoPath));
+  const onScope = (scope: ProofScope) => {
+    const scopedEgress = egress ? buildEgress(config, { for: async () => scope.policy }) : undefined;
+    const steps = scopedSteps(scope, scopedEgress, draftCache);
+    const untrusted = (input: InstallInput): InstallInput => ({ ...input, trust: "untrusted" });
+    const scopedInstall = withPrepare((input) => ensureInstalled({ ...installDeps, ...steps }, untrusted(input)), (input) => ensurePrepared({ ...prepareDeps, ...steps }, untrusted(input)));
+    const checks = sandboxExecutor({
+      machine: config.runnerImage,
+      imageOf: async () => scope.image,
+      containerEnvOf: steps.containerEnvOf,
+      ...(scopedEgress ? { egress: (repoPath: string | undefined) => scopedEgress.for({ repoPath: repoPath ?? null, kind: "check" }) } : {}),
+      limitsOf: async () => sandboxSizeOf(scope.policy, "untrusted"),
+      cacheVolumeOf: draftCache,
+    });
+    return { exec: installing(checks, scopedInstall), app: scopedAppDeps(appDeps, scope, { egress: scopedEgress, install: scopedInstall, cache: draftCache }) };
+  };
+  // Where a config is proven (the setup stage's proposal, `POST /repos/config/prove`): the repository's proof clone, made as a card's workspace is,
+  // never the person's checkout (a check's install wrote Linux binaries into one), and the app started by the browser run's own `openApp`, on the
+  // file being proven (its services, its start command, its egress list over the machine's). The clone stays between proofs, so the install's
+  // stamp for its folder still holds when the image and the lockfiles did not change. A draft has a clone of its own: what its commands leave in
+  // the folder is never what a proof of the stored settings (which loads the project's secrets for the app) runs on.
   const proofRig: ProofRig = {
-    workspace: async (repoPath) => {
-      const id = randomUUID().slice(0, 8);
-      const path = join(config.worktreesDir, basename(repoPath), `luna-proof-${id}`);
-      await ensureClone(repoPath, { path, branch: `luna-proof/${id}` });
-      return { path, head: await headCommit(path).catch(() => undefined), close: async () => removeClone(path) };
+    workspace: async (repoPath, at, signal) => {
+      const path = join(config.worktreesDir, basename(repoPath), at?.draft ? PROOF_CLONE_DRAFT : PROOF_CLONE);
+      // A clone that moves to another commit loses the build output of the old one there (`hostProofWorkspace`), except what the install made.
+      const opened = await hostProofWorkspace.open(repoPath, path, at?.commit ?? (await defaultHead(repoPath)), signal);
+      // What the prepare commands built is of the commit the clone was at: at another commit they run again. The install's own key still decides the install.
+      if (opened.moved) await forgetPrepared(config.stateDir, "_checks", path).catch(() => {});
+      return { path, head: opened.head, close: opened.close };
     },
-    app: async ({ repoPath, workspace, config: file, signal }) => {
+    scoped: (scope) => onScope(scope).exec,
+    app: async ({ repoPath, workspace, config: file, signal, scope }) => {
       const started = Date.now();
       const blocked: string[] = [];
-      // The file may be a model's proposal: its sandbox is held within the machine's policy like a repo's.
-      const proofDeps: AppDeps = proofAppDeps(appDeps, file, config.sandboxPolicy);
+      // The file may be a model's proposal: its sandbox is held within the machine's policy like a repo's. A draft runs on its scope, with no secret.
+      const base: AppDeps = scope ? onScope(scope).app : proofAppDeps(appDeps, file, config.sandboxPolicy);
+      // The checks installed in this clone under `_checks`: the app's install reads the same stamp, and runs nothing when nothing changed.
+      const proofDeps: AppDeps = { ...base, install: (input) => base.install({ ...input, taskId: "_checks" }) };
       const opened = await openApp(proofDeps, {
         taskId: `proof-${randomUUID()}`,
         repoPath,
         workspace,
         commit: await headCommit(workspace),
         attempt: 1,
+        ...(scope ? { trust: "untrusted" as const } : {}),
         signal,
         onBlocked: (_step, rows) => {
           for (const row of rows) if (row.reason === "not_listed") blocked.push(`${row.host}:${row.port}`);
@@ -438,6 +486,7 @@ export async function buildRealStages(
     },
     truth: truth ?? null,
     ...(cards ? { cards } : {}),
+    ...(setupPr ? { setupPr } : {}),
     ...(stack ? { baseFor: stack.baseFor, clearBase: stack.clearBase } : {}),
     policies,
     history,
@@ -760,7 +809,16 @@ export async function buildRealStages(
       ...(graphs ? { graph: graphs.graph, graphReady } : {}),
     }),
     // Setup reads the repo checkout itself (no worktree yet) and proves what it proposes in the image.
-    setup: setupRunner({ git: Container.get(GIT), runPack: (context) => runAgent(deps, context, "setup", { checkout: true }), exec: checksExec, rig: proofRig, machinePolicy: config.sandboxPolicy, stateDir: config.stateDir }),
+    // Every proposal is committed on a branch of the machine's own and proven as a draft, with a devcontainer or with luna.yaml alone (RFC 0019):
+    // in the image of the devcontainer at that commit, on the draft's own scope. So the stage takes no executor of the stored settings.
+    setup: setupRunner({
+      git: Container.get(GIT),
+      runPack: (context) => runAgent(deps, context, "setup", { checkout: true }),
+      rig: proofRig,
+      machinePolicy: config.sandboxPolicy,
+      stateDir: config.stateDir,
+      draft: { commit: (target) => commitSetup({ git: Container.get(GIT), exec, worktreesDir: config.worktreesDir }, target), source: imageSource, images: repoImages },
+    }),
     // ci_watch polls the PR's checks on the host and only calls its pack when one is red.
     ci_watch: ciWatchRunner({
       git: Container.get(GIT),

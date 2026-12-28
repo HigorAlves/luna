@@ -69,6 +69,15 @@ struct InboxStoreTests {
         InboxJSON.item("task:\(two)", split: "failed", task: two, title: "Cut 1.2", why: "stopped", gate: nil, overdue: true, actions: [])
     }
 
+    /// The Harness's sentence for an action reaches the verbs' lines: a setup gate's Approve says which of its two states it is in.
+    @Test func theHarnesssSentenceForAnActionReachesTheVerbs() throws {
+        let said = "This approves the Dockerfile .devcontainer/Dockerfile and proves the setup. The ticket comes back to this gate with the proof."
+        let r = rig([InboxJSON.item(InboxJSON.taskKey, why: "approve the setup", actions: [TicketJSON.action("approve", confirm: said), TicketJSON.action("reject", "No gate is open.")])])
+        let item = try #require(r.store.needs.first { $0.machine?.key == InboxJSON.taskKey })
+        let facts = r.store.verbFacts(item)
+        #expect(facts.confirms == ["approve": said] && facts.offs["reject"] == "No gate is open.")
+    }
+
     @Test func oneCountIsTheQueueCounted() {
         let r = rig([plan, InboxJSON.item("base:acme/app:base", kind: "base", split: "machine", task: nil, gate: nil)], local: [ask()])
         #expect(r.store.needsYou == NeedsYou(entries: r.deck.entries()).count)

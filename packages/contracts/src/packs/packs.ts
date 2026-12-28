@@ -124,11 +124,28 @@ const Question = z.object({ question: z.string(), recommended: z.string().nullab
 /** The hard-outward action a stage may ask for; the board approves it. */
 const Requested = z.object({ kind: z.enum(["publish"]), target: z.string(), payload: z.record(z.string(), z.unknown()) });
 
-/** The setup pack's proposal: a luna.yaml as data, with the reasoning you read before approving. */
+/** The most text one file of a proposed devcontainer holds. A person reads each file whole at the gate, and approves the Dockerfile by its hash. */
+export const SETUP_FILE_MAX = 20_000;
+
+/** The folders a setup may write a devcontainer in: the repository's own, or `luna` beside one that has a field the machine does not apply. */
+export const SETUP_DEVCONTAINER_DIRS = [".devcontainer", ".devcontainer/luna"] as const;
+
+/** The devcontainer a setup proposes (RFC 0019): the texts of `devcontainer.json`, `Dockerfile` and `Dockerfile.dockerignore` in `dir`. The machine names the files. */
+export const SetupDevcontainer = z.object({
+  dir: z.enum(SETUP_DEVCONTAINER_DIRS),
+  json: z.string().min(1).max(SETUP_FILE_MAX),
+  dockerfile: z.string().min(1).max(SETUP_FILE_MAX),
+  dockerignore: z.string().max(SETUP_FILE_MAX).optional(),
+});
+export type SetupDevcontainer = z.infer<typeof SetupDevcontainer>;
+
+/** The setup pack's proposal: a luna.yaml as data and the repository's devcontainer, with the reasoning you read before approving. */
 export const SetupAnswer = z.object({
   kind: z.enum(["proposal", "escalated"]),
   summary: z.string(),
   config: LunaConfig.optional(),
+  /** The sandbox image of the repository. Absent when the repository's own devcontainer applies whole and lacks nothing. */
+  devcontainer: SetupDevcontainer.optional(),
   /** What the agent could not settle from the tree, for you to check: one line each. */
   notes: z.array(z.string()).optional(),
   /** Why it escalated, when `kind` is "escalated". */
@@ -1186,9 +1203,10 @@ export const PACKS: Record<Exclude<PackId, DecisionPackId>, AgentPack> & Record<
     kind: "agent",
     agent: "setup-planner",
     helpers: [],
-    skills: ["code-discovery"],
+    skills: ["code-discovery", "repo-setup"],
     // Read-only over the repo checkout itself (not a worktree), with network: it may fetch a
-    // tool's docs. It proposes; the machine proves the checks and writes the file on approval.
+    // tool's docs. It proposes; the machine proves the proposal as a draft, and the approval
+    // saves the settings and opens a pull request with the files.
     access: access(READ_ONLY, { web: true, commands: PROBE_COMMANDS }),
     writable: false,
     maxTurns: 40,

@@ -15,7 +15,7 @@ export interface LiveReader {
 
 /** The facts of the card it looks in. */
 export interface TaskPrFacts {
-  task: Pick<TaskRow, "repo" | "branch" | "session" | "state">;
+  task: Pick<TaskRow, "repo" | "branch" | "session" | "state"> & Partial<Pick<TaskRow, "route">>;
   /** The card's logged events, oldest first (only the PR and merge ones are read). */
   events: ReadonlyArray<{ kind: string; payload: Record<string, unknown> }>;
   ship: Pick<ShipView, "pr" | "autoMerge" | "fixRounds"> | null;
@@ -33,11 +33,11 @@ const slugOf = (address: string): string | null => {
 };
 const urlOf = (repo: string, number: number): string => `https://github.com/${repo}/pull/${number}`;
 
-/** The PR the card names, in the order of how sure each source is: the ship watch's, the session's, the last one the machine opened. */
+/** The PR the card names, in the order of how sure each source is: the ship watch's, the session's, the last one the machine opened. A setup ticket's is the
+ *  pull request that its approval opened (RFC 0019); on a feature ticket that one is the repository's setup, never the ticket's own. */
 export function localPr({ task, events, ship }: TaskPrFacts): TaskPrRef | null {
   const merged = events.some((e) => MERGED_KINDS.has(e.kind));
-  const headRef = task.branch ?? null;
-  const ref = (repo: string, number: number, url: string, state: TaskPrRef["state"]): TaskPrRef => ({ repo, number, url, state: merged ? "merged" : state, headRef, baseRef: null });
+  const ref = (repo: string, number: number, url: string, state: TaskPrRef["state"], headRef: string | null = task.branch ?? null): TaskPrRef => ({ repo, number, url, state: merged ? "merged" : state, headRef, baseRef: null });
   if (ship) return ref(ship.pr.slug, ship.pr.number, ship.pr.url, "open");
   if (task.session?.pr) {
     const repo = slugOf(task.session.pr.repo);
@@ -45,6 +45,8 @@ export function localPr({ task, events, ship }: TaskPrFacts): TaskPrRef | null {
   }
   const opened = events.findLast((e) => e.kind === "stage.pr.opened" && Number.isInteger(e.payload.number));
   const repo = task.repo ? slugOf(task.repo) : null;
+  const setup = task.route === "setup" ? events.findLast((e) => e.kind === "setup.pr_opened" && Number.isInteger(e.payload.number)) : undefined;
+  if (!opened && setup && repo) return ref(repo, setup.payload.number as number, typeof setup.payload.url === "string" ? setup.payload.url : urlOf(repo, setup.payload.number as number), "open", typeof setup.payload.branch === "string" ? setup.payload.branch : null);
   if (!opened || !repo) return null;
   const number = opened.payload.number as number;
   return ref(repo, number, typeof opened.payload.url === "string" ? opened.payload.url : urlOf(repo, number), "open");

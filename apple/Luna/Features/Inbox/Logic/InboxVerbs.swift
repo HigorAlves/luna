@@ -134,6 +134,8 @@ struct InboxVerbFacts {
     var agent: String? = nil
     /// "about 45 m".
     var estimate: String? = nil
+    /// The Harness's sentence for an action, said before it is done ("This approves the Dockerfile … and proves the setup.").
+    var confirms: [String: String] = [:]
     /// Git's pull request, for the agents' verbs; nil when Git does not hold it.
     var pull: GitPull? = nil
     var directBuild = true
@@ -268,6 +270,19 @@ enum InboxVerbs {
         return verb.title
     }
 
+    /// The Harness's sentence as a line: "this approves the Dockerfile … and proves the setup".
+    private nonisolated static func said(_ sentence: String) -> String {
+        var line = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.hasSuffix(".") { line.removeLast() }
+        return line.prefix(1).lowercased() + line.dropFirst()
+    }
+
+    /// What Approve asks of an image: a draft's Dockerfile is named by its branch.
+    nonisolated static func imageQuestion(_ item: MachineInbox.Item) -> String {
+        if let ref = item.draftRef { return "Approve the Dockerfile of \(OpsText.ref(ref)) of \(item.title)?" }
+        return "Approve the image for \(item.title)?"
+    }
+
     // MARK: - What each does
 
     private nonisolated static func does(_ verb: InboxVerb, _ item: InboxItem, _ facts: InboxVerbFacts) -> String {
@@ -288,7 +303,10 @@ enum InboxVerbs {
             switch item.kind {
             case .check: return "it moves on to Build"
             case .design: return "it moves on to Build with this design"
-            case .setup: return "it starts with this setup"
+            case .setup:
+                // A setup gate first takes the approval of a Dockerfile that waits, then of the setup (RFC 0019). Only the
+                // Harness knows which this one is: its sentence says it.
+                return facts.confirms["approve"].map(said) ?? "the settings are saved and a pull request opens; a Dockerfile that waits is approved and proven first"
             case .memory: return "the rules are kept"
             default:
                 let base = "it moves on to Build with the plan as written"
@@ -312,7 +330,10 @@ enum InboxVerbs {
         case .readDraft: return "the draft, in Harness mode"
         case .approveDraft: return "it is posted where it goes"
         case .ignoreDraft: return "it is kept and never posted"
-        case .approveImage: return "the Harness builds the image; the runs that wait start"
+        case .approveImage:
+            // The approval is the file's hash: the merge needs no second one.
+            if item.machine?.draftRef != nil { return "the draft proof can build it; the same file needs no second approval after the merge" }
+            return "the Harness builds the image; the runs that wait start"
         case .logIn: return "the login, in your browser"
         case .raise: return "held work starts again under the limit you set"
         case .openRun: return "the session or the log of the run"

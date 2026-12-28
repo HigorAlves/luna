@@ -26,6 +26,11 @@
       "node": "24"
     }
   },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"eval-setup-pg (Luna sandbox)\",\n  // The context is the repository root.\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }\n}\n",
+    "dockerfile": "FROM node:24-bookworm\n"
+  },
   "notes": [
     ".env.example points DATABASE_URL at localhost for a laptop; on the machine the database is the postgres service, so the exported URL names that host."
   ]

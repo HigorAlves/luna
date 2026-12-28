@@ -1,4 +1,5 @@
 import Foundation
+import LunaCore
 
 /// What one frame from Claude did: what to show, what to write back, the
 /// permission requests to hold for the user and the ones Claude withdrew,
@@ -179,8 +180,8 @@ struct ClaudeProtocol {
         // Luna's own tools report and propose (docs/notch/HARNESS.md): no permission card for them
         // (what goes outside waits for the proposal's own click, `ProposalDesk`, `ChangeDesk`),
         // as PandaCode passes its own safe tools.
-        // Exactly the tools Luna serves: another server named `luna` gets no free pass.
-        if Self.lunaTools.contains(tool) || (hasHarness && HarnessTools.claudeNames.contains(tool)) {
+        // Exactly the tools Luna serves: another server named `luna` gets no free pass. A proof that starts asks (`HarnessTools.passes`).
+        if Self.lunaTools.contains(tool) || (hasHarness && HarnessTools.passes(claude: tool, request["input"].map(JSONValue.init(any:)))) {
             return ClaudeStep(writes: [ClaudeFrames.permission(requestId: id, body: [
                 "behavior": "allow", "updatedInput": request["input"] as? [String: Any] ?? [:]])])
         }
