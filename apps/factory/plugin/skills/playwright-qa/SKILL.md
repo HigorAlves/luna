@@ -78,6 +78,34 @@ You write these files:
 
 In a manifest row, `evidence[]` holds the file names `qa-recording.webm`, `trace-<n>.zip` and `scenario-<n>-<slug>.png`. The chapter's `start` gives the time.
 
-## 5. Fallback
+## 5. A scenario of an API, on its Swagger page
+
+Use this section when your prompt names a Swagger page. Drive each scenario on that page, as a person who calls the API by hand does.
+
+```ts
+test("<scenario title>", async ({ page }) => {
+  await page.goto("<the path of the Swagger page>");
+  const operation = page
+    .locator(".opblock", { has: page.locator(".opblock-summary-path", { hasText: /^\/orders$/ }) })
+    .filter({ has: page.locator(".opblock-summary-method", { hasText: "GET" }) });
+  await operation.locator(".opblock-summary-control").click();
+  await operation.getByRole("button", { name: "Try it out" }).click();
+  await operation.getByRole("button", { name: "Execute" }).click();
+  const answer = operation.locator(".live-responses-table tr.response");
+  await expect(answer.locator(".response-col_status")).toHaveText(/^200/);
+  await expect(answer.locator(".response-col_description")).toContainText('"total": 90');
+  await answer.scrollIntoViewIfNeeded();
+});
+```
+
+- Find the operation by its path and its method.
+- Open the page first and look at it. A page can differ from this example: correct the locators to what you see.
+- Fill a parameter or a request body in its field on the page, after "Try it out".
+- Assert the status and the body in the row of the answer: `tr.response` in `.live-responses-table`.
+- Scroll the answer into view last. The screenshot and the end of the video then show it.
+- For a token, use the dialog of the "Authorize" button. Before you fill the field, hide its text: `await field.evaluate((el) => el.setAttribute("type", "password"))`. Then fill it from `process.env.<VARIABLE>`.
+- Do not call the API with `request` or `fetch` in the spec. The recording must show the call on the page.
+
+## 6. Fallback
 
 When the run cannot start (the config is missing, Playwright cannot be loaded, the browser does not start), return `fallback` with the reason. The run goes on with `agent-browser`.

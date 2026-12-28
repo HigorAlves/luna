@@ -102,6 +102,17 @@ describe("the projects routes", () => {
     expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { heal_rounds: 5 } } } })).toMatchObject({ status: 200, body: { ok: true } });
   });
 
+  it("take the Swagger page of one project's app (`verify.e2e.api.docs`): a path of the app, saved and in force, never another host's address", async () => {
+    const a = app();
+    const id = (await a.get("/projects")).body.projects[0].id as string;
+    expect((await a.get(`/projects/${id}/settings`)).body.effective.verify.e2e.api).toEqual({ docs: null });
+    const saved = await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: "/docs" } } } }, { "if-match": "1" });
+    expect(saved).toMatchObject({ status: 200, body: { rev: 2, values: { verify: { e2e: { api: { docs: "/docs" } } } }, effective: { verify: { e2e: { api: { docs: "/docs" }, heal_rounds: 2 } } } } });
+    expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: "//example.com/docs" } } } }, { "if-match": "2" })).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: ["verify", "e2e", "api", "docs"] }] } });
+    expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { api: { docs: "docs" } } } } })).toMatchObject({ status: 200, body: { ok: false, issues: [{ path: ["verify", "e2e", "api", "docs"] }] } });
+    expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: null } } } }, { "if-match": "2" })).toMatchObject({ status: 200, body: { effective: { verify: { e2e: { api: { docs: null } } } } } });
+  });
+
   it("check, import and reset; import says no_file when the checkout has none", async () => {
     const a = app();
     const id = (await a.get("/projects")).body.projects[0].id as string;

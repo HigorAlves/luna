@@ -11,7 +11,7 @@ import { A11yAuditAnswer, QA_SPECS_MAX, QA_SPEC_ERROR_MAX, QA_SPEC_TITLE_MAX, Qa
 
 import type { Policy } from "@hardness/domain/projects";
 import { trustOf } from "@hardness/domain/shared";
-import { a11yFindings, healGuard, skipAccepted } from "@hardness/domain/e2e";
+import { a11yFindings, apiRunOf, healGuard, skipAccepted } from "@hardness/domain/e2e";
 import type { DesignBudget } from "@hardness/domain/e2e";
 import { designSteps } from "@hardness/domain/verify";
 import { type ManifestRow, manifestRows } from "@hardness/domain/e2e";
@@ -70,7 +70,7 @@ export interface E2eDeps {
   fs: Pick<FsPort, "copyRegularFile" | "readRegularFile">;
   git: Pick<GitPort, "branchBase" | "diffNameStatus" | "headCommit" | "scopeStartOf">;
   /** Runs the e2e pack; `extra` names the one target the machine chose (the app it started), the network to join and the names to reach directly. */
-  runPack: (context: StageContext, extra?: BrowserExtra & Partial<Pick<AgentExtra, "a11yLevel" | "parityPlan" | "qaSpecs">>, pack?: "e2e" | "a11y_audit" | "e2e_heal") => Promise<StageResult>;
+  runPack: (context: StageContext, extra?: BrowserExtra & Partial<Pick<AgentExtra, "a11yLevel" | "parityPlan" | "qaSpecs" | "apiDocs">>, pack?: "e2e" | "a11y_audit" | "e2e_heal") => Promise<StageResult>;
   /** The designer agents (RFC 0013): the repo's settings, whether a person turned design off for the card, and the design budget. Absent, no audit runs. */
   design?: {
     settings: (repoPath: string | null, taskId: string) => Promise<{ off: boolean; cardOff: boolean; level: "AA" | "AAA"; mode: "gate" | "advisory" }>;
@@ -184,6 +184,14 @@ export async function detectWeb(fs: Pick<FsPort, "readRegularFile">, worktreePat
 
 export { touchesRenderedSurface };
 
+/** What the plan stage is told of a repository's browser run before the change exists: false when it can get none (`qa: none`, or no web surface), `api` when its app serves a
+ *  Swagger page that the machine can open (RFC 0020; then a web surface is not asked for), else what the web surface says. */
+export async function browserRunOf(policy: Pick<Policy, "qa" | "qaTargets" | "factory">, web: () => Promise<boolean>): Promise<boolean | "api"> {
+  if (policy.qa === "none") return false;
+  if (policy.factory.verify.e2e.api.docs && e2eModeOf(policy) !== "agent") return "api";
+  return web();
+}
+
 /** What the card changed since its start (else since its branch forked), from git; null when that is unknown. */
 export async function changedFilesSinceBase(git: Pick<GitPort, "branchBase" | "diffNameStatus" | "scopeStartOf">, worktreePath: string, repoPath: string | null, start?: string | null): Promise<string[] | null> {
   if (!repoPath) return null;
@@ -207,15 +215,21 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     if (repoPolicy?.qa === "none") {
       return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "the repo's config says qa: none" } };
     }
-    if (!worktree || !(await detect(worktree))) {
-      return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "no web surface detected" } };
-    }
-    // A browser can only show what the change touched: a pure library or docs change on a
-    // web repo has nothing to drive, and used to cost a QA run per attempt.
-    const files = await changed(worktree, context.task.repoPath ?? null, context.firstInputCommit);
-    const rootDirs = await roots(worktree);
-    if (files !== null && !touchesRenderedSurface(files, rootDirs)) {
-      return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "the change touches no rendered surface", files } };
+    const e2eConfig = repoPolicy?.factory?.verify.e2e;
+    const e2eMode = repoPolicy && e2eConfig ? e2eModeOf({ qaTargets: repoPolicy.qaTargets ?? [], factory: { verify: { e2e: e2eConfig } } as never }) : "agent";
+    // An API with a Swagger page is a surface too (RFC 0020): the run drives the plan's `e2e` scenarios on that page, in an app the machine can open.
+    const apiRun = apiRunOf({ docs: e2eConfig?.api?.docs ?? null, startable: e2eMode !== "agent", e2eScenarios: approvedScenarios(context.approvals).filter((sc) => sc.layer === "e2e").length });
+    if (!worktree) return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "no web surface detected" } };
+    if (!(await detect(worktree))) {
+      if (!apiRun.run) return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: apiRun.reason ?? "no web surface detected" } };
+    } else {
+      // A browser can only show what the change touched: a pure library or docs change on a
+      // web repo has nothing to drive, and used to cost a QA run per attempt.
+      const files = await changed(worktree, context.task.repoPath ?? null, context.firstInputCommit);
+      const rootDirs = await roots(worktree);
+      if (files !== null && !touchesRenderedSurface(files, rootDirs) && !apiRun.run) {
+        return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "the change touches no rendered surface", files } };
+      }
     }
     const settle = ([pack, preview, note]: [StageResult, { kind: string; url: string } | null, string | null]): StageResult => {
       const extra = { ...(preview ? { preview } : {}), ...(note ? { note } : {}) };
@@ -320,15 +334,14 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     let runs = 0;
     type Attempted = { done: StageResult } | { settled: StageResult; after: AfterBrowserOutput[] };
     /** The accessibility audit (RFC 0013): on the same target, at the repo's level, with the design budget read before and after. Its failure never changes the browser run's verdict. */
-    const e2eConfig = repoPolicy?.factory?.verify.e2e;
-    const e2eMode = repoPolicy && e2eConfig ? e2eModeOf({ qaTargets: repoPolicy.qaTargets ?? [], factory: { verify: { e2e: e2eConfig } } as never }) : "agent";
     // Parity (RFC 0013, phase 3): with an approved spec and design on, the browser run is asked for the frames its scenarios cite. Like the audit, it needs an app URL.
     const parityDesign = deps.design && qaDir ? await deps.design.settings(context.task.repoPath ?? null, context.task.id) : null;
     const spec = parityDesign && !parityDesign.off && !parityDesign.cardOff ? designSpecOf(context.approvals) : null;
     const parityPlan = spec && e2eMode !== "agent" ? capturePlan(approved, spec) : null;
     const parityDir = deps.stateDir ? join(deps.stateDir, "runs", context.runId, "parity") : null;
     /** The extra the browser run is given: the plan rides along only when there is one, so a run without a design reference is called as it always was. */
-    const planned = (extra: BrowserExtra): BrowserExtra & { parityPlan?: CapturePlan } => (parityPlan ? { ...extra, parityPlan } : extra);
+    const planned = (extra: BrowserExtra): BrowserExtra & { parityPlan?: CapturePlan; apiDocs?: string } =>
+      parityPlan || apiRun.run ? { ...extra, ...(parityPlan ? { parityPlan } : {}), ...(apiRun.run ? { apiDocs: apiRun.docs } : {}) } : extra;
     /** A re-run starts from nothing: what the first attempt left in the run's folders is not its packet. */
     const clearRun = async () => {
       if (!deps.stateDir) return;
@@ -428,7 +441,7 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       return { settled, after };
     };
     /** The browser run's pack: the healer when a failed run's specs are handed over (RFC 0020), else `e2e`, called as it always was. */
-    const browser = (extra: BrowserExtra & { parityPlan?: CapturePlan }, heal: QaSpec[] | undefined) => (heal ? deps.runPack(context, { ...extra, qaSpecs: heal }, "e2e_heal") : deps.runPack(context, extra));
+    const browser = (extra: BrowserExtra & { parityPlan?: CapturePlan; apiDocs?: string }, heal: QaSpec[] | undefined) => (heal ? deps.runPack(context, { ...extra, qaSpecs: heal }, "e2e_heal") : deps.runPack(context, extra));
     const attempt = async (heal?: QaSpec[]): Promise<Attempted> => {
       const mode = e2eMode;
       const repoPath = context.task.repoPath ?? null;
@@ -473,7 +486,7 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
           await opened.close();
         }
       }
-      const pack = await (heal ? browser(planned({}), heal) : parityPlan ? deps.runPack(context, planned({})) : deps.runPack(context));
+      const pack = await (heal ? browser(planned({}), heal) : parityPlan || apiRun.run ? deps.runPack(context, planned({})) : deps.runPack(context));
       if (mode === "target") {
         const targets = repoPolicy?.qaTargets ?? [];
         const named = typeof (pack.detail?.answer as { target?: unknown } | undefined)?.target === "string" ? targets.find((t) => t.name === (pack.detail!.answer as { target: string }).target) : undefined;

@@ -557,6 +557,10 @@ describe("planStage", () => {
     const web = setup({}, { browserChecks: async () => true });
     await web.run(context());
     expect(web.calls.find((c) => c.pack === "test_design")!.plan).not.toHaveProperty("browser");
+    // A repository whose app serves a Swagger page that the browser run drives (RFC 0020): the designer is told so.
+    const api = setup({}, { browserChecks: async () => "api" as const });
+    await api.run(context());
+    expect(api.calls.find((c) => c.pack === "test_design")!.plan).toMatchObject({ browser: "api" });
     // A check that fails says nothing: the designer is not told to drop e2e on a guess.
     const broken = setup({}, { browserChecks: async () => Promise.reject(new Error("unreadable")) });
     await broken.run(context());

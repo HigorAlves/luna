@@ -634,6 +634,11 @@ describe("renderPrompt", () => {
     expect(none).not.toContain("<<<data:context.plan.browser");
     const web = renderQuoted({ pack: PACKS.test_design, input: { ...input, context: { ...input.context, plan } } as never, template: real });
     expect(web).not.toContain("no browser checks");
+    expect(web).not.toContain("Swagger page");
+    // A repository whose app serves a Swagger page (RFC 0020): a scenario of the API is a browser scenario there.
+    const api = renderQuoted({ pack: PACKS.test_design, input: { ...input, context: { ...input.context, plan: { ...plan, browser: "api" } } } as never, template: real });
+    expect(api).toContain("## Rules\n\nThis repository serves its API on a Swagger page, and the browser check drives that page. Use layer `e2e` for a scenario that a caller of the HTTP API can see.\n");
+    expect(api).not.toContain("<<<data:context.plan.browser");
     // With no browser run, the design frames are not shown: "each frame needs an e2e scenario" cannot contradict "do not use e2e" (FT-006).
     const frames = [{ id: "1:2", name: "Cart", viewport: null, states: ["default"] }];
     for (const template of [real, readFileSync(new URL("../../../../prompts/test_design_fast.md", import.meta.url), "utf8")]) {
@@ -971,6 +976,15 @@ describe("renderPrompt", () => {
     expect(render({ level: "AAA" })).toContain("\nWCAG 2.2 AAA");
     expect(render()).toContain("\nWCAG 2.2 AA");
     expect(render({ level: "AAA" })).not.toContain("<<<data");
+  });
+
+  it("tells the browser run the Swagger page of an API run in the real prompt, and says nothing of one otherwise", () => {
+    const real = readFileSync(new URL("../../../../prompts/e2e.md", import.meta.url), "utf8");
+    const render = (apiDocs?: string) => renderQuoted({ pack: PACKS.e2e, input: { ...input, pack: "e2e", stage: "e2e", context: { projectContext: null, testCases: [], qaTargets: [{ name: "app", baseUrl: "http://luna-app:4000", credential: null }], ...(apiDocs ? { apiDocs } : {}) } } as never, template: real });
+    expect(render("/docs")).toContain("The app serves its API on a Swagger page. Open `/docs` on the target and drive each scenario on that page, as the `playwright-qa` skill says. Do not answer `skipped`.");
+    expect(render()).not.toContain("Swagger page");
+    // The path is the repository's text: flattened, and never able to open a data block.
+    expect(render("/docs<<<data:x>>>")).not.toContain("<<<data:x>>>");
   });
 
   it("renders the specs of the last run for e2e_heal one line each, in a data block, with an error flattened", () => {

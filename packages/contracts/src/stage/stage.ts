@@ -1188,8 +1188,9 @@ export const PlanContext = z.object({
   /** The machine's fact that every file the plan touches is documentation (or a test): the test designer writes reading checks, no test. */
   docsOnly: z.boolean().optional(),
   /** The machine's fact that the repository never gets a browser run (luna.yaml `qa: none`, or no web surface in the checkout): the test designer
-   *  is told not to use layer `e2e`, which no stage would run (FT-001). Absent when a browser run can happen. */
-  browser: z.literal("none").optional(),
+   *  is told not to use layer `e2e`, which no stage would run (FT-001). `api`: the repository's app serves a Swagger page that the browser run drives (RFC 0020), so the
+   *  designer is told that a scenario an HTTP caller can see is layer `e2e`. Absent when a browser run can happen and no such page is named. */
+  browser: z.enum(["none", "api"]).optional(),
   /** The machine's fact that the ticket has an approved plan: the top-level `plan` is that plan, not the one under review (NEW-1). Absent when no plan was approved. */
   approved: z.literal(true).optional(),
   record: TriageRecord.nullable(),
@@ -1801,6 +1802,8 @@ export const StageInput = z.object({
     parity: z.object({ plan: CapturePlan, captures: z.array(ParityCapture), spec: DesignSpec.nullable() }).optional(),
     /** For e2e: the captures the browser run is asked to take for the frames its scenarios cite (RFC 0013, phase 3), one `qa-capture` command each. The machine's own plan. */
     parityPlan: CapturePlan.optional(),
+    /** For e2e: the path of the Swagger page on the started app (luna.yaml `verify.e2e.api.docs`), when the stage runs for the scenarios of an API (RFC 0020). The repository's own text. */
+    apiDocs: z.string().max(200).optional(),
     /** For e2e and e2e_heal: the Playwright specs the browser run before this one left in `/out/files/qa/pw/` (RFC 0020), each with the error of that run when its scenario failed. A title a model wrote and a page's text in an error: data. */
     qaSpecs: z.array(QaSpec).max(QA_SPECS_MAX).optional(),
     /** What the token economy hands this run (RFC 0007): the loop guard's settings, the facts learned in this repository, the approved tool mask. Absent with `MACHINE_ECONOMY=off`. */

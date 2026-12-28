@@ -659,6 +659,14 @@ describe("buildStageInput's accessibility audit", () => {
     expect(build("e2e_heal").context.qaSpecs).toBeUndefined();
   });
 
+  it("tells the browser run and the healer the Swagger page of an API run, and no other pack", () => {
+    expect(build("e2e", { apiDocs: "/docs" }).context.apiDocs).toBe("/docs");
+    expect(build("e2e_heal", { apiDocs: "/docs" }).context.apiDocs).toBe("/docs");
+    expect(StageInput.parse(build("e2e", { apiDocs: "/docs" })).context.apiDocs).toBe("/docs");
+    expect(build("a11y_audit", { apiDocs: "/docs" }).context.apiDocs).toBeUndefined();
+    expect(build("e2e").context.apiDocs).toBeUndefined();
+  });
+
   it("gives a11y_audit the browser scenarios, the one target and the WCAG level", () => {
     const input = build("a11y_audit", { a11yLevel: "AAA" });
     expect(StageInput.parse(input)).toEqual(input);
