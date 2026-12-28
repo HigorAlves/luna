@@ -44,6 +44,13 @@ extension MachineClient {
         try await send("POST", ChangePaths.tokens, body: ["label": label], accept: [201])
     }
 
+    /// A token that no session holds and that opens the setup tools alone (RFC 0019): what the `luna` plugin's server
+    /// sends. A machine that knows no scope refuses the request (400), or answers a token with no `scope`: read
+    /// `scope` on the answer before the token is kept.
+    public func makeAgentToken(label: String, scope: AgentTokenScope) async throws -> AgentToken {
+        try await send("POST", ChangePaths.tokens, body: ["label": label, "scope": scope.rawValue], accept: [201])
+    }
+
     /// The tokens that work now, a session's and a terminal's.
     public func agentTokens() async throws -> [AgentTokenEntry] {
         let read: AgentTokenEntries = try await send("GET", ChangePaths.tokens)

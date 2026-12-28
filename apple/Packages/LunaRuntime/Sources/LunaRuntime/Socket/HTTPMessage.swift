@@ -53,12 +53,12 @@ public struct HTTPRequest: Equatable, Sendable {
                                      body: Data(body.prefix(length))))
     }
 
-    /// A complete response with a JSON body.
-    public static func response(status: Int, body: String) -> Data {
+    /// A complete response: a JSON body, unless `contentType` says another.
+    public static func response(status: Int, body: String, contentType: String = "application/json") -> Data {
         let reason = [200: "OK", 400: "Bad Request", 404: "Not Found"][status] ?? "Error"
         let bytes = Data(body.utf8)
         let head = "HTTP/1.1 \(status) \(reason)\r\n"
-            + "Content-Type: application/json\r\n"
+            + "Content-Type: \(contentType)\r\n"
             + "Content-Length: \(bytes.count)\r\n"
             + "Connection: close\r\n\r\n"
         return Data(head.utf8) + bytes

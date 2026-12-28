@@ -10,10 +10,24 @@ public struct RepoHealth: Decodable, Equatable, Sendable, Identifiable {
         public let isBase: Bool
         /// Another one was approved before.
         public let changed: Bool
+        /// The branch or the commit of the draft that it belongs to (RFC 0019); nil for the default branch's.
+        public let ref: String?
+        public var isDraft: Bool { ref != nil }
         public var warning: String { isBase ? "It runs with the stage's credential" : "Its build runs with network access" }
+        /// "Dockerfile of the branch luna/setup waits for you".
+        public var title: String {
+            if isBase { return "Base image waits for you" }
+            if let ref { return "Dockerfile of \(OpsText.ref(ref)) waits for you" }
+            return changed ? "Dockerfile changed since you approved" : "Dockerfile waits for you"
+        }
+        /// What stands still until the approval. A draft holds no ticket back: tickets read the default branch.
+        public var until: String {
+            guard let ref else { return "Until you approve it, it runs on the Harness's own image." }
+            return "Until you approve it, the draft proof of \(OpsText.ref(ref)) builds nothing and runs no check. Tickets keep the image of the default branch."
+        }
     }
     private struct Image: Decodable {
-        struct Dockerfile: Decodable { let path: String; let key: String; let changed: Bool? }
+        struct Dockerfile: Decodable { let path: String; let key: String; let changed: Bool?; let ref: String? }
         let inUse, base, builtAt, lastFailure, pendingBase: String?
         let pendingDockerfile: Dockerfile?
         enum CodingKeys: String, CodingKey { case inUse, base, builtAt, lastFailure, pendingBase, pendingDockerfile }
@@ -69,11 +83,12 @@ public struct RepoHealth: Decodable, Equatable, Sendable, Identifiable {
         notes = c.list(String.self, .notes).map { OpsText.line($0) }
         activity = c.lenient(.activity)
         if let base = image.pendingBase {
-            pending = Pending(key: base, label: OpsText.line(base), isBase: true, changed: false)
+            pending = Pending(key: base, label: OpsText.line(base), isBase: true, changed: false, ref: nil)
         } else {
             pending = image.pendingDockerfile.map { d in
                 let hex = d.key.replacingOccurrences(of: "dockerfile=sha256:", with: "")
-                return Pending(key: d.key, label: "\(OpsText.line(d.path)) sha256:\(OpsText.line(String(hex.prefix(12))))", isBase: false, changed: d.changed ?? false)
+                let ref = d.ref.map { OpsText.line($0, max: 120) }.flatMap { $0.isEmpty ? nil : $0 }
+                return Pending(key: d.key, label: "\(OpsText.line(d.path)) sha256:\(OpsText.line(String(hex.prefix(12))))", isBase: false, changed: d.changed ?? false, ref: ref)
             }
         }
     }
@@ -113,9 +128,11 @@ public struct ConfigCheck: Decodable, Equatable, Sendable {
     }
 }
 
-/// A proof of a repository's `luna.yaml` in a throwaway clone.
+/// A proof of a repository's `luna.yaml` in a throwaway clone. A proof of a branch or of a text that no merge holds
+/// yet is a draft (RFC 0019): it holds no secret, and its image builds only after a person approves its Dockerfile.
 public struct ConfigProof: Decodable, Equatable, Sendable, Identifiable {
-    public enum State: String, LenientEnum { case running, done, failed, unknown }
+    /// `blocked`: the draft's Dockerfile has no approval. Nothing was built and no check ran.
+    public enum State: String, LenientEnum { case running, done, failed, blocked, unknown }
     public struct Check: Decodable, Equatable, Sendable, Identifiable {
         public let name, cmd, tail: String
         public let ok: Bool
@@ -129,7 +146,28 @@ public struct ConfigProof: Decodable, Equatable, Sendable, Identifiable {
             tail = OpsText.block(c.lenient(.tail) ?? "")
         }
     }
-    private struct App: Decodable, Equatable { let ok: Bool; let reason: String? }
+    /// The Dockerfile that a blocked draft waits for: `key` is what `approveBase` takes.
+    public struct Dockerfile: Decodable, Equatable, Sendable {
+        public let path, key: String
+        enum CodingKeys: String, CodingKey { case path, key }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            path = OpsText.line(try c.decode(String.self, forKey: .path), max: 255)
+            key = try c.decode(String.self, forKey: .key)
+        }
+    }
+    private struct App: Decodable, Equatable {
+        let ok: Bool
+        let reason: String?
+        let needsSecrets: [String]
+        enum CodingKeys: String, CodingKey { case ok, reason, needsSecrets }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ok = c.lenient(.ok) ?? false
+            reason = c.lenient(.reason)
+            needsSecrets = c.list(.needsSecrets)
+        }
+    }
     private struct Proof: Decodable {
         let proof: [Check]
         let app: App?
@@ -147,13 +185,22 @@ public struct ConfigProof: Decodable, Equatable, Sendable, Identifiable {
     public let state: State
     public let error: String?
     public let check: ConfigCheck?
+    /// The proof's checks; while it runs, the checks that ended (`reports`).
     public let checks: [Check]
     public let appReason: String?
     private let app: Bool?
+    /// The secrets that the app's start names. A draft holds none, so the app was not started.
+    public let needsSecrets: [String]
     public let refused: [String]
     public let suggestedAllow: [String]
+    public let isDraft: Bool
+    /// The branch or the commit under proof, as the caller named it, and the commit it was.
+    public let ref: String?
+    public let commit: String?
+    /// Only while `blocked`.
+    public let dockerfile: Dockerfile?
 
-    enum CodingKeys: String, CodingKey { case id, state, error, check, proof, suggestedAllow }
+    enum CodingKeys: String, CodingKey { case id, state, error, check, proof, suggestedAllow, reports, draft, ref, commit, dockerfile }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -161,23 +208,44 @@ public struct ConfigProof: Decodable, Equatable, Sendable, Identifiable {
         error = c.lenient(String.self, .error).map { OpsText.line($0) }
         check = c.lenient(.check)
         let proof: Proof? = c.lenient(.proof)
-        checks = proof?.proof ?? []
+        checks = proof?.proof ?? c.list(.reports)
         app = proof?.app?.ok
+        needsSecrets = (proof?.app?.needsSecrets ?? []).map { OpsText.line($0, max: 80) }
         appReason = proof?.app?.reason.map { OpsText.line($0) }
+            ?? (needsSecrets.isEmpty ? nil : "Not started: a draft proof holds no secret, and the start names \(OpsText.list(needsSecrets)).")
         refused = (proof?.refused ?? []).map { OpsText.line($0, max: 120) }
         suggestedAllow = c.list(String.self, .suggestedAllow).map { OpsText.line($0, max: 120) }
+        ref = c.lenient(String.self, .ref).map { OpsText.line($0, max: 120) }.flatMap { $0.isEmpty ? nil : $0 }
+        commit = c.lenient(String.self, .commit).map { OpsText.line($0, max: 64) }.flatMap { $0.isEmpty ? nil : $0 }
+        isDraft = c.lenient(.draft) ?? false
+        dockerfile = c.lenient(.dockerfile)
     }
 
     public var isRunning: Bool { state == .running }
+    /// It waits for a person's approval of its Dockerfile, and starts again only when asked.
+    public var isBlocked: Bool { state == .blocked }
+
+    /// "the branch luna/setup at 1a2b3c4"; nil for a proof of the default branch.
+    public var draftLine: String? {
+        guard isDraft || ref != nil else { return nil }
+        let at = commit.map { String($0.prefix(7)) }
+        guard let ref else { return at.map { "the commit \($0)" } ?? "the config text of the request" }
+        let named = OpsText.ref(ref)
+        return at.map { named.hasSuffix($0) ? named : "\(named) at \($0)" } ?? named
+    }
 
     public var summary: String {
         switch state {
-        case .running: return "Proving in a throwaway clone…"
+        case .running:
+            return "Proving in a throwaway clone…" + (checks.isEmpty ? "" : " \(checks.filter(\.ok).count) of \(OpsText.count(checks.count, "check")) that ended passed")
+        case .blocked:
+            return "It waits for your approval of the Dockerfile" + (dockerfile.map { " \($0.path)" } ?? "") + ". Nothing was built, and no check ran."
         case .failed: return error ?? "It couldn't be proved."
         case .done, .unknown:
             if check?.ok == false { return "The file isn't valid" }
             let passed = checks.filter(\.ok).count
-            return "\(passed) of \(OpsText.count(checks.count, "check")) passed" + (app.map { $0 ? " · the app started" : " · the app didn't start" } ?? "")
+            let started = !needsSecrets.isEmpty && app != true ? " · the app wasn't started" : app.map { $0 ? " · the app started" : " · the app didn't start" } ?? ""
+            return "\(passed) of \(OpsText.count(checks.count, "check")) passed" + started
         }
     }
 }

@@ -194,6 +194,27 @@ struct MachineOpsDomainTests {
         stop(c)
     }
 
+    /// RFC 0019: a proof that turns blocked is asked no more, and the repositories are read again: its Dockerfile waits on the row.
+    @Test func aProofThatTurnsBlockedRestsAndTheRowIsReadAgain() async {
+        let (c, d) = await up()
+        d.show(.repos)
+        await eventually("read") { d.repos.value != nil }
+        machine.answer("POST /repos/config/prove", 202, #"{"id":"p1","state":"running"}"#)
+        machine.answer("GET /repos/config/prove/p1", 200, #"{"id":"p1","state":"blocked","draft":true,"ref":"luna/setup","dockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:01"}}"#)
+        machine.answer("GET /repos", 200, #"[{"repo":"/w/shop","image":{"inUse":"x","pendingDockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:01","changed":false,"ref":"luna/setup"}},"graph":{"on":false}}]"#)
+        let before = machine.count("GET /repos")
+        #expect(await d.prove(OpsRepo("/w/shop")) == nil)
+        await eventually("blocked") { d.proofs["/w/shop"]?.isBlocked == true }
+        #expect(d.proofs["/w/shop"]?.summary == "It waits for your approval of the Dockerfile .devcontainer/Dockerfile. Nothing was built, and no check ran.")
+        // Once for the click, and once more because the proof turned blocked.
+        await eventually("read again") { machine.count("GET /repos") >= before + 2 }
+        await eventually("the row says so") { d.repos.value?.first?.pending?.ref == "luna/setup" }
+        let rested = machine.count("GET /repos/config/prove/p1")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(machine.count("GET /repos/config/prove/p1") == rested, "a blocked proof starts again only when asked")
+        stop(c)
+    }
+
     /// Nothing tells when a proof ends: it is asked while it runs and Repos is shown, and at no other time.
     @Test func aProofIsAskedOnlyWhileItRunsAndReposIsShown() async {
         let (c, d) = await up()

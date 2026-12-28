@@ -16,6 +16,8 @@ struct HarnessTools: Sendable, Equatable, CustomStringConvertible, CustomDebugSt
     nonisolated static let names: Set<String> = [
         "luna_search", "ticket_list", "ticket_read", "work_status", "pr_list", "pr_read", "jira_search", "jira_read", "jira_options",
         "backlog_list", propose, "changes_status", "task_read", "task_comment", "task_status", "task_check", "task_update",
+        // The setup tools (RFC 0019): they read, and a proof runs in the Harness's sandbox. Every token lists them.
+        "repo_health", "config_check", "config_prove",
     ]
     /// As Claude Code names them.
     nonisolated static let claudeNames = Set(names.map { "mcp__\(server)__\($0)" })

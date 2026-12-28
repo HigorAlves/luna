@@ -98,6 +98,8 @@ extension InboxQueue {
     nonisolated static func machineNotes(_ item: MachineInbox.Item) -> [String] {
         var out = item.why.isEmpty ? [] : [item.why]
         if let off = machineOff(item) { out.append(off) }
+        // A draft's image (RFC 0019): the card names its branch, whatever the Harness's own words say.
+        if item.kind == .base, let ref = item.draftRef { out.append("A draft's, on \(OpsText.ref(ref)): only its proof waits for it") }
         return out
     }
 

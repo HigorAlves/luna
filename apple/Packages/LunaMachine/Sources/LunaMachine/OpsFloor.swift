@@ -294,7 +294,7 @@ public struct OpsFloorRepo: Equatable, Sendable, Identifiable {
     public var id: String { repo?.raw ?? "" }
     public var name: String { repo?.label ?? "No repository" }
     /// What waits on you there.
-    public var waits: String? { health?.pending.map { $0.isBase ? "base image waits for you" : $0.changed ? "Dockerfile changed since you approved" : "Dockerfile waits for you" } }
+    public var waits: String? { health?.pending.map { $0.isBase ? "base image waits for you" : $0.title } }
 
     public static func rows(_ metrics: [OpsMetrics.ByRepo], _ health: [RepoHealth]) -> [OpsFloorRepo] {
         metrics.map { m in OpsFloorRepo(repo: m.repo, metrics: m, health: health.first { $0.repo == m.repo }) }

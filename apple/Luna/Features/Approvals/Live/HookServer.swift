@@ -129,6 +129,15 @@ final class HookServer: @unchecked Sendable {
         var gitContext: @MainActor @Sendable () -> SessionGitContext = { .shared }
         var usage: @MainActor @Sendable () -> UsageTracker = { .shared }
         var pomodoro: @MainActor @Sendable () -> PomodoroEngine = { .shared }
+        /// The mod this build carries, for a session's hello and the shell's status.
+        var mod: @MainActor @Sendable () -> ClaudePluginManager = { .shared }
+        /// The notch's one list of sessions: what the shell's routes and the facts read.
+        var notchSessions: @MainActor @Sendable () -> NotchSessionsLive = { .shared }
+        /// A line from a `luna` shell command, which names no session: said by the buddy under the plan's rules.
+        var say: @MainActor @Sendable (String) -> Void = { line in
+            let plan: PlanSay = .shared
+            plan.say(PlanNudge(kind: .due, text: line))
+        }
     }
 
     let collaborators: Collaborators
@@ -143,7 +152,10 @@ final class HookServer: @unchecked Sendable {
         self.commands = commands
         self.sessions = sessions
         self.queue = queue
-        self.router = EventRouter(queue: queue, sessions: sessions, commands: commands, log: { HookServer.writeLog($0) }, collaborators: collaborators)
+        let facts = ModFactsFeed(commands: commands, tasks: { collaborators.state().tasks }, sessions: { collaborators.notchSessions().list },
+                                 git: collaborators.gitContext,
+                                 focusing: { collaborators.pomodoro().isRunning && collaborators.pomodoro().phase.isFocus })
+        self.router = EventRouter(queue: queue, sessions: sessions, commands: commands, facts: facts, log: { HookServer.writeLog($0) }, collaborators: collaborators)
     }
 
     // MARK: - Starting

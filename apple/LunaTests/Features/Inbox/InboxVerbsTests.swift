@@ -89,6 +89,33 @@ struct InboxVerbsTests {
         #expect(InboxVerbs.first(machine("draft:acme", kind: "ticket_draft", split: "review"), f) == .readDraft)
     }
 
+    /// RFC 0019: a setup gate first takes the approval of a Dockerfile that waits, then of the setup. The line is the
+    /// Harness's sentence for the state the gate is in; without one, it is true of both.
+    @Test func aSetupsApproveSaysWhatThisGateDoes() {
+        func does(_ confirms: [String: String]) -> String? {
+            var f = InboxVerbFacts()
+            f.confirms = confirms
+            return InboxVerbs.lines(ticket("a", "awaiting_setup"), f).first { $0.verb == .approve }?.does
+        }
+        #expect(does(["approve": "This approves the Dockerfile .devcontainer/Dockerfile and proves the setup. The ticket comes back to this gate with the proof."])
+                == "this approves the Dockerfile .devcontainer/Dockerfile and proves the setup. The ticket comes back to this gate with the proof")
+        #expect(does(["approve": "This saves the proposed settings and opens a pull request with the files."]) == "this saves the proposed settings and opens a pull request with the files")
+        #expect(does([:]) == "the settings are saved and a pull request opens; a Dockerfile that waits is approved and proven first")
+        #expect(does(["reject": "This ends the ticket."]) == does([:]), "another action's sentence is not this one's")
+    }
+
+    /// The approval of an image is its file's hash: for a draft it says so, and no run is said to wait.
+    @Test func approvingADraftsImageSaysTheMergeNeedsNoSecondOne() {
+        func does(_ extra: [String: WireValue]) -> String? {
+            guard case .object(var o) = InboxJSON.item("base:acme/app:x", kind: "base", split: "machine", task: nil, gate: nil, actions: [TicketJSON.action("approve")]) else { return nil }
+            for (k, v) in extra { o[k] = v }
+            let entry = InboxQueue.machineEntry(.init(item: InboxJSON.read(.object(o))), git: true, ready: [])
+            return InboxVerbs.lines(InboxItems.item(entry, facts: InboxItemFacts(now: now)), InboxVerbFacts()).first { $0.verb == .approveImage }?.does
+        }
+        #expect(does(["ref": ["label": "app", "repo": "acme/app", "branch": "luna/setup"]]) == "the draft proof can build it; the same file needs no second approval after the merge")
+        #expect(does(["ref": ["label": "app", "repo": "acme/app"]]) == "the Harness builds the image; the runs that wait start")
+    }
+
     @Test func aSnoozedItemWakesAndADoneItemUndoes() {
         let f = InboxVerbFacts()
         let snoozed = marked(snoozed: "2026-12-25T10:00:00.000Z"), done = marked(done: "2026-12-24T10:00:00.000Z")

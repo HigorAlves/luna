@@ -14,6 +14,8 @@ import Foundation
 //        /v1/tasks/{id}/status
 //        /v1/tasks/{id}/check
 //   POST /v1/tools/{name}             a session tool, with the session's capability (Labs: OutsideTools)
+//   GET  /v1/status                   Luna in a few numbers, for a `luna` shell command; `?format=text` for lines
+//   GET  /v1/sessions                 the sessions' rows, the same two ways
 //
 // docs/notch/MODS.md has the background and what the spike proved.
 
@@ -26,6 +28,9 @@ enum ModBridge {
         case commands(sessionId: String)
         case task(id: String, action: TaskAction)
         case tool(String)
+        /// The two routes a shell command reads. They read only: no route here approves, answers, sends or stops.
+        case status(text: Bool)
+        case sessions(text: Bool)
         case notFound
     }
 
@@ -49,10 +54,15 @@ enum ModBridge {
             }
         }
         if method == "POST", parts.count == 4, parts[1] == "v1", parts[2] == "tools", !parts[3].isEmpty { return .tool(String(parts[3])) }
+        // Only the two read-only routes take a query, and only for their format.
+        let asked = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let bare = asked.first.map(String.init) ?? path, text = asked.count == 2 && wantsText(String(asked[1]))
         switch (method, path) {
         case ("POST", "/v1/event"): return .event
         case ("POST", "/v1/permission"): return .permission
         case ("POST", "/v1/permission/cancel"): return .cancelPermission
+        case ("GET", _) where bare == "/v1/status": return .status(text: text)
+        case ("GET", _) where bare == "/v1/sessions": return .sessions(text: text)
         case ("GET", _):
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
             // ["", "v1", "sessions", id, "commands"]
@@ -62,6 +72,26 @@ enum ModBridge {
             return .commands(sessionId: String(parts[3]))
         default: return .notFound
         }
+    }
+
+    /// `format=text` among a query's pairs: lines for a shell with no `jq`.
+    static func wantsText(_ query: String) -> Bool {
+        query.split(separator: "&").contains { $0 == "format=text" }
+    }
+
+    /// What a session's start and its hello are answered with: the buddy's name and the mod this app carries,
+    /// beside the session tools when it has them. `bundledMod` is left out when this build carries none.
+    static func hello(buddy: String, bundledMod: String?, tools: [String: Any] = [:]) -> [String: Any] {
+        var luna: [String: Any] = ["buddy": buddy]
+        if let bundledMod { luna["bundledMod"] = bundledMod }
+        var answer = tools
+        answer["luna"] = luna
+        return answer
+    }
+
+    /// An event that names no session: a `luna` shell command sent it, not a session's mod.
+    static func namesNoSession(_ payload: [String: Any]) -> Bool {
+        (payload["session_id"] as? String ?? "").isEmpty
     }
 
     /// The mod returns this object from `classic.PermissionRequest` as is, so it
@@ -178,11 +208,15 @@ struct ModCommand: Codable, Equatable, Sendable {
         case abort
         /// `$.session.compact`
         case compact
+        /// What Luna knows that the session may want with its next prompt: the session's whole set (`ModFacts`).
+        case facts
     }
 
     var id: String = UUID().uuidString
     var kind: Kind
     var text: String? = nil
+    /// Only with `facts`: the whole current set. An empty list clears what the mod holds.
+    var facts: [ModFact]? = nil
 
     static func submit(_ text: String) -> ModCommand { ModCommand(kind: .submit, text: text) }
     static func fill(_ text: String) -> ModCommand { ModCommand(kind: .fill, text: text) }
@@ -197,6 +231,7 @@ struct ModCommand: Codable, Equatable, Sendable {
         return "\(text)\n\nAttached from Luna: \(file.path)"
     }
     static var compact: ModCommand { ModCommand(kind: .compact) }
+    static func facts(_ facts: [ModFact]) -> ModCommand { ModCommand(kind: .facts, facts: facts) }
 }
 
 // MARK: - ModCommandQueue
@@ -218,6 +253,8 @@ final class ModCommandQueue: @unchecked Sendable {
 
     func enqueue(_ command: ModCommand, for sessionId: String, at now: Date = Date()) {
         condition.lock()
+        // A set of facts is whole: one that no poll took yet is out of date, and goes.
+        if command.kind == .facts { pending[sessionId]?.removeAll { $0.command.kind == .facts } }
         pending[sessionId, default: []].append((command, now))
         condition.broadcast()
         condition.unlock()

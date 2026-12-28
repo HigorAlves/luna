@@ -127,8 +127,10 @@ public struct MachineInbox: Decodable, Equatable, Sendable {
         public let number: Int?
         public let url: String?
         public let host: String?
+        /// A `base` item of a draft (RFC 0019): the branch or the commit whose Dockerfile waits. Nil for the default branch's.
+        public let branch: String?
 
-        enum CodingKeys: String, CodingKey { case label, repo, number, url, host }
+        enum CodingKeys: String, CodingKey { case label, repo, number, url, host, branch }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             label = try c.decode(String.self, forKey: .label)
@@ -136,6 +138,7 @@ public struct MachineInbox: Decodable, Equatable, Sendable {
             number = c.lenient(.number)
             url = c.lenient(.url)
             host = c.lenient(.host)
+            branch = c.lenient(String.self, .branch).map { OpsText.line($0, max: 120) }.flatMap { $0.isEmpty ? nil : $0 }
         }
     }
 
@@ -248,6 +251,16 @@ public struct MachineInbox: Decodable, Equatable, Sendable {
         public var id: String { key }
 
         public func action(_ id: String) -> MachineAction? { actions.first { $0.id == id } }
+
+        /// A `base` item of a draft (RFC 0019): the branch or the commit whose Dockerfile waits; nil for the default
+        /// branch's. From `ref.branch`. A machine that sends none says it in its words alone ("… of the draft
+        /// luna/setup waits for approval"), so those are read too.
+        public var draftRef: String? {
+            guard kind == .base else { return nil }
+            if let branch = ref?.branch { return branch }
+            guard let said = why.firstMatch(of: /\sof the draft (\S+) (?:waits for|changed since) approval$/) else { return nil }
+            return OpsText.line(String(said.1), max: 120)
+        }
         public func isHidden(_ now: Date) -> Bool { doneAt != nil || snoozedUntil.map { $0 > now } ?? false }
 
         enum CodingKeys: String, CodingKey { case key, kind, taskId, split, title, why, since, overdue, priority, gate, actions, rev, seenAt, snoozedUntil, doneAt, ref, state, project, who, lastRun, tries, pr, episode }

@@ -199,6 +199,31 @@ struct TicketQuestionView: View {
             }
             if !page.rules.isEmpty { TicketBlock(title: "Rules it would keep", count: "\(page.rules.count)") { TicketBullets(page.rules) } }
             if let config = page.config { TicketBlock(title: "Proposed luna.yaml") { TicketOutput(lines: config.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)) } }
+            if let proposed = page.devcontainer {
+                // Where the files are: their folder, and the Harness's own branch that holds them until the pull request.
+                TicketBlock(title: "Proposed devcontainer", count: [proposed.dir, page.commitLine].compactMap { $0 }.joined(separator: " · ")) {
+                    ForEach(proposed.files) { file in
+                        Text(file.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+                        TicketOutput(lines: file.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+                    }
+                }
+            }
+            if let proof = page.proofLine { TicketBlock(title: "Proof") { Text(proof).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true) } }
+            if let approval = page.approval {
+                // A blocked gate's yes is to an image, which builds with network access: it is marked as an approval is.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: page.blocked == nil ? "arrow.triangle.pull" : "exclamationmark.triangle").font(.system(size: 11.5))
+                        .foregroundStyle(page.blocked == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(InspectorInk.approval)).accessibilityHidden(true)
+                    Text(approval).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let pull = page.pullRequest {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.pull").font(.system(size: 11.5)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Link(pull.label, destination: pull.url).font(.system(size: 12))
+                    Text("holds the setup's files").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
             if let base = page.baseImage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: 11.5)).foregroundStyle(InspectorInk.approval)

@@ -213,5 +213,63 @@ struct InboxActsTests {
         #expect(acts.run(.approve, it) == nil, "it asks first")
         #expect(rig.machine.count("POST \(rig.path)/decision") == 0, "nothing goes before the answer")
     }
+
+    /// RFC 0019: a setup gate has two states. Blocked, its yes is to the Dockerfile alone: the prompt names the file with its
+    /// hash and takes y alone, as an image's does. Proven, its yes saves and opens a pull request, and approves no image.
+    @Test func aSetupsApproveFollowsTheGatesState() async throws {
+        let proposed: WireValue = ["dir": ".devcontainer", "json": "{}", "dockerfile": "FROM node:24\n", "key": "dockerfile=sha256:0123456789abcdef"]
+        func gate(_ requested: [String: WireValue], confirm: String? = nil) -> [String: WireValue] {
+            ["state": "awaiting_setup", "column": "Triage", "waitingOnYou": true, "gate": ["id": "g1", "state": "awaiting_setup", "requested": .object(requested)],
+             "actions": [TicketJSON.action("approve", confirm: confirm), TicketJSON.action("reject")]]
+        }
+        let waits: [String: WireValue] = ["config": "version: 1\n", "devcontainer": proposed, "branch": "luna/setup-0f8c1d1e", "commit": "1a2b3c4d5e6f",
+                                          "blocked": ["path": ".devcontainer/Dockerfile", "key": "dockerfile=sha256:0123456789abcdef"], "proof": [], "note": "no check ran"]
+        let proven: [String: WireValue] = ["config": "version: 1\n", "devcontainer": proposed, "branch": "luna/setup-0f8c1d1e", "commit": "1a2b3c4d5e6f",
+                                           "proof": [["name": "unit", "cmd": "pnpm test", "ok": true, "tail": ""]]]
+        let said = "This approves the Dockerfile .devcontainer/Dockerfile and proves the setup. The ticket comes back to this gate with the proof."
+        let rig = MachineBoardRig(tickets: [TicketJSON.wire(gate(waits, confirm: said))])
+        try await rig.live()
+        let store = rig.store
+        let verbs = TicketVerbs(source: rig.domain, store: { store }, approver: { "Ana" })
+
+        let blocked = try #require(verbs.approval(TicketJSON.ticket(gate(waits, confirm: said))))
+        #expect(blocked.question == "Approve the Dockerfile and prove the setup?" && blocked.accepts == .yOnly)
+        #expect(blocked.facts.map(\.label) == ["Ticket", "Dockerfile", "Then"])
+        #expect(blocked.facts[1].value == ".devcontainer/Dockerfile sha256:0123456789ab" && blocked.facts[2].value == said)
+        // A Harness that sends no sentence: the app's own, and still y alone.
+        let quiet = try #require(verbs.approval(TicketJSON.ticket(gate(waits))))
+        #expect(quiet.accepts == .yOnly && quiet.facts.last == .init(label: "Then", value: "Approval of this gate approves the Dockerfile .devcontainer/Dockerfile sha256:0123456789ab and proves the setup. "
+                                                                         + "It saves no settings and opens no pull request yet: the ticket comes back to this gate with the proof."))
+
+        let opens = "This saves the proposed settings and opens a pull request with the files."
+        let final = try #require(verbs.approval(TicketJSON.ticket(gate(proven, confirm: opens))))
+        #expect(final.question == "Approve the setup?" && final.facts.map(\.label) == ["Ticket", "Then"] && final.facts[1].value == opens)
+        #expect(!final.facts.contains { $0.value.contains("sha256") }, "a proven gate's yes is no image approval: no hash is asked about")
+        let bare = try #require(verbs.approval(TicketJSON.ticket(gate(proven))))
+        #expect(bare.accepts == .yOrReturn && bare.facts.last?.value == "Approval of this setup saves the settings and opens a pull request with these files. It approves no image.")
+        let plain = try #require(verbs.approval(TicketJSON.ticket(gate(["config": "version: 1\n"]))))
+        #expect(plain.accepts == .yOrReturn && plain.facts.map(\.label) == ["Ticket"], "a setup with no devcontainer asks as it always did")
+    }
+
+    /// The Dockerfile changed, or the Harness's policy refuses it: 409 `image_not_approved`. Its words are said, and the ticket stays at the gate.
+    @Test func aRefusedImageApprovalSaysTheHarnesssWords() async throws {
+        let waits: [String: WireValue] = ["state": "awaiting_setup", "column": "Triage", "waitingOnYou": true,
+                                          "gate": ["id": "g1", "state": "awaiting_setup", "requested": [
+                                              "config": "version: 1\n", "devcontainer": ["dir": ".devcontainer", "json": "{}", "dockerfile": "FROM node:24\n", "key": "dockerfile=sha256:01"],
+                                              "commit": "1a2b3c4", "blocked": ["path": ".devcontainer/Dockerfile", "key": "dockerfile=sha256:01"], "proof": []]],
+                                          "actions": [TicketJSON.action("approve")]]
+        let rig = MachineBoardRig(tickets: [TicketJSON.wire(waits)])
+        try await rig.live()
+        let store = rig.store
+        let verbs = TicketVerbs(source: rig.domain, store: { store }, approver: { "Ana" })
+        let why = "the Dockerfile .devcontainer/Dockerfile changed since the gate showed it: read the setup again"
+        rig.machine.answer("POST \(rig.path)/decision", 409, #"{"error":"image_not_approved","message":"\#(why)"}"#)
+        let ticket = try #require(verbs.ticket(TicketJSON.id))
+        let prompt = try #require(verbs.approval(ticket))
+        #expect(prompt.send(.yes) == nil)
+        await eventually("refused in the Harness's words") { store.refusal?.why == why }
+        #expect(rig.machine.last("POST \(rig.path)/decision")?.json?["decision"]?.string == "approved")
+        #expect(verbs.ticket(TicketJSON.id)?.state == "awaiting_setup" && verbs.ticket(TicketJSON.id)?.gate?.id == "g1", "it stays at the gate")
+    }
     #endif
 }

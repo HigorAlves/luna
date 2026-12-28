@@ -160,6 +160,31 @@ struct MachineWindowTests {
         stop(c)
     }
 
+    /// RFC 0019: a draft's Dockerfile waits on the same row, is asked for by its branch, and is approved by the same call.
+    @Test func aDraftsDockerfileIsApprovedByItsBranchAndItsKey() async throws {
+        let (c, w) = await up { $0.answer("GET /repos", 200, #"[{"repo":"/w/shop","image":{"inUse":"x","pendingDockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:0123456789abcdef","changed":false,"ref":"luna/setup"}},"graph":{"on":false}}]"#) }
+        await eventually("read") { w.ops.floor.value != nil && w.ops.repos.value != nil }
+        w.run(FloorKeys.Action.next)
+        let ask = try #require(press(w, "A"))
+        #expect(ask.question == "Approve the Dockerfile of the branch luna/setup of shop?" && ask.accepts == .yOnly)
+        #expect(ask.facts.map(\.label) == ["Dockerfile", "Draft", "Then"] && ask.facts.first?.value == ".devcontainer/Dockerfile sha256:0123456789ab")
+        machine.answer("POST /repos/base/approve", 200, "{}")
+        #expect(ask.send(.yes) == nil)
+        await eventually("approved") { machine.body("POST /repos/base/approve") == ["repo": "/w/shop", "base": "dockerfile=sha256:0123456789abcdef"] }
+        stop(c)
+    }
+
+    @Test func aBlockedProofReadsAsAWaitForYou() throws {
+        func proof(_ json: String) throws -> ConfigProof { try JSONDecoder().decode(ConfigProof.self, from: Data(json.utf8)) }
+        let blocked = ProofCard.tag(try proof(#"{"id":"p","state":"blocked","draft":true,"dockerfile":{"path":".devcontainer/Dockerfile","key":"dockerfile=sha256:01"}}"#))
+        #expect(blocked.text == "Waits for you" && blocked.tone == .approval, "no failure, and no \"Proved\"")
+        let running = ProofCard.tag(try proof(#"{"id":"p","state":"running"}"#)), failed = ProofCard.tag(try proof(#"{"id":"p","state":"failed"}"#))
+        let done = ProofCard.tag(try proof(#"{"id":"p","state":"done"}"#))
+        #expect(running.text == "Proving" && failed.tone == .error && done.text == "Proved")
+        let base = try #require(try JSONDecoder().decode([RepoHealth].self, from: Data(MachineOpsDomainTests.repos.utf8)).first?.pending)
+        #expect(MachineWindow.baseQuestion("shop", base) == "Approve shop's base image?")
+    }
+
     @Test func slotsAndDrainAskAndResumeDoesNot() async throws {
         let (c, w) = await up()
         await eventually("read") { w.ops.floor.value?.health != nil }

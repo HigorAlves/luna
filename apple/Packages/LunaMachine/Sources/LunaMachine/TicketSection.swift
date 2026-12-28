@@ -130,7 +130,8 @@ public enum TicketWords {
             switch asked["kind"]?.string {
             case "dedup": return "Is this a duplicate?"
             case "context": return "Give the ticket what it misses"
-            default: return "Approve the setup?"
+            // The gate waits for its Dockerfile (RFC 0019): this yes is to that file, and the setup is asked again with its proof.
+            default: return QuestionPage.Blocked(asked["blocked"]) == nil ? "Approve the setup?" : "Approve the Dockerfile and prove the setup?"
             }
         case "awaiting_answers":
             let n = QuestionPage.questions(asked).count

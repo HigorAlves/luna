@@ -36,6 +36,13 @@ public enum OpsText {
         return parts.dropLast().joined(separator: ", ") + " and " + last
     }
 
+    /// A git ref in words: "the branch luna/setup", or "the commit 1a2b3c4" for a whole hash.
+    public static func ref(_ ref: String) -> String {
+        let name = line(ref, max: 120)
+        let isHash = name.count == 40 && name.allSatisfy(\.isHexDigit)
+        return isHash ? "the commit \(name.prefix(7))" : "the branch \(name)"
+    }
+
     /// "1 report", "3 reports".
     public static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 

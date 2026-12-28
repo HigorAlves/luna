@@ -516,7 +516,13 @@ final class MachineOpsDomain: MachineDomainStore<MachineJob> {
             while let self, !Task.isCancelled {
                 try? await wait(Self.proofPause)
                 for (repo, proof) in proofs where proof.isRunning && !Task.isCancelled {
-                    do { if let next = try await ask({ try await $0.configProof(proof.id) }) { proofs[repo] = next } }
+                    do {
+                        if let next = try await ask({ try await $0.configProof(proof.id) }) {
+                            proofs[repo] = next
+                            // Its Dockerfile now waits on the repository's row.
+                            if next.isBlocked { changed(.repos) }
+                        }
+                    }
                     catch MachineError.api(404, _, _, _) { proofs[repo] = nil }
                     catch {}
                 }

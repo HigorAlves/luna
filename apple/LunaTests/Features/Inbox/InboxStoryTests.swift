@@ -292,6 +292,26 @@ struct InboxStoryTests {
         #expect(b.mono == "line 1\nline 2\nline 3\nline 4")
     }
 
+    /// RFC 0019: a draft's Dockerfile waits with its branch. No run waits for it: only the draft's own proof does.
+    @Test func aDraftsDockerfileIsNamedByItsBranch() {
+        let draft = machine("base:orc:draft", kind: "base", split: "machine", why: ".devcontainer/Dockerfile waits for approval", title: "acme/orc",
+                            extra: ["ref": ["label": "orc", "repo": "acme/orc", "branch": "luna/setup"]])
+        let row = line(item(.base, entry(.machine, machine: draft)))
+        #expect(row.text == "The Dockerfile of the branch luna/setup waits for approval · its draft proof waits for it" && row.strong == "The Dockerfile of the branch luna/setup waits for approval")
+        let b = InboxStory.box(item(.base, entry(.machine, since: 5 * 3600, machine: draft)), facts, calendar: utc)
+        #expect(b.title == "A draft's Dockerfile waits for approval" && b.symbol == "server.rack" && b.right == "5 h")
+        #expect(b.sentence == "orc has a Dockerfile on the branch luna/setup that nobody approved. Its draft proof builds nothing until you approve it. Tickets on orc keep the image they have.")
+        #expect(InboxVerbs.imageQuestion(draft) == "Approve the Dockerfile of the branch luna/setup of acme/orc?")
+        #expect(InboxQueue.machineNotes(draft) == [".devcontainer/Dockerfile waits for approval", "A draft's, on the branch luna/setup: only its proof waits for it"], "the notch's card names the branch too")
+        let merged = machine("base:orc:dockerfile", kind: "base", split: "machine", title: "acme/orc", extra: ["ref": ["label": "orc", "repo": "acme/orc"]])
+        #expect(InboxVerbs.imageQuestion(merged) == "Approve the image for acme/orc?")
+        // A Harness that names the draft only in its words: the row and the box still say what waits, and what does not.
+        let worded = machine("base:orc:dockerfile", kind: "base", split: "machine", why: ".devcontainer/Dockerfile of the draft luna/setup waits for approval", title: "acme/orc",
+                             extra: ["ref": ["label": "orc", "repo": "acme/orc"]])
+        #expect(line(item(.base, entry(.machine, machine: worded))).text == row.text)
+        #expect(InboxStory.box(item(.base, entry(.machine, since: 5 * 3600, machine: worded)), facts, calendar: utc) == b)
+    }
+
     @Test func anImageAndALoginHaveTheirOwnBoxes() {
         let base = machine("base:orc", kind: "base", split: "machine", why: "The devcontainer changed", extra: ["ref": ["label": "orc", "repo": "acme/orc"]])
         let b = InboxStory.box(item(.base, entry(.machine, since: 5 * 3600, machine: base)), facts, calendar: utc)

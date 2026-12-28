@@ -296,9 +296,10 @@ final class InboxStore {
         var facts = InboxVerbFacts()
         facts.offline = offline
         let task = item.taskId.flatMap { id in model.tasks.first { $0.id == id } }
-        var actions = (task?.machine?.actions ?? []).map { (id: $0.id, allowed: $0.allowed, reason: $0.reason) }
-        if actions.isEmpty { actions = (item.machine?.actions ?? []).map { (id: $0.id, allowed: $0.allowed, reason: $0.reason) } }
+        var actions = (task?.machine?.actions ?? []).map { (id: $0.id, allowed: $0.allowed, reason: $0.reason, confirm: $0.confirm) }
+        if actions.isEmpty { actions = (item.machine?.actions ?? []).map { (id: $0.id, allowed: $0.allowed, reason: $0.reason, confirm: $0.confirm) } }
         for a in actions where !a.allowed { facts.offs[a.id] = a.reason ?? "The Harness does not allow it now." }
+        for a in actions { if let said = a.confirm, !said.isEmpty { facts.confirms[a.id] = said } }
         facts.agent = item.entry?.asker?.who ?? task?.machine?.session?.agent ?? task?.agent.displayName
         facts.estimate = task?.estimateMinutes.map(Self.estimate)
         if item.kind == .pr {

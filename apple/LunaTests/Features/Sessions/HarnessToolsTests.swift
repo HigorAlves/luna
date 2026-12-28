@@ -102,6 +102,12 @@ struct HarnessToolsTests {
         #expect(try ask("mcp__luna_harness__upload_everything", attached: true).permissions.count == 1, "only what the Harness serves")
     }
 
+    /// The setup tools of RFC 0019 are the Harness's own: a session that has its server calls them with no card.
+    @Test func theSetupToolsAreAmongItsNames() {
+        #expect(HarnessTools.names.isSuperset(of: ["repo_health", "config_check", "config_prove"]))
+        #expect(HarnessTools.claudeNames.isSuperset(of: ["mcp__luna_harness__repo_health", "mcp__luna_harness__config_check", "mcp__luna_harness__config_prove"]))
+    }
+
     /// The server that Settings adds for your terminals has the same tools on a terminal's token: a session of Luna's
     /// has its own, and what it proposes is its own card. Whole, since your config may not have it.
     @Test func theTerminalsServerIsOffInASessionOfLunas() throws {

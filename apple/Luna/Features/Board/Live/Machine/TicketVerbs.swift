@@ -179,7 +179,12 @@ final class TicketVerbs {
         guard let gate = gate(ticket), let question = TicketWords.question(ticket) else { return nil }
         let action = ticket.action("approve")
         var facts: [KeyPrompt.Fact] = [.init(label: "Ticket", value: gate.name)]
-        if let sentence = action?.confirm { facts.append(.init(label: "Then", value: sentence)) }
+        // A setup gate that waits for its Dockerfile (RFC 0019): this yes is to that file alone. It is named with its
+        // hash, and taken by y alone as an image's is. A proven gate's yes approves no image.
+        let setup = ticket.state == "awaiting_setup" ? QuestionPage(ticket) : nil
+        if let waits = setup?.blocked { facts.append(.init(label: "Dockerfile", value: waits.label)) }
+        // The Harness's own sentence, else the app's for the state the gate is in.
+        if let sentence = action?.confirm ?? setup?.approval { facts.append(.init(label: "Then", value: sentence)) }
         if skipsRules { facts.append(.init(label: "Rules", value: "Aren't written")) }
         let review = TicketWords.postsReview(ticket)
         var edit: ReviewEdit?
@@ -193,7 +198,7 @@ final class TicketVerbs {
             edit = reviewEditor.current(for: draft)
             facts += ReviewWords.confirmFacts(edit!)
         }
-        let ends = action?.confirm != nil || ticket.state == "awaiting_ship"
+        let ends = action?.confirm != nil || ticket.state == "awaiting_ship" || setup?.blocked != nil
         return KeyPrompt(gate, question: question, facts: facts, verb: review ? "Post" : "Approve", accepts: ends ? .yOnly : .yOrReturn, stillValid: holds) { [weak self] gate, _ in
             self?.decide(gate, .approved, applyRules: skipsRules ? false : nil, edits: edit?.edits)
         }

@@ -28,6 +28,20 @@ enum InboxFixture {
         #expect(inbox.count(.review) == 1 && inbox.seq == 12)
     }
 
+    /// RFC 0019: a draft's Dockerfile waits in the inbox with its branch. The default branch's names none.
+    @Test func aDraftsImageNamesItsBranch() throws {
+        let draft = try item(#"{"key":"base:acme/app:draft","kind":"base","split":"machine","title":"acme/app","why":".devcontainer/Dockerfile waits for approval","ref":{"label":"app","repo":"acme/app","number":null,"url":null,"host":null,"branch":"luna/setup"},"episode":"dockerfile=sha256:01"}"#)
+        #expect(draft.kind == .base && draft.ref?.branch == "luna/setup" && draft.ref?.repo == "acme/app" && draft.episode == "dockerfile=sha256:01")
+        let merged = try item(#"{"key":"base:acme/app:dockerfile","kind":"base","split":"machine","title":"acme/app","why":"x","ref":{"label":"app","repo":"acme/app","branch":" "}}"#)
+        let plain = try item(InboxFixture.base)
+        #expect(merged.ref?.branch == nil && plain.ref?.branch == nil && draft.draftRef == "luna/setup" && merged.draftRef == nil && plain.draftRef == nil)
+        // A machine that sends no field says the draft in its words alone: those are read.
+        let worded = try item(#"{"key":"base:acme/app:dockerfile","kind":"base","split":"machine","title":"acme/app","why":".devcontainer/Dockerfile of the draft luna/setup waits for approval","ref":{"label":"app","repo":"acme/app","number":null,"url":null,"host":null}}"#)
+        let changed = try item(#"{"key":"base:acme/app:dockerfile","kind":"base","split":"machine","title":"acme/app","why":"Dockerfile of the draft fix/x changed since approval"}"#)
+        let ticket = try item(#"{"key":"task:t","kind":"ticket","split":"approve","title":"t","why":"the plan of the draft luna/setup waits for approval"}"#)
+        #expect(worded.draftRef == "luna/setup" && changed.draftRef == "fix/x" && ticket.draftRef == nil, "only an image's item names a draft")
+    }
+
     /// A key holds a "/" and a "#": it is one part of the path, and the rev is the header's.
     @Test func aMarkNamesItsItemAndItsRev() async throws {
         let wire = Wire(200, InboxFixture.pr)

@@ -445,14 +445,22 @@ final class MachineWindow {
         guard let pending = health.pending else { return nil }
         let repo = health.repo
         return KeyPrompt(MachineItemTarget(id: repo.raw, name: "\(repo.label)'s base", stamp: pending.key),
-                         question: "Approve \(repo.label)'s \(pending.isBase ? "base image" : "Dockerfile")?",
+                         question: Self.baseQuestion(repo.label, pending),
                          facts: [.init(label: pending.isBase ? "Image" : "Dockerfile", value: pending.label)]
                              + (pending.changed ? [.init(label: "Changed", value: "It isn't the one you approved before")] : [])
+                             // The approval is the file's hash: it holds on every branch, and after the merge.
+                             + (pending.isDraft ? [.init(label: "Draft", value: "The same file needs no second approval after the merge")] : [])
                              + [.init(label: "Then", value: pending.warning)],
                          verb: "Approve", accepts: .yOnly,
                          stillValid: { t in self.ops.repos.value?.first { $0.repo == repo }?.pending?.key == t.stamp }) { t, _ in
             self.act(t.id, .repos, "Approved \(pending.label)") { try await $0.approveBase(repo, base: pending.key) }
         }
+    }
+
+    /// A draft's Dockerfile is asked for by its branch: it is not the one that tickets run on yet.
+    nonisolated static func baseQuestion(_ repo: String, _ pending: RepoHealth.Pending) -> String {
+        if let ref = pending.ref { return "Approve the Dockerfile of \(OpsText.ref(ref)) of \(repo)?" }
+        return "Approve \(repo)'s \(pending.isBase ? "base image" : "Dockerfile")?"
     }
 
     func setUpPrompt(_ repo: OpsRepo) -> KeyPrompt {

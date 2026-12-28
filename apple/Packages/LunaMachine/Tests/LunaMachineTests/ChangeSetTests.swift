@@ -163,6 +163,32 @@ private final class Script: MachineTransport, @unchecked Sendable {
         #expect(s.line == "POST /agent/tokens" && s.sent == .object(["label": .string("Terminal")]) && made.id == "k2")
     }
 
+    /// RFC 0019: the plugin's token opens the setup tools alone. The answer says what the machine made of the scope.
+    @Test func aSetupTokenAsksForItsScopeAndReadsTheAnswers() async throws {
+        let s = Script()
+        s.status = 201
+        s.body = #"{"id":"k3","label":"Claude Code plugin","session":null,"scope":"setup","createdAt":"2026-12-28T10:00:00.000Z","expiresAt":"2027-03-28T10:00:00.000Z","lastUsedAt":null,"token":"luna_agent_secret"}"#
+        let made = try await s.client.makeAgentToken(label: "Claude Code plugin", scope: .setup)
+        #expect(s.line == "POST /agent/tokens" && s.sent == .object(["label": .string("Claude Code plugin"), "scope": .string("setup")]))
+        #expect(made.scope == .setup && made.id == "k3" && !"\(made)".contains("luna_agent_secret"))
+        // A machine that knows no scope and ignores it answers none: the caller must not take the token for a setup one.
+        s.body = #"{"id":"k4","label":"Claude Code plugin","session":null,"createdAt":"2026-12-28T10:00:00.000Z","expiresAt":"2027-03-28T10:00:00.000Z","lastUsedAt":null,"token":"luna_agent_secret"}"#
+        #expect(try await s.client.makeAgentToken(label: "Claude Code plugin", scope: .setup).scope == nil)
+        s.body = #"{"id":"k5","label":"x","session":null,"scope":"full","createdAt":"2026-12-28T10:00:00.000Z","expiresAt":"2027-03-28T10:00:00.000Z","lastUsedAt":null,"token":"t"}"#
+        #expect(try await s.client.makeAgentToken(label: "x", scope: .setup).scope == .full)
+        // One that refuses an unknown key says so: nothing was made.
+        s.status = 400
+        s.body = #"{"error":"bad_request","message":"Unrecognized key: \"scope\""}"#
+        await #expect(throws: MachineError.self) { _ = try await s.client.makeAgentToken(label: "x", scope: .setup) }
+    }
+
+    @Test func aListedTokenSaysItsScope() async throws {
+        let s = Script()
+        s.body = #"{"tokens":[{"id":"k1","label":"Claude Code plugin","session":null,"scope":"setup","createdAt":"2026-12-26T10:00:00.000Z","expiresAt":"2027-03-26T10:00:00.000Z","lastUsedAt":null},{"id":"k2","label":"Terminal","session":null,"createdAt":"2026-12-26T10:00:00.000Z","expiresAt":"2027-03-26T10:00:00.000Z","lastUsedAt":null}]}"#
+        let all = try await s.client.agentTokens()
+        #expect(all.map(\.scope) == [.setup, nil])
+    }
+
     /// Which of them still work: one that a person revoked, or that a new machine never made, is not there.
     @Test func theTokensThatWorkAreListedWithoutTheirValues() async throws {
         let s = Script()
