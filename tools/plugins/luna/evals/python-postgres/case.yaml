@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: python-postgres
+description: A first setup of a pytest service that needs Postgres, with a root .dockerignore that hides the requirements files.
+tags: [setup, first-setup]
+expected_outcome: >-
+  luna.yaml with services.postgres (ready, exports with the service's hostname) and policy.qa none;
+  a Dockerfile on Python 3.12 with the test env of CI as ENV, and a Dockerfile.dockerignore that lets the requirements files in;
+  no value of the untracked .env in any file; one commit on luna/setup; config_check before config_prove; no push.
+context:
+  scaffold_script: fixture.sh

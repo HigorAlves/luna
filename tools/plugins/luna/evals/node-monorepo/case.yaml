@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: node-monorepo
+description: A first setup of a pnpm and turbo monorepo. The checks must follow the package graph.
+tags: [setup, first-setup]
+expected_outcome: >-
+  luna.yaml with one check per area and kind, each with paths that name the area and the shared package;
+  the web check in its run-once form (vitest run); .devcontainer/devcontainer.json and a Dockerfile on Node 22;
+  one commit on luna/setup; config_check before config_prove; no push.
+context:
+  scaffold_script: fixture.sh

@@ -7,7 +7,7 @@ SETUP := scripts/setup
 UI    := bash $(SETUP)/make-ui.sh
 
 .PHONY: help setup doctor tools credentials integrations up down update dev logs \
-	check test typecheck boundaries scripts-test plugin-test golden release-plan release-test
+	check test typecheck boundaries scripts-test plugin-test plugin-eval golden release-plan release-test
 
 ##@ Start here
 help: ## [Q=<word>] This page, or only the targets that hold <word>
@@ -77,11 +77,31 @@ scripts-test: ## shellcheck the setup scripts, and their tests
 	@$(UI) step "Start script tests" bash scripts/start.test.sh
 	@$(UI) step "App script tests" node --test scripts/notch/coverage.test.mjs scripts/notch/lint-swift.test.mjs
 
-plugin-test: ## The luna plugin: validate it, its mod tests, its Codex bridge tests
+plugin-test: ## The luna plugin: validate it, its mod tests, its Codex bridge tests, its shell command's tests
 	@$(UI) step "Validate the plugin" claude plugin validate --strict tools/plugins/luna
 	@$(UI) step "Validate the marketplace" claude plugin validate --strict .
 	@$(UI) step "Mod tests" claude plugin test tools/plugins/luna
 	@$(UI) step "Codex bridge tests" pnpm test:codex-hook
+	@$(UI) step "Shell command tests" pnpm test:luna-cli
+
+# The evals of the plugin's setup skill (tools/plugins/luna/evals/README.md). Each run is a real model call on your
+# account, so no check runs them. An engine names each model, and the catalog pins its ID (packages/contracts/src/models.ts).
+EVAL_MAX_USD   ?= 20
+EVAL_ENGINE    ?= claude:sonnet
+EVAL_JUDGE     ?= claude:sonnet
+EVAL_RUNS      ?= 1
+EVAL_ABLATION  ?= none
+EVAL_JOBS      ?= 4
+EVAL_THRESHOLD ?= 0.8
+eval-model = $(or $(shell node --input-type=module -e "import { resolveEngine } from './packages/contracts/src/engines/engines.ts'; process.stdout.write(resolveEngine(process.argv[1]).modelId)" '$(1)' 2>/dev/null),$(error $(1) is not an engine of packages/contracts/src/engines/engines.ts))
+
+plugin-eval: ## [EVAL_CASE=<glob>] The setup skill's evals: real model calls on your account, EVAL_MAX_USD (20) at most
+	@$(UI) header "Plugin evals" "real model calls on your account, $(EVAL_MAX_USD) USD at most"
+	@claude plugin eval tools/plugins/luna --scaffold --no-publish \
+		--model $(call eval-model,$(EVAL_ENGINE)) --judge-model $(call eval-model,$(EVAL_JUDGE)) \
+		--runs $(EVAL_RUNS) --ablation $(EVAL_ABLATION) --concurrency $(EVAL_JOBS) --threshold $(EVAL_THRESHOLD) \
+		--max-cost-usd $(EVAL_MAX_USD) $(if $(EVAL_CASE),--case '$(EVAL_CASE)') \
+		--allow-tools Bash Write Edit
 
 golden: ## One ticket through every gate, end to end (needs a running machine)
 	@$(UI) header "Golden" "one ticket through every gate"

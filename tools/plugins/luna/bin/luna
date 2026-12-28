@@ -1,0 +1,107 @@
+#!/bin/sh
+# luna: Luna, the notch companion, from a shell. It talks to Luna on this Mac
+# over Luna's own socket, as the luna mod does, and to nothing else.
+#
+# It shows a message, starts or stops a focus session, opens the notch, and
+# prints what Luna follows. It never approves, answers, sends a prompt or
+# stops a turn: it names no route of the socket that does.
+set -u
+
+usage() {
+  cat <<'USAGE'
+Usage: luna <command>
+
+  notify <message>   Show a message in the notch.
+  focus              Start a focus session.
+  stop               Stop the focus session.
+  show               Open the notch.
+  status             Print how Luna stands, in a few lines.
+  sessions           Print the sessions that Luna follows.
+
+Luna must be running on this Mac.
+USAGE
+}
+
+# A text as the inside of a JSON string, with no jq and no python. A new line
+# becomes \n, a tab \t and a return \r. Another control character has no
+# short form in JSON, and is left out.
+json_text() {
+  soh=$(printf '\001')
+  tab=$(printf '\t')
+  cr=$(printf '\r')
+  # sed reads lines, so the new lines travel as \001 until sed has seen them.
+  printf '%s' "$1" | LC_ALL=C tr -d '\001' | LC_ALL=C tr '\n' '\001' | LC_ALL=C sed \
+    -e 's/\\/\\\\/g' \
+    -e 's/"/\\"/g' \
+    -e "s/$tab/\\\\t/g" \
+    -e "s/$cr/\\\\r/g" \
+    -e "s/$soh/\\\\n/g" | LC_ALL=C tr -d '\000-\037'
+}
+
+# Sends one request to the first socket whose Luna answers it, and prints the
+# answer. The two paths are the mod's (hooks/socket.ts): the direct build, then
+# the App Store build. A Luna that quit leaves its socket file behind, so a
+# file is not yet a Luna.
+ask() {
+  method=$1
+  route=$2
+  body=${3-}
+  older=
+  for socket in \
+    "$HOME/Library/Application Support/Luna/luna.sock" \
+    "$HOME/Library/Containers/dev.higoralves.LunaAppStore/Data/luna.sock"
+  do
+    [ -S "$socket" ] || continue
+    # Three seconds, as the mod waits: a Luna that is there answers at once.
+    if [ "$method" = POST ]; then
+      curl -sS --fail --max-time 3 --unix-socket "$socket" -X POST \
+        -H 'content-type: application/json' --data-binary "$body" "http://luna$route" 2>/dev/null
+    else
+      curl -sS --fail --max-time 3 --unix-socket "$socket" "http://luna$route" 2>/dev/null
+    fi
+    case $? in
+      0) return 0 ;;
+      # An HTTP error: a Luna is there, and does not know the route.
+      22) older=1 ;;
+    esac
+  done
+  if [ -n "$older" ]; then
+    echo 'luna: this Luna is older than the command: update Luna.' >&2
+  else
+    echo 'luna: Luna is not running.' >&2
+  fi
+  return 1
+}
+
+# Luna answers an event with `{}`: nothing to print.
+event() {
+  ask POST /v1/event "$1" >/dev/null
+}
+
+case ${1-} in
+  '' | -h | --help)
+    usage
+    ;;
+  notify)
+    shift
+    message=$*
+    case $message in
+      *[![:space:]]*) ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    event "{\"hook_event_name\":\"LunaNotify\",\"message\":\"$(json_text "$message")\"}"
+    ;;
+  focus | stop | show)
+    event "{\"hook_event_name\":\"LunaAction\",\"action\":\"$1\"}"
+    ;;
+  status)
+    ask GET '/v1/status?format=text'
+    ;;
+  sessions)
+    ask GET '/v1/sessions?format=text'
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

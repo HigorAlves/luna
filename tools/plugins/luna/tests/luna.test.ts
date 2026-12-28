@@ -1,61 +1,22 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test, type Engine } from 'claude-code/testing'
+import type { On, PromptSubmitInput } from 'claude-code'
+import {
+  APP_STORE_SOCKET, BASE, HOME, SOCKET, TERMINAL, answered, events, lunaAsking, sent, start, stubLuna, typed,
+  type Answer, type Call, type Fetched, type Json,
+} from './stub'
 
-const HOME = '/Users/tester'
-const SOCKET = HOME + '/Library/Application Support/Luna/luna.sock'
-
-type Call = { url: string; method: string; socketPath?: string; headers?: any; body: any }
-
-/// Answers the calls the mod makes at session start, and records every
-/// request it sends to Luna. `luna` decides what Luna answers.
-function stubLuna($: any, on: any, luna: (call: Call) => any = () => ({ text: '{}' }),
-                  { sockets = [SOCKET], env = {} }: { sockets?: string[], env?: Record<string, string> } = {}) {
-  const calls: Call[] = []
-  const registered: { tools: any[], commands: any[] } = { tools: [], commands: [] }
-  const clock = mock.clock(on)
-  mock.env(on, { HOME, TERM_PROGRAM: 'ghostty', __CFBundleIdentifier: 'com.mitchellh.ghostty', ...env })
-  on('session.start', () => ({ cwd: '/work/demo' }))
-  on('session.id', () => ({ value: 'sess-1' }))
-  on('session.cwd', () => ({ value: '/work/demo' }))
-  on('fs.exists', ($: any, e: any) => ({ value: sockets.includes(e.path) }))
-  on('tool.register', ($: any, e: any) => { registered.tools.push(e); return { value: { tool: 'mcp__luna__' + e.name } } })
-  on('command.register', ($: any, e: any) => { registered.commands.push(e); return { value: { command: e.name } } })
-  on('http.fetch', ($: any, e: any) => {
-    const call = {
-      url: e.url,
-      method: e.init?.method ?? 'GET',
-      socketPath: e.init?.socketPath,
-      headers: e.init?.headers,
-      body: e.init?.body ? JSON.parse(e.init.body) : undefined,
-    }
-    calls.push(call)
-    const answer = luna(call)
-    if (answer.deny) return { deny: answer.deny }
-    // Luna holding the request: the answer comes when the test says, if ever.
-    if (answer.held) return answer.held
-    const status = answer.status ?? 200
-    return { value: { status, ok: status < 300, headers: {}, text: answer.text } }
-  })
-  return { calls, clock, registered }
-}
-
-async function start($: any) {
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/demo' })
-}
-
-const events = (calls: Call[]) => calls.filter(c => c.url === 'http://luna/v1/event').map(c => c.body)
-const sent = (calls: Call[], name: string) => events(calls).filter(b => b.hook_event_name === name)
-
-/// What `stubLuna`'s environment adds to every request.
-const TERMINAL = { term_program: 'ghostty', bundle_id: 'com.mitchellh.ghostty' }
-/// The fields Luna reads of every hook event.
-const BASE = { session_id: 'sess-1', cwd: '/work/demo', transcript_path: '/t/sess-1.jsonl', permission_mode: 'plan' }
 const MEGABYTE = 'x'.repeat(1 << 20)
+
+// What a test's hook answers beneath the mod, to show that the answer came
+// from there. No event's result has such a field, so the kit's types refuse
+// it: the cast is for that, and for nothing else.
+const beneath = (marker: object) => marker as never
 
 test('a hook event reaches Luna over its socket with the terminal it runs in', async ($, on) => {
   const { calls } = stubLuna($, on)
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/demo' })
+  await $.classic.Stop({ session_id: 'sess-1', cwd: '/work/demo', stop_hook_active: false })
 
   const stop = events(calls).find(b => b.hook_event_name === 'Stop')
   expect(stop).toMatchObject({ session_id: 'sess-1', term_program: 'ghostty', bundle_id: 'com.mitchellh.ghostty' })
@@ -66,12 +27,12 @@ test('a hook event reaches Luna over its socket with the terminal it runs in', a
 /// It can only tell if the mod says which it is.
 test('every post says which mod sent it', async ($, on) => {
   const { calls } = stubLuna($, on)
-  on('fs.read', ($: any, e: any) => e.path.endsWith('/.claude-plugin/plugin.json')
+  on('fs.read', ($, e) => e.path.endsWith('/.claude-plugin/plugin.json')
     ? { value: JSON.stringify({ name: 'luna', version: '9.9.9' }) }
     : { deny: 'ENOENT' })
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/demo' })
+  await $.classic.Stop({ session_id: 'sess-1', cwd: '/work/demo', stop_hook_active: false })
 
   const posts = calls.filter(c => c.method === 'POST')
   expect(posts.length).toBeGreaterThan(1)
@@ -83,7 +44,7 @@ test('a mod that cannot read its own manifest still reports', async ($, on) => {
   on('fs.read', () => ({ deny: 'EACCES' }))
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/demo' })
+  await $.classic.Stop({ session_id: 'sess-1', cwd: '/work/demo', stop_hook_active: false })
 
   const stop = events(calls).find(b => b.hook_event_name === 'Stop')
   expect(stop).toMatchObject({ session_id: 'sess-1' })
@@ -115,16 +76,16 @@ test('a tool call is reported in the PreToolUse shape Luna reads', async ($, on)
 
 test('a tool result reaches Luna without the tool input or its response', async ($, on) => {
   const { calls } = stubLuna($, on)
-  on('classic.PostToolUse', ($: any, e: any) => ({ response: e.tool_response.content.length }))
+  on('classic.PostToolUse', ($, e) => beneath({ response: (e.tool_response as { content: string }).content.length }))
   on('classic.PostToolUseFailure', () => ({}))
   await start($)
   const out = await $.classic.PostToolUse({
-    hook_event_name: 'PostToolUse', ...BASE, tool_name: 'Write', tool_use_id: 't1',
+    ...BASE, tool_name: 'Write', tool_use_id: 't1',
     tool_input: { file_path: '/work/demo/big.txt', content: MEGABYTE },
     tool_response: { type: 'create', filePath: '/work/demo/big.txt', content: MEGABYTE },
   })
   await $.classic.PostToolUseFailure({
-    hook_event_name: 'PostToolUseFailure', ...BASE, tool_name: 'Bash', tool_use_id: 't2',
+    ...BASE, tool_name: 'Bash', tool_use_id: 't2',
     tool_input: { command: 'npm test' }, error: MEGABYTE, is_interrupt: false,
   })
 
@@ -136,13 +97,13 @@ test('a tool result reaches Luna without the tool input or its response', async 
 
 test('every field Luna reads of an event survives the cut', async ($, on) => {
   const { calls } = stubLuna($, on)
-  for (const name of ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'PreCompact']) on('classic.' + name, () => ({}))
+  for (const name of ['classic.SessionStart', 'classic.UserPromptSubmit', 'classic.Notification', 'classic.Stop', 'classic.PreCompact'] as const) on(name, () => ({}))
   await start($)
-  await $.classic.SessionStart({ hook_event_name: 'SessionStart', ...BASE, source: 'resume', model: 'claude-opus-5-5' })
-  await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', ...BASE, prompt: 'fix the flaky test' })
-  await $.classic.Notification({ hook_event_name: 'Notification', ...BASE, message: 'Which branch?', notification_type: 'idle_prompt' })
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE, last_assistant_message: 'All 42 tests pass.', stop_hook_active: false })
-  await $.classic.PreCompact({ hook_event_name: 'PreCompact', ...BASE, trigger: 'manual', custom_instructions: 'keep the plan' })
+  await $.classic.SessionStart({ ...BASE, source: 'resume', model: 'claude-opus-5-5' })
+  await $.classic.UserPromptSubmit({ ...BASE, prompt: 'fix the flaky test' })
+  await $.classic.Notification({ ...BASE, message: 'Which branch?', notification_type: 'idle_prompt' })
+  await $.classic.Stop({ ...BASE, last_assistant_message: 'All 42 tests pass.', stop_hook_active: false })
+  await $.classic.PreCompact({ ...BASE, trigger: 'manual', custom_instructions: 'keep the plan' })
 
   expect(sent(calls, 'SessionStart')[1]).toEqual({ hook_event_name: 'SessionStart', ...BASE, ...TERMINAL })
   expect(sent(calls, 'UserPromptSubmit')).toEqual([
@@ -162,7 +123,8 @@ test('a tool call sends only what its step in the notch is written from', async 
   await $.tool.call({ tool: 'Write', tool_use_id: 't1', file_path: '/work/demo/App.swift', content: MEGABYTE })
   await $.tool.call({ tool: 'Grep', tool_use_id: 't2', pattern: 'TODO', path: '/work/demo/Luna', output_mode: 'content' })
   await $.tool.call({ tool: 'WebSearch', tool_use_id: 't3', query: 'swift observation', allowed_domains: ['swift.org'] })
-  await $.tool.call({ tool: 'Task', tool_use_id: 't4', description: 'Explore', prompt: MEGABYTE })
+  // 'Task' is the Agent tool's name in an older Claude Code: this build's tool table has no such name.
+  await $.tool.call({ tool: 'Task' as 'Agent', tool_use_id: 't4', description: 'Explore', prompt: MEGABYTE })
 
   expect(sent(calls, 'PreToolUse').map(b => [b.tool_name, b.tool_input])).toEqual([
     ['Write', { file_path: '/work/demo/App.swift' }],
@@ -191,12 +153,12 @@ test('a question Claude asks keeps what the notch shows of it', async ($, on) =>
 /// command and a path's last component.
 test('long text is cut well past what Luna shows of it', async ($, on) => {
   const { calls } = stubLuna($, on)
-  for (const name of ['UserPromptSubmit', 'Notification', 'Stop']) on('classic.' + name, () => ({}))
+  for (const name of ['classic.UserPromptSubmit', 'classic.Notification', 'classic.Stop'] as const) on(name, () => ({}))
   on('tool.call', () => ({ result: 'ok' }))
   await start($)
-  await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', ...BASE, prompt: 'refactor the calendar card\n' + MEGABYTE })
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE, last_assistant_message: '## Done\n' + MEGABYTE })
-  await $.classic.Notification({ hook_event_name: 'Notification', ...BASE, message: 'x'.repeat(5000) + '?' })
+  await $.classic.UserPromptSubmit({ ...BASE, prompt: 'refactor the calendar card\n' + MEGABYTE })
+  await $.classic.Stop({ ...BASE, last_assistant_message: '## Done\n' + MEGABYTE, stop_hook_active: false })
+  await $.classic.Notification({ ...BASE, message: 'x'.repeat(5000) + '?', notification_type: 'idle_prompt' })
   await $.tool.call({ tool: 'Bash', tool_use_id: 't1', command: 'echo ' + MEGABYTE })
   await $.tool.call({ tool: 'Read', tool_use_id: 't2', file_path: '/' + 'd'.repeat(5000) + '/App.swift' })
 
@@ -222,7 +184,7 @@ test('a cut never goes through a character', async ($, on) => {
   on('classic.UserPromptSubmit', () => ({}))
   on('tool.call', () => ({ result: 'ok' }))
   await start($)
-  await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', ...BASE, prompt: 'a'.repeat(1999) + '😀 and more' })
+  await $.classic.UserPromptSubmit({ ...BASE, prompt: 'a'.repeat(1999) + '😀 and more' })
   await $.tool.call({ tool: 'Read', tool_use_id: 't1', file_path: '/tmp/😀' + 'a'.repeat(1999) })
 
   expect(sent(calls, 'UserPromptSubmit')[0].prompt).toBe('a'.repeat(1999))
@@ -232,11 +194,12 @@ test('a cut never goes through a character', async ($, on) => {
 /// Luna reads each of these as a string; anything else it would ignore.
 test('a field in a shape Luna would not read is left out, and nothing breaks', async ($, on) => {
   const { calls } = stubLuna($, on)
-  on('classic.UserPromptSubmit', ($: any, e: any) => ({ prompt: e.prompt }))
+  on('classic.UserPromptSubmit', ($, e) => beneath({ prompt: e.prompt }))
   on('tool.call', () => ({ result: 'ok' }))
   await start($)
-  const out = await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', ...BASE, prompt: ['not', 'text'] })
-  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 't1', questions: 'not a list' })
+  // The wrong shapes are the test: the kit's types refuse them, so each is cast.
+  const out = await $.classic.UserPromptSubmit({ ...BASE, prompt: ['not', 'text'] as never })
+  await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 't1', questions: 'not a list' as never })
   await $.tool.call({ tool: 'mcp__files__stat', tool_use_id: 't2', path: { not: 'a string' }, command: 7 })
 
   expect(out).toEqual({ prompt: ['not', 'text'] })
@@ -251,15 +214,15 @@ test('a permission request reaches Luna whole', async ($, on) => {
   on('classic.PermissionRequest', () => ({}))
   await start($)
   const request = {
-    hook_event_name: 'PermissionRequest', ...BASE, tool_name: 'Write',
+    ...BASE, tool_name: 'Write',
     tool_input: { file_path: '/work/demo/App.swift', content: 'x'.repeat(5000), description: 'Write the app' },
-    permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Write' }], behavior: 'allow', destination: 'localSettings' }],
+    permission_suggestions: [{ type: 'addRules' as const, rules: [{ toolName: 'Write' }], behavior: 'allow' as const, destination: 'localSettings' as const }],
   }
   await $.classic.PermissionRequest(request)
 
   const body = calls.find(c => c.url === 'http://luna/v1/permission')!.body
   const { luna_request, ...rest } = body
-  expect(rest).toEqual({ ...request, ...TERMINAL })
+  expect(rest).toEqual({ hook_event_name: 'PermissionRequest', ...request, ...TERMINAL })
   expect(typeof luna_request).toBe('string')
 })
 
@@ -267,7 +230,7 @@ test('a permission request reaches Luna whole', async ($, on) => {
 /// does not end this hook: the call running is how the mod learns. It tells
 /// Luna to let the card go, and gives the request back to Claude Code.
 test('a request answered in the terminal lets go of the notch', async ($, on) => {
-  let hold = (_: any) => {}
+  let hold = (_: Fetched) => {}
   const { calls } = stubLuna($, on, c => c.url.endsWith('/v1/permission')
     ? { held: new Promise(resolve => { hold = resolve }) }
     : { text: '{}' })
@@ -275,19 +238,19 @@ test('a request answered in the terminal lets go of the notch', async ($, on) =>
   on('classic.PostToolUse', () => ({}))
   await start($)
   const input = { command: 'npm test' }
-  const pending = $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', ...BASE, tool_name: 'Bash', tool_input: input })
+  const pending = $.classic.PermissionRequest({ ...BASE, tool_name: 'Bash', tool_input: input })
   // Another call of the same thread runs first: the request still waits.
-  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'a' })
+  await $.classic.PostToolUse({ ...BASE, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'a', tool_response: {} })
   expect(calls.some(c => c.url.endsWith('/v1/permission/cancel'))).toBe(false)
   // A subagent's identical call is not this one.
-  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, agent_id: 'sub-1', tool_name: 'Bash', tool_input: input, tool_use_id: 'b' })
+  await $.classic.PostToolUse({ ...BASE, agent_id: 'sub-1', tool_name: 'Bash', tool_input: input, tool_use_id: 'b', tool_response: {} })
   expect(calls.some(c => c.url.endsWith('/v1/permission/cancel'))).toBe(false)
 
-  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, tool_name: 'Bash', tool_input: input, tool_use_id: 'c' })
+  await $.classic.PostToolUse({ ...BASE, tool_name: 'Bash', tool_input: input, tool_use_id: 'c', tool_response: {} })
   expect(await pending).toEqual({ decision: { behavior: 'deny', message: 'reached the terminal' } })
   const asked = calls.find(c => c.url === 'http://luna/v1/permission')!.body.luna_request
   expect(calls.find(c => c.url === 'http://luna/v1/permission/cancel')!.body).toMatchObject({ luna_request: asked })
-  hold({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ decision: { behavior: 'allow' } }) } })
+  hold(answered(JSON.stringify({ decision: { behavior: 'allow' } })))
 })
 
 /// A No, or a feedback, in the terminal: the call fails or is refused instead.
@@ -296,8 +259,8 @@ test('a request refused in the terminal lets go of the notch too', async ($, on)
   on('classic.PermissionRequest', () => ({}))
   on('classic.PostToolUseFailure', () => ({}))
   await start($)
-  const pending = $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', ...BASE, tool_name: 'Edit', tool_input: { file_path: '/a' } })
-  await $.classic.PostToolUseFailure({ hook_event_name: 'PostToolUseFailure', ...BASE, tool_name: 'Edit', tool_input: { file_path: '/a' }, tool_use_id: 'x', error: 'denied' })
+  const pending = $.classic.PermissionRequest({ ...BASE, tool_name: 'Edit', tool_input: { file_path: '/a' } })
+  await $.classic.PostToolUseFailure({ ...BASE, tool_name: 'Edit', tool_input: { file_path: '/a' }, tool_use_id: 'x', error: 'denied' })
   expect(await pending).toEqual({})
   expect(calls.some(c => c.url === 'http://luna/v1/permission/cancel')).toBe(true)
 })
@@ -308,12 +271,12 @@ const QUESTIONS = [{ question: 'Which layout?', header: 'Layout', options: [{ la
 
 test('a question answered in the terminal lets go of the notch', async ($, on) => {
   const { calls } = stubLuna($, on, c => c.url.endsWith('/v1/permission') ? { held: new Promise(() => {}) } : { text: '{}' })
-  on('classic.PermissionRequest', () => ({ reached: 'the terminal' }))
+  on('classic.PermissionRequest', () => beneath({ reached: 'the terminal' }))
   on('classic.PostToolUse', () => ({}))
   await start($)
-  const pending = $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', ...BASE, tool_name: 'AskUserQuestion', tool_input: { questions: QUESTIONS } })
-  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, tool_name: 'AskUserQuestion', tool_use_id: 'q',
-                                tool_input: { questions: QUESTIONS, answers: { 'Which layout?': 'A' }, annotations: {} } })
+  const pending = $.classic.PermissionRequest({ ...BASE, tool_name: 'AskUserQuestion', tool_input: { questions: QUESTIONS } })
+  await $.classic.PostToolUse({ ...BASE, tool_name: 'AskUserQuestion', tool_use_id: 'q',
+                                tool_input: { questions: QUESTIONS, answers: { 'Which layout?': 'A' }, annotations: {} }, tool_response: {} })
   expect(await pending).toEqual({ reached: 'the terminal' })
   const asked = calls.find(c => c.url === 'http://luna/v1/permission')!.body.luna_request
   expect(calls.find(c => c.url === 'http://luna/v1/permission/cancel')!.body).toMatchObject({ luna_request: asked })
@@ -324,10 +287,10 @@ test('another question answered in the terminal leaves the notch its own', async
   on('classic.PermissionRequest', () => ({}))
   on('classic.PostToolUse', () => ({}))
   await start($)
-  $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', ...BASE, tool_name: 'AskUserQuestion', tool_input: { questions: QUESTIONS } })
+  $.classic.PermissionRequest({ ...BASE, tool_name: 'AskUserQuestion', tool_input: { questions: QUESTIONS } })
   const other = [{ ...QUESTIONS[0], question: 'Which colour?' }]
-  await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, tool_name: 'AskUserQuestion', tool_use_id: 'q',
-                                tool_input: { questions: other, answers: { 'Which colour?': 'A' }, annotations: {} } })
+  await $.classic.PostToolUse({ ...BASE, tool_name: 'AskUserQuestion', tool_use_id: 'q',
+                                tool_input: { questions: other, answers: { 'Which colour?': 'A' }, annotations: {} }, tool_response: {} })
   expect(calls.some(c => c.url.endsWith('/v1/permission/cancel'))).toBe(false)
 })
 
@@ -336,18 +299,19 @@ test('a stop says how much background work is still running', async ($, on) => {
   const { calls } = stubLuna($, on)
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE, stop_hook_active: false,
-                         background_tasks: [{ id: 'a' }, { id: 'b' }], session_crons: [] })
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE, stop_hook_active: false, background_tasks: [] })
+  await $.classic.Stop({ ...BASE, stop_hook_active: false,
+                         background_tasks: [{ id: 'a', type: 'local_agent', status: 'running', description: 'Explore' },
+                                            { id: 'b', type: 'local_bash', status: 'running', description: 'npm run dev' }], session_crons: [] })
+  await $.classic.Stop({ ...BASE, stop_hook_active: false, background_tasks: [] })
   expect(sent(calls, 'Stop').map(b => b.background_tasks)).toEqual([2, undefined])
 })
 
 test('a tool event passes through untouched when Luna is gone', async ($, on) => {
   stubLuna($, on, () => ({ deny: 'connect ENOENT' }))
-  on('classic.PostToolUse', () => ({ reached: 'the terminal' }))
+  on('classic.PostToolUse', () => beneath({ reached: 'the terminal' }))
   on('tool.call', () => ({ result: 'ok' }))
   await start($)
-  const out = await $.classic.PostToolUse({ hook_event_name: 'PostToolUse', ...BASE, tool_name: 'Bash', tool_response: { stdout: MEGABYTE } })
+  const out = await $.classic.PostToolUse({ ...BASE, tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 't0', tool_response: { stdout: MEGABYTE } })
   expect(out).toEqual({ reached: 'the terminal' })
   expect((await $.tool.call({ tool: 'Bash', tool_use_id: 't1', command: 'ls' })).result).toBe('ok')
 })
@@ -356,7 +320,7 @@ test('streaming noise is not forwarded', async ($, on) => {
   const { calls } = stubLuna($, on)
   on('classic.MessageDisplay', () => ({}))
   await start($)
-  await $.classic.MessageDisplay({ hook_event_name: 'MessageDisplay', session_id: 'sess-1', delta: 'hi' })
+  await $.classic.MessageDisplay({ session_id: 'sess-1', turn_id: 't1', message_id: 'm1', index: 0, final: false, delta: 'hi' })
   expect(events(calls).some(b => b.hook_event_name === 'MessageDisplay')).toBe(false)
 })
 
@@ -366,7 +330,7 @@ test('a click in the notch answers the permission request', async ($, on) => {
     : { text: '{}' })
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
   await start($)
-  const out = await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
+  const out = await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   expect(out).toEqual({ decision: { behavior: 'allow' } })
 })
 
@@ -379,7 +343,7 @@ test('an always-allow or an answer goes back to Claude Code whole', async ($, on
   stubLuna($, on, c => ({ text: c.url.endsWith('/v1/permission') ? JSON.stringify({ decision }) : '{}' }))
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
   await start($)
-  const out = await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
+  const out = await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   expect(out).toEqual({ decision })
 })
 
@@ -389,7 +353,7 @@ test('an error from Luna leaves the request to the terminal', async ($, on) => {
     : { text: '{}' })
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
   await start($)
-  const out = await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
+  const out = await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   expect(out).toEqual({ decision: { behavior: 'deny', message: 'reached the terminal' } })
 })
 
@@ -397,46 +361,36 @@ test('no decision from Luna leaves the request to the terminal', async ($, on) =
   stubLuna($, on)
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
   await start($)
-  const out = await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
+  const out = await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   expect(out).toEqual({ decision: { behavior: 'deny', message: 'reached the terminal' } })
 })
 
 test('Luna not running never blocks Claude Code', async ($, on) => {
   stubLuna($, on, () => ({ deny: 'connect ENOENT' }))
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
-  on('classic.Stop', () => ({ stopped: true }))
+  on('classic.Stop', () => beneath({ stopped: true }))
   await start($)
-  const out = await $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
+  const out = await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
   expect(out).toEqual({ decision: { behavior: 'deny', message: 'reached the terminal' } })
-  expect(await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1' })).toEqual({ stopped: true })
+  expect(await $.classic.Stop({ session_id: 'sess-1', stop_hook_active: false })).toEqual({ stopped: true })
 })
 
 test('a prompt sent from the notch is submitted as the user', async ($, on) => {
   const { clock } = stubLuna($, on, lunaAsking({ kind: 'submit', text: 'run the tests' }))
-  const submitted: any[] = []
-  on('prompt.submit', ($: any, e: any) => { submitted.push(e); return { text: e.text } })
+  const submitted: PromptSubmitInput[] = []
+  on('prompt.submit', ($, e) => { submitted.push(e); return { text: e.text } })
   await start($)
   await clock.advance(1000)
   expect(submitted.length).toBe(1)
   expect(submitted[0]).toMatchObject({ text: 'run the tests' })
-  expect(submitted[0].origin).toMatchObject({ kind: 'plugin', asUser: true })
+  expect(submitted[0]?.origin).toMatchObject({ kind: 'plugin', asUser: true })
 })
-
-/// One command from the notch, served on the first poll.
-function lunaAsking(command: object) {
-  let served = false
-  return (c: Call) => {
-    if (!c.url.endsWith('/commands') || served) return { text: c.method === 'GET' ? '[]' : '{}' }
-    served = true
-    return { text: JSON.stringify([{ id: '1', ...command }]) }
-  }
-}
 
 test('Stop in the notch stops the turn that is running', async ($, on) => {
   const { clock } = stubLuna($, on, lunaAsking({ kind: 'abort' }))
-  const stopped: any[] = []
-  on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
-  on('turn.abort', ($: any, e: any) => { stopped.push(e.turnId); return { value: undefined } })
+  const stopped: string[] = []
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.abort', ($, e) => { stopped.push(e.turnId); return { value: undefined } })
   await start($)
   await $.turn.start({ text: 'run the tests', turnId: 't7' })
   await clock.advance(1000)
@@ -445,13 +399,13 @@ test('Stop in the notch stops the turn that is running', async ($, on) => {
 
 test('Stop after the turn ended stops nothing', async ($, on) => {
   const { clock } = stubLuna($, on, lunaAsking({ kind: 'abort' }))
-  const stopped: any[] = []
-  on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+  const stopped: string[] = []
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('turn.abort', ($: any, e: any) => { stopped.push(e.turnId); return { value: undefined } })
+  on('turn.abort', ($, e) => { stopped.push(e.turnId); return { value: undefined } })
   await start($)
   await $.turn.start({ text: 'run the tests', turnId: 't7' })
-  await $.turn.complete({ turnId: 't7', answer: 'done', durationMs: 10, isAborted: false })
+  await $.turn.complete({ turnId: 't7', answer: 'done', durationMs: 10, isAborted: false, reason: 'answer' })
   await clock.advance(1000)
   expect(stopped).toEqual([])
 })
@@ -459,7 +413,7 @@ test('Stop after the turn ended stops nothing', async ($, on) => {
 test('a draft from the notch goes into the prompt box', async ($, on) => {
   const { clock } = stubLuna($, on, lunaAsking({ kind: 'fill', text: 'draft' }))
   const filled: string[] = []
-  on('prompt.fill', ($: any, e: any) => { filled.push(e.text); return { isFilled: true } })
+  on('prompt.fill', ($, e) => { filled.push(e.text); return { isFilled: true } })
   await start($)
   await clock.advance(1000)
   expect(filled).toEqual(['draft'])
@@ -496,23 +450,21 @@ test('after /clear the poll follows the new session', async ($, on) => {
   const { calls, clock } = stubLuna($, on, c => ({ text: c.method === 'GET' ? '[]' : '{}' }))
   on('classic.SessionStart', () => ({}))
   await start($)
-  await $.classic.SessionStart({ hook_event_name: 'SessionStart', session_id: 'sess-2', source: 'clear', cwd: '/work/demo' })
+  await $.classic.SessionStart({ session_id: 'sess-2', source: 'clear', cwd: '/work/demo' })
   await clock.advance(1000)
   expect(events(calls).some(b => b.hook_event_name === 'SessionStart' && b.session_id === 'sess-2')).toBe(true)
   expect(calls.some(c => c.url === 'http://luna/v1/sessions/sess-2/commands')).toBe(true)
 })
 
-const APP_STORE_SOCKET = HOME + '/Library/Containers/dev.higoralves.LunaAppStore/Data/luna.sock'
-
 test('the App Store build is found when the direct one is not running', async ($, on) => {
   const { calls } = stubLuna($, on, undefined, { sockets: [APP_STORE_SOCKET] })
   await start($)
-  expect(calls[0].socketPath).toBe(APP_STORE_SOCKET)
+  expect(calls[0]?.socketPath).toBe(APP_STORE_SOCKET)
 })
 
 test("Claude Code's own measure of the session reaches Luna", async ($, on) => {
   const { calls } = stubLuna($, on)
-  on('session.measure', ($: any, e: any) => ({ changed: e.changed }))
+  on('session.measure', ($, e) => ({ changed: e.changed }))
   await start($)
   await $.session.measure({
     context: { tokens: 52708, window: 1000000, percent: 5 },
@@ -531,8 +483,8 @@ test('a finished turn reports its model and duration', async ($, on) => {
   const { calls } = stubLuna($, on)
   on('turn.complete', () => ({ text: '' }))
   await start($)
-  await $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 5279, isAborted: false,
-    usage: { model: 'claude-opus-5-5', input_tokens: 4, output_tokens: 233 } })
+  await $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 5279, isAborted: false, reason: 'answer',
+    usage: { model: 'claude-opus-5-5', input_tokens: 4, output_tokens: 233, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
   expect(events(calls).find(b => b.hook_event_name === 'LunaTurn')).toEqual({
     hook_event_name: 'LunaTurn', session_id: 'sess-1', cwd: '/work/demo',
     durationMs: 5279, usage: { model: 'claude-opus-5-5' }, ...TERMINAL,
@@ -563,7 +515,7 @@ test('/luna focus starts a focus session in Luna, even mid-turn', async ($, on) 
   await start($)
   expect(registered.commands[0]).toMatchObject({ name: 'luna', immediate: true })
 
-  const out = await $.command.run({ command: 'luna', args: 'focus' })
+  const out = await $.command.run(typed('focus'))
   expect(events(calls).find(b => b.hook_event_name === 'LunaAction')).toMatchObject({ session_id: 'sess-1', action: 'focus' })
   expect(out.text).toMatch(/[Ff]ocus/)
 })
@@ -571,21 +523,21 @@ test('/luna focus starts a focus session in Luna, even mid-turn', async ($, on) 
 test('/luna stop and /luna show reach Luna too', async ($, on) => {
   const { calls } = stubLuna($, on)
   await start($)
-  expect((await $.command.run({ command: 'luna', args: 'stop' })).text).toMatch(/[Ss]topped/)
-  expect((await $.command.run({ command: 'luna', args: 'show' })).text).toMatch(/notch/)
+  expect((await $.command.run(typed('stop'))).text).toMatch(/[Ss]topped/)
+  expect((await $.command.run(typed('show'))).text).toMatch(/notch/)
   expect(sent(calls, 'LunaAction').map(b => b.action)).toEqual(['stop', 'show'])
 })
 
 test('/luna says so when Luna is not there', async ($, on) => {
   stubLuna($, on, () => ({ deny: 'connect ENOENT' }))
   await start($)
-  expect((await $.command.run({ command: 'luna', args: 'focus' })).text).toMatch(/not running/)
+  expect((await $.command.run(typed('focus'))).text).toMatch(/not running/)
 })
 
 test('/luna without a known action explains itself and sends nothing', async ($, on) => {
   const { calls } = stubLuna($, on)
   await start($)
-  const out = await $.command.run({ command: 'luna', args: 'dance' })
+  const out = await $.command.run(typed('dance'))
   expect(events(calls).some(b => b.hook_event_name === 'LunaAction')).toBe(false)
   expect(out.text).toMatch(/focus/)
 })
@@ -604,7 +556,7 @@ test('a Luna started after the session is found on the next retry', async ($, on
 /// socket files stay where they are: a Luna that quits leaves its own behind.
 function liveLuna(socket: string | null) {
   const at = { socket }
-  const heard: any[] = []
+  const heard: Json[] = []
   const luna = (c: Call) => {
     if (c.socketPath !== at.socket) return { deny: 'connect ECONNREFUSED' }
     if (c.body) heard.push(c.body)
@@ -635,7 +587,7 @@ test('the hello tells a restarted Luna what it forgot of the session', async ($,
   const { clock } = stubLuna($, on, luna)
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE })
+  await $.classic.Stop({ ...BASE, stop_hook_active: false })
   at.socket = null
   await clock.advance(11_000)
   at.socket = SOCKET
@@ -649,8 +601,8 @@ test('after /clear the hello speaks for the new session only', async ($, on) => 
   on('classic.Stop', () => ({}))
   on('classic.SessionStart', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', ...BASE })
-  await $.classic.SessionStart({ hook_event_name: 'SessionStart', session_id: 'sess-2', source: 'clear', cwd: '/work/demo' })
+  await $.classic.Stop({ ...BASE, stop_hook_active: false })
+  await $.classic.SessionStart({ session_id: 'sess-2', source: 'clear', cwd: '/work/demo' })
   at.socket = null
   await clock.advance(11_000)
   at.socket = SOCKET
@@ -685,7 +637,7 @@ test('one failed poll does not silence a session whose Luna is there', async ($,
   on('classic.Stop', () => ({}))
   await start($)
   await clock.advance(1_000)
-  await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/demo' })
+  await $.classic.Stop({ session_id: 'sess-1', cwd: '/work/demo', stop_hook_active: false })
   expect(heard.some(b => b.hook_event_name === 'Stop')).toBe(true)
 })
 
@@ -711,7 +663,7 @@ test('a socket file left by a Luna that quit does not hide the other build', asy
 
 /// A Luna that takes the connection and never answers `path`: stopped in a
 /// debugger, or wedged. Everything else it answers at once.
-function wedgedLuna($: any, on: any, path: string) {
+function wedgedLuna($: Engine, on: On, path: string) {
   const clock = mock.clock(on)
   mock.env(on, { HOME })
   on('session.start', () => ({ cwd: '/work/demo' }))
@@ -720,23 +672,25 @@ function wedgedLuna($: any, on: any, path: string) {
   on('fs.exists', () => ({ value: true }))
   on('tool.register', () => ({ value: { tool: 'mcp__luna__notify' } }))
   on('command.register', () => ({ value: { command: 'luna' } }))
-  on('http.fetch', async ($: any, e: any) => {
+  on('http.fetch', async ($, e) => {
     if (e.url.endsWith(path)) await clock.sleep(10 * 60_000)
     return { value: { status: 200, ok: true, headers: {}, text: e.url.endsWith('/commands') ? '[]' : '{}' } }
   })
   return clock
 }
 
-/// luna-hook had two backstops (118 s socket, 120 s hook timeout); the mod's
-/// fetch has none, so a wedged Luna would hold the session forever.
-test('a permission Luna never answers falls through to the terminal', async ($, on) => {
+/// luna-hook had two backstops (118 s socket, 120 s hook timeout). The mod's
+/// backstop is its own clock, at 118 s: its fetch may take five seconds more.
+/// The poll runs through 119 seconds of the mocked clock, about 1,200 polls:
+/// on a busy Mac that takes longer than the kit's five seconds.
+test('a permission Luna never answers falls through to the terminal', { timeoutMs: 30_000 }, async ($, on) => {
   const clock = wedgedLuna($, on, '/v1/permission')
   on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'reached the terminal' } }))
   await start($)
 
-  let out: any
-  const pending = $.classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 'sess-1', tool_name: 'Bash' })
-    .then((r: any) => { out = r })
+  let out: unknown
+  const pending = $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
+    .then((r) => { out = r })
   await clock.advance(117_000)
   expect(out).toBeUndefined()
   await clock.advance(2_000)
@@ -753,8 +707,8 @@ test('notify gives up on a Luna that never answers', async ($, on) => {
   await clock.advance(1_000)
   await starting
 
-  let out: any
-  $.tool.call({ tool: 'mcp__luna__notify', tool_use_id: 't9', message: 'Hello' }).then((r: any) => { out = r })
+  let out: { result?: unknown } | undefined
+  $.tool.call({ tool: 'mcp__luna__notify', tool_use_id: 't9', message: 'Hello' }).then((r) => { out = r })
   await clock.advance(2_000)
   expect(out).toBeUndefined()
   await clock.advance(2_000)
@@ -768,8 +722,8 @@ test('/luna gives up on a Luna that never answers', async ($, on) => {
   await clock.advance(1_000)
   await starting
 
-  let out: any
-  $.command.run({ command: 'luna', args: 'focus' }).then((r: any) => { out = r })
+  let out: { text?: string } | undefined
+  $.command.run(typed('focus')).then((r) => { out = r })
   await clock.advance(4_000)
   expect(out?.text).toMatch(/not running/)
 })
@@ -792,7 +746,7 @@ test('a compaction from the notch does not pause the poll', async ($, on) => {
     served = true
     return { text: JSON.stringify([{ id: '1', kind: 'compact' }]) }
   })
-  on('session.compact', async () => { await clock.sleep(5 * 60_000); return {} })
+  on('session.compact', async () => { await clock.sleep(5 * 60_000); return { skip: 'a test compacts nothing' } })
   await start($)
   await clock.advance(1_000)
   expect(calls.filter(c => c.url.endsWith('/commands')).length).toBeGreaterThan(1)
@@ -821,7 +775,7 @@ test("a comment goes to the ticket's route with the run's token", async ($, on) 
   const call = calls.find(c => c.url.includes('/v1/tasks/'))!
   expect(call.url).toBe('http://luna/v1/tasks/' + TICKET.LUNA_TASK + '/comment')
   expect(call.method).toBe('POST')
-  expect(call.headers['x-luna-token']).toBe('tok-1')
+  expect(call.headers?.['x-luna-token']).toBe('tok-1')
   expect(call.body).toEqual({ body: 'Tests are green; next is QA.' })
   expect(out.result).toBe('Posted on the ticket.')
 })
@@ -868,8 +822,8 @@ const TOOLS = {
   ],
 }
 
-function lunaWithTools(tool: (call: Call) => any = () => ({ text: '{"text":"LUNA-14"}' })) {
-  return (call: Call) => {
+function lunaWithTools(tool: (call: Call) => Answer = () => ({ text: '{"text":"LUNA-14"}' })) {
+  return (call: Call): Answer => {
     if (call.url.startsWith('http://luna/v1/tools/')) return tool(call)
     const greets = ['SessionStart', 'LunaHello'].includes(call.body?.hook_event_name)
     return { text: greets ? JSON.stringify({ tools: { ...TOOLS, capability: 'cap-' + call.body.session_id } }) : '{}' }
@@ -898,7 +852,7 @@ test('the capability goes to /v1/tools alone', async ($, on) => {
   const { calls } = stubLuna($, on, lunaWithTools())
   on('classic.Stop', () => ({}))
   await start($)
-  await $.classic.Stop({ hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/demo' })
+  await $.classic.Stop({ session_id: 'sess-1', cwd: '/work/demo', stop_hook_active: false })
   expect(events(calls).every(b => !JSON.stringify(b).includes('cap-'))).toBe(true)
   expect(calls.filter(c => c.url === 'http://luna/v1/event').every(c => !c.headers?.['x-luna-capability'])).toBe(true)
 })
@@ -919,12 +873,12 @@ test('Luna refusing, gone or silent never breaks the call', async ($, on) => {
 })
 
 test('a proposal waits for the user longer than a read', async ($, on) => {
-  let answer: (v: any) => void = () => {}
+  let answer: (v: Fetched) => void = () => {}
   const { clock } = stubLuna($, on, lunaWithTools(() => ({ held: new Promise(resolve => { answer = resolve }) })))
   await start($)
   const waiting = $.tool.call({ tool: 'mcp__luna__ticket_propose', tool_use_id: 't1', tickets: [] })
   await clock.advance(290_000)
-  answer({ value: { status: 200, ok: true, headers: {}, text: '{"text":"Done: LUNA-61."}' } })
+  answer(answered('{"text":"Done: LUNA-61."}'))
   expect((await waiting).result).toBe('Done: LUNA-61.')
 })
 
@@ -940,8 +894,48 @@ test('another session has its own capability', async ($, on) => {
   const { calls } = stubLuna($, on, lunaWithTools())
   on('classic.SessionStart', () => ({}))
   await start($)
-  await $.classic.SessionStart({ hook_event_name: 'SessionStart', session_id: 'sess-2', cwd: '/work/demo' })
+  await $.classic.SessionStart({ session_id: 'sess-2', source: 'clear', cwd: '/work/demo' })
   await $.tool.call({ tool: 'mcp__luna__ticket_list', tool_use_id: 't1' })
   const call = calls.find(c => c.url === 'http://luna/v1/tools/ticket_list')!
   expect(call.headers).toMatchObject({ 'x-luna-session': 'sess-2', 'x-luna-capability': 'cap-sess-2' })
+})
+
+// MARK: - How long a fetch may take
+
+/// Claude Code ends a fetch at 30 seconds unless the call says how long it may
+/// take. At 30 seconds a held request would reject and go to the terminal,
+/// and its card in Luna would keep a button that does nothing. So each call
+/// that waits longer says so: the mod's own wait, and five seconds more.
+test('a held permission request may take the 118 seconds the mod waits for it, and five more', async ($, on) => {
+  const { calls } = stubLuna($, on)
+  on('classic.PermissionRequest', () => ({}))
+  await start($)
+  await $.classic.PermissionRequest({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } })
+  expect(calls.find(c => c.url === 'http://luna/v1/permission')?.timeoutMs).toBe(123_000)
+})
+
+test('a proposal may take 315 seconds and a read 35: the wait of each, and five more', async ($, on) => {
+  const { calls } = stubLuna($, on, lunaWithTools())
+  await start($)
+  await $.tool.call({ tool: 'mcp__luna__ticket_propose', tool_use_id: 't1', tickets: [] })
+  await $.tool.call({ tool: 'mcp__luna__ticket_list', tool_use_id: 't2' })
+  expect(calls.find(c => c.url === 'http://luna/v1/tools/ticket_propose')?.timeoutMs).toBe(315_000)
+  expect(calls.find(c => c.url === 'http://luna/v1/tools/ticket_list')?.timeoutMs).toBe(35_000)
+})
+
+/// The poll waits a second inside Luna, and Luna answers the rest at once:
+/// Claude Code's 30 seconds are enough for each.
+test('a call that Luna answers at once asks for no more time', async ($, on) => {
+  const { calls, clock } = stubLuna($, on, c => ({ text: c.method === 'GET' ? '[]' : '{}' }), { env: TICKET })
+  on('classic.Stop', () => ({}))
+  await start($)
+  await clock.advance(300)
+  await $.classic.Stop({ session_id: 'sess-1', stop_hook_active: false })
+  await $.tool.call({ tool: 'mcp__luna__notify', tool_use_id: 't1', message: 'Hello' })
+  await $.tool.call({ tool: 'mcp__luna__task_comment', tool_use_id: 't2', body: 'hi' })
+  await $.command.run(typed('focus'))
+
+  const paths = new Set(calls.map(c => c.url.replace(/^http:\/\/luna/, '').replace(/sess-1|b1e7[^/]+/, '…')))
+  expect([...paths].sort()).toEqual(['/v1/event', '/v1/sessions/…/commands', '/v1/tasks/…/comment'])
+  expect(calls.filter(c => c.timeoutMs !== undefined)).toEqual([])
 })

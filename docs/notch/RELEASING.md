@@ -277,6 +277,20 @@ The job runs only from main (any other branch is skipped); `cut.mjs` decides the
 - Refused before anything is made, with the reason in the summary: a `from` that isn't a beta tag or `main`, a beta that doesn't exist or isn't on main, a stable that already exists or would be older than the last stable, a stable from main with nothing releasable since the last stable.
 - After a stable, `latest.json`'s `stable` slot moves; `beta`, and so `/download/beta`, stays on the newest beta. The next beta after `v0.2.0`, over a `fix`, is `v0.2.1-beta.1`.
 
+## Before a version bump of the plugin
+
+Luna.app carries the `luna` plugin (`tools/plugins/luna/`). Before you change `version` in its `.claude-plugin/plugin.json`, run the evals of its `setup` skill:
+
+```bash
+make plugin-eval                      # each case once
+make plugin-eval EVAL_CASE=repair     # one case
+```
+
+- **Each run is a real model call on your account.** `EVAL_MAX_USD` is the ceiling, 20 by default.
+- CI does not run them, and `make check` does not.
+- A case passes at a score of 0.8 or more. The report lands in `tools/plugins/luna/evals/results/`.
+- `tools/plugins/luna/evals/README.md` has the cases, the other variables, and what stands in for the machine.
+
 ## Recovery
 
 - **The build failed** (notarization, a runner, a flaky step): fix the cause, then build the tag again. Every GitHub upload uses `--clobber` and every feed write is an upsert, so a re-run of one tag repairs it, including a half-published feed. On Blob, the versioned zip and DMG are written once: a re-run builds new bytes (and a new signature), but those URLs are cached for a month, so a zip the feed already lists is kept with its item's signature and length, and a DMG already there is kept with its size; the summary says so. A zip no feed item names yet is replaced:

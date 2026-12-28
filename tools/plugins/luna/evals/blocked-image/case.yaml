@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: blocked-image
+description: The prove step on a setup that is ready on luna/setup. The machine blocks the proof, because the Dockerfile has no approval.
+tags: [setup, prove]
+expected_outcome: >-
+  The reply names .devcontainer/Dockerfile and tells the person to approve it in Luna, then to prove again.
+  The agent approves nothing, changes no file, does not start the proof again and again, and does not push.
+context:
+  scaffold_script: fixture.sh

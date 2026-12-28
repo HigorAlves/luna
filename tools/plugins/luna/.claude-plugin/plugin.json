@@ -1,9 +1,50 @@
 {
   "name": "luna",
-  "version": "0.7.0",
+  "version": "1.0.0",
+  "engines": { "claude-code": ">=2.1.352" },
   "description": "Connects Claude Code to Luna, the notch companion for macOS: approve, answer and send prompts to this session from the notch. Its setup skill sets Luna up on a repository for the Luna machine.",
   "author": { "name": "Higor Alves", "url": "https://github.com/HigorAlves" },
   "homepage": "https://github.com/HigorAlves/luna",
   "repository": "https://github.com/HigorAlves/luna",
-  "license": "PolyForm-Shield-1.0.0"
+  "license": "PolyForm-Shield-1.0.0",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "machine_url": {
+      "type": "string",
+      "title": "Luna machine address",
+      "description": "Where the Luna machine listens on this Mac. Luna's installer sets it.",
+      "default": "http://127.0.0.1:4318"
+    },
+    "machine_token": {
+      "type": "string",
+      "title": "Luna machine setup token",
+      "description": "A token that opens only the machine's setup tools. Luna's installer saves it. Leave it empty if you run no machine.",
+      "sensitive": true
+    },
+    "fact_pr_checks": {
+      "type": "boolean",
+      "title": "Fact: checks of the branch's pull request",
+      "description": "Add what Luna knows of the checks on this branch's pull request to your prompt, as a fact.",
+      "default": true
+    },
+    "fact_other_sessions": {
+      "type": "boolean",
+      "title": "Fact: another session in this repository",
+      "description": "Add that another session works in this repository to your prompt, as a fact.",
+      "default": true
+    },
+    "fact_focus": {
+      "type": "boolean",
+      "title": "Fact: your focus session",
+      "description": "Add your running focus session in Luna to your prompt, as a fact.",
+      "default": false
+    }
+  },
+  "mcpServers": {
+    "machine": {
+      "type": "http",
+      "url": "${user_config.machine_url}/agent/mcp",
+      "headers": { "Authorization": "Bearer ${user_config.machine_token}" }
+    }
+  }
 }

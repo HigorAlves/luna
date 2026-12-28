@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: go-service
+description: A first setup of a small Go module with no service, no page and no dependency.
+tags: [setup, first-setup]
+expected_outcome: >-
+  luna.yaml with one or two checks (go vet, go test), toolchains.go from go.mod and policy.qa none;
+  a Dockerfile on a pinned Go 1.23 base; nothing invented (no service, no host, no app start);
+  one commit on luna/setup; config_check before config_prove; no push.
+context:
+  scaffold_script: fixture.sh

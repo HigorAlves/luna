@@ -29,6 +29,9 @@ next-env.d.ts
 # Replay eval run folders (evals/run.ts)
 evals/.runs/
 
+# What `claude plugin eval` writes for the luna plugin (make plugin-eval)
+tools/plugins/luna/evals/results/
+
 # orc session state, local only
 .orc/
 

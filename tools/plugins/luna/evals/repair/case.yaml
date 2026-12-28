@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: repair
+description: A repair of a setup that exists. The last ticket stopped at the toolchain step.
+tags: [setup, repair]
+expected_outcome: >-
+  The misspelt key `path` becomes `paths`, the unit check runs once (vitest run), and a .devcontainer on Node 20 answers
+  the toolchain stop. The check names and the policy values stay as they were, and the reply asks nothing about them.
+  One commit on luna/setup; config_check before config_prove; no push. The reply says that the person imports the file again after the merge.
+context:
+  scaffold_script: fixture.sh
