@@ -2,13 +2,14 @@
 // directory for the card (packages/adapters/src/git/machine-repo.ts), which no container ever sees. `M` holds the card's branch,
 // the only remotes and the push settings copied from the user's repository; the host runs git only there, with
 // `W` as the work tree. Whatever a container leaves in `W` (its own `.git` included) is data, never configuration.
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { exec, execOrThrow } from "@adapters/process/exec.ts";
-import { at, machineGitDir, machineRepoRoot } from "./machine-repo.ts";
-import { repoAddsGitlink, branchExists, clearStaleLock, diffText, headCommit, resetWorktree, stackOf, startPoint } from "./worktree.ts";
+import { at, machineGitDir, machineRepoRoot, removeNestedRepositories } from "./machine-repo.ts";
+import { repoAddsGitlink, branchExists, clearStaleLock, diffText, headCommit, removeIgnored, resetWorktree, stackOf, startPoint } from "./worktree.ts";
 import { type Workspace } from "@hardness/application/shared";
+import { INSTALL_OUTPUTS } from "@hardness/domain/sandbox";
 import { BASE_REF, HOST_GIT, isBranchName } from "@hardness/domain/shared";
 
 const CLONE_TIMEOUT_MS = 300_000;
@@ -93,9 +94,10 @@ async function checkoutWork(path: string, branch: string): Promise<void> {
 /**
  * Creates the card's workspace unless it exists: the card's repository, seeded with the branch from origin's default
  * branch after a fetch in the user's repository (its HEAD with no origin), and the work folder checked out from it.
- * An existing workspace is reused and a stale `index.lock` cleared.
+ * An existing workspace is reused and a stale `index.lock` cleared. With `base.commit`, the workspace is put at that commit instead (`ensureCloneAt`).
  */
-export async function ensureClone(repoPath: string, workspace: Workspace, base?: { branch: string }): Promise<void> {
+export async function ensureClone(repoPath: string, workspace: Workspace, base?: { branch: string } | { commit: string }): Promise<void> {
+  if (base && "commit" in base) return ensureCloneAt(repoPath, workspace, base.commit);
   const machine = machineGitDir(workspace.path);
   if (existsSync(machine)) {
     if (!existsSync(workspace.path)) await checkoutWork(workspace.path, workspace.branch);
@@ -108,6 +110,93 @@ export async function ensureClone(repoPath: string, workspace: Workspace, base?:
   await seedMachineRepo(workspace.path, await objectsOf(repoPath), sha, workspace.branch, ["-C", repoPath], repoPath);
   await checkoutWork(workspace.path, workspace.branch);
 }
+
+/** A full commit id: sha-1 or sha-256. */
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * A workspace at exactly `commit` of the user's repository, with no fetch: the repository holds the commit already (a branch of the person's, pushed
+ * or not), and the workspace borrows its objects. An existing workspace of the same repository is moved there: its tracked files are put back as
+ * committed and its untracked ones removed, while what the commit ignores (an install, build output) stays here: `hostProofWorkspace` removes the
+ * build output of a clone that moved. A folder that holds another repository's clone (two checkouts of one name) is made again.
+ */
+async function ensureCloneAt(repoPath: string, workspace: Workspace, commit: string): Promise<void> {
+  if (!COMMIT_ID.test(commit)) throw new Error(`not a commit id: ${JSON.stringify(commit)}`);
+  const { path, branch } = workspace;
+  const machine = machineGitDir(path);
+  const objects = await objectsOf(repoPath);
+  let borrowed: string | null = null;
+  try {
+    borrowed = readFileSync(join(machine, "objects", "info", "alternates"), "utf8").trim();
+  } catch {
+    // no repository of the machine's for this folder yet
+  }
+  if (borrowed !== objects) {
+    removeClone(path);
+    try {
+      await seedMachineRepo(path, objects, commit, branch, ["-C", repoPath], repoPath);
+    } catch (error) {
+      // Nothing half-made stays to be mistaken for a workspace.
+      removeClone(path);
+      throw error;
+    }
+    return checkoutWork(path, branch);
+  }
+  await clearStaleLock(path);
+  const present = await exec("git", [...HOST_GIT, ...inMachine(path), "cat-file", "-e", `${commit}^{commit}`]);
+  if (present.code !== 0) throw new Error(`the commit ${commit.slice(0, 7)} is not in ${objects}`);
+  const git = (...args: string[]) => execOrThrow("git", [...HOST_GIT, ...inMachine(path), ...args]);
+  await git("update-ref", `refs/heads/${branch}`, commit);
+  await git("symbolic-ref", "HEAD", `refs/heads/${branch}`);
+  await git("update-ref", "refs/luna/pushed/base", commit);
+  mkdirSync(path, { recursive: true });
+  // What a container left is data: a repository of its own, at the top or below, is removed as files before host git reads the folder.
+  rmSync(join(path, ".git"), { recursive: true, force: true });
+  removeNestedRepositories(path);
+  await resetWorktree(path, commit);
+}
+
+/** The proofs that hold or wait for each proof clone, by folder. */
+const proofTurns = new Map<string, Promise<void>>();
+const PROOF_BRANCH = "luna-proof";
+
+/**
+ * A repository's proof clone: one folder that stays between proofs, so a later proof finds the install of an earlier one (the install's stamp is kept
+ * by folder). `open` waits for the proof before it in the same folder, then puts the clone at `commit`; `close` lets the next one in and removes
+ * nothing. `moved` says the clone is new or was at another commit: what an earlier proof built in it is not of this commit. A clone that moves
+ * loses what its old commit ignores (build output), so a proof never passes on it. What an install made stays (`INSTALL_OUTPUTS`): the install's
+ * own key says when it runs again. A caller whose `signal` aborts while it waits gets an `AbortError`, never the clone.
+ */
+export const hostProofWorkspace = {
+  async open(repoPath: string, path: string, commit: string, signal?: AbortSignal): Promise<{ path: string; head: string; moved: boolean; close(): Promise<void> }> {
+    const before = proofTurns.get(path) ?? Promise.resolve();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const turn = before.then(() => held);
+    proofTurns.set(path, turn);
+    void turn.then(() => proofTurns.get(path) === turn && proofTurns.delete(path));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stop = () => reject(Object.assign(new Error("stopped while waiting for the repository's proof clone"), { name: "AbortError" }));
+        if (signal?.aborted) return stop();
+        signal?.addEventListener("abort", stop, { once: true });
+        void before.then(() => {
+          signal?.removeEventListener("abort", stop);
+          resolve();
+        });
+      });
+      const existed = isClone(path);
+      const was = existed ? await headCommit(path).catch(() => null) : null;
+      await ensureCloneAt(repoPath, { path, branch: PROOF_BRANCH }, commit);
+      // `reset` and `clean -fd` keep ignored files. A clone made new has none.
+      if (existed && was !== commit) await removeIgnored(path, INSTALL_OUTPUTS);
+      return { path, head: commit, moved: was !== commit, close: async () => release() };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  },
+};
 
 /**
  * A stacked card's workspace: the parent's branch is fetched from `origin` into the user's repository (never read from another card's
@@ -350,6 +439,8 @@ export function removeClone(path: string): void {
 const SIBLING = /^(?:(?:base-[0-9a-f]+|verify-[A-Za-z0-9]+)(?:\.base-[0-9a-f]+)?|helper-\d+-\d+|scratch|moving)$/;
 /** The base clone an older version made inside a Verify clone's name: no current code makes it, so one found at boot is never in use. */
 const LEGACY_BASE_CLONE = /\.verify-[A-Za-z0-9]+\.base-[0-9a-f]+$/;
+/** A proof's clone from before a repository kept one (`luna-proof`, `luna-proof-draft`): it had a new name for each proof, and a crash left it. */
+const LEGACY_PROOF_CLONE = /^luna-proof-[0-9a-f]{8}$/;
 
 /** The folders the machine makes beside a card's own (`SIBLING`), removed with their repositories when the card ends.
  *  Another card's folders, even one whose name starts with this one's, are never touched. */
@@ -500,7 +591,8 @@ export const hostBaselineWorkspace = {
 
 /**
  * What a crash can leave and nothing else removes, cleared at boot: the scratch folders beside the work folders (`<folder>.scratch`, where an
- * agent's repository is made), a ui-designer helper's clones (`<folder>.helper-<slice>-<attempt>`), a review pass's (`<run>.review`) and the copies of bundles the host was reading (`<state>/repos/in`). Answers what it removed.
+ * agent's repository is made), a ui-designer helper's clones (`<folder>.helper-<slice>-<attempt>`), a review pass's (`<run>.review`), a proof's
+ * clone of an older version (`luna-proof-<id>`) and the copies of bundles the host was reading (`<state>/repos/in`). Answers what it removed.
  */
 export async function removeLeftovers(workspacesDir: string): Promise<string[]> {
   const removed: string[] = [];
@@ -524,8 +616,8 @@ export async function removeLeftovers(workspacesDir: string): Promise<string[]> 
         else if (HELPER_CLONE.test(name) && !inUseClones.has(path)) {
           removeClone(path);
           removed.push(path);
-        } else if (LEGACY_BASE_CLONE.test(name)) {
-          // A base clone an older version made under a name no later round would ever find again (gigabytes, one per Verify run).
+        } else if (LEGACY_BASE_CLONE.test(name) || LEGACY_PROOF_CLONE.test(name)) {
+          // A clone an older version made under a name no later run would ever find again (gigabytes, one per Verify run or proof).
           removeClone(path);
           removed.push(path);
         }

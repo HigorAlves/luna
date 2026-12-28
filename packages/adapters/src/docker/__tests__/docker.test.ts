@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { LiveRuns } from "@hardness/application/ops";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,9 +7,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ExecResult } from "@hardness/application/shared";
 import { RuntimeUnavailableError } from "@hardness/application/shared";
-import { CACHE_ENV, TELEMETRY_OFF_ENV, VCACHE_DIR, removeVerifyCacheVolumes, verifyCacheVolume, readHostCapacity, setHostCapacity, cacheVolumeFor, hostUser, execInSandbox, runSandbox, sandboxArgs, sandboxExecArgs, sandboxExecutor, secretNameProblem, writeSecretFiles, tmpfsSizeMb } from "../docker.ts";
+import { CACHE_ENV, TELEMETRY_OFF_ENV, VCACHE_DIR, removeVerifyCacheVolumes, verifyCacheVolume, readHostCapacity, setHostCapacity, cacheVolumeFor, draftCacheVolumeFor, hostUser, execInSandbox, runSandbox, sandboxArgs, sandboxExecArgs, sandboxExecutor, secretNameProblem, writeSecretFiles, tmpfsSizeMb } from "../docker.ts";
 import { SecretsMissingError, type RunDeps, type SandboxRun } from "@hardness/application/shared";
 import { appArgs } from "../app.ts";
+import { repoSlug } from "@adapters/graph/slug.ts";
 import { EgressUnsupportedError, GuardStartError } from "@hardness/application/shared";
 
 /** A unit test never asks the real daemon: the seccomp and runtime start checks pass here, and the tests that test them pass their own. */
@@ -200,6 +201,17 @@ describe("sandboxArgs", () => {
     expect(cacheVolumeFor("/r/luna", "trusted")).toBe("hardness-cache-luna");
   });
 
+  it("gives a repository's drafts a volume of their own, named by the checkout's path and not by its folder's name alone", () => {
+    // Two checkouts named `shop`: a card's volumes are one for both, a draft of one never writes the volume of the other.
+    const [a, b] = ["/a/shop", "/b/shop"].map((path) => draftCacheVolumeFor(repoSlug(path)));
+    expect(a).toMatch(/^hardness-cache-shop-[0-9a-f]{8}-draft$/);
+    expect(b).toMatch(/^hardness-cache-shop-[0-9a-f]{8}-draft$/);
+    expect(a).not.toBe(b);
+    // It is no volume that a card or a ticket of an outside author mounts.
+    for (const trust of ["trusted", "untrusted"] as const) for (const path of ["/a/shop", "/b/shop"]) expect([a, b]).not.toContain(cacheVolumeFor(path, trust));
+    expect(draftCacheVolumeFor("My Repo/../x")).toBe("hardness-cache-my-repo-x-draft");
+  });
+
   it("takes the process limit from the size, and adds --runtime only when it names one", () => {
     const flags = (args: string[]) => args.join(" ");
     expect(flags(sandboxArgs(run({ limits: { cpu: 2, memoryGb: 4, pids: 256 } }), "/i", "/o"))).toContain("--pids-limit 256");
@@ -348,6 +360,63 @@ describe("sandboxExecArgs with a linked worktree's .git file", () => {
   it("mounts nothing extra without one", () => {
     const args = sandboxExecArgs({ name: "c", image: "i", worktree: "/wt", argv: ["pnpm", "test"] });
     expect(args.filter((a) => a.includes("/work/.git"))).toEqual([]);
+  });
+});
+
+describe("sandboxExecutor's cache volume", () => {
+  const seen: Array<string | undefined> = [];
+  const fake = (async (r: { cacheVolume?: string }) => (seen.push(r.cacheVolume), { code: 0, stdout: "", stderr: "" })) as never;
+
+  it("is the repository's own, split by the trust of the size", async () => {
+    seen.length = 0;
+    const exec = sandboxExecutor({ machine: "m", imageOf: async () => "img", limitsOf: async (_repo, trust) => ({ cpu: 1, memoryGb: 1, cacheTrust: trust ?? "trusted" }) }, fake, NO_DAEMON);
+    await exec("true", [], { cwd: "/wt/shop/task-1", repoPath: "/a/shop" });
+    await exec("true", [], { cwd: "/wt/shop/task-1", repoPath: "/a/shop", trust: "untrusted" });
+    expect(seen).toEqual(["hardness-cache-shop", "hardness-cache-shop-untrusted"]);
+  });
+
+  it("is the one its maker names, for every check and in a session: a draft's checks mount the volume of drafts, whatever the trust", async () => {
+    seen.length = 0;
+    const given = { ...NO_DAEMON, startServices: async () => ({ network: null, env: {}, hosts: [], teardown: async () => {} }) } as unknown as Partial<RunDeps>;
+    const exec = sandboxExecutor({ machine: "m", imageOf: async () => "img", limitsOf: async () => ({ cpu: 1, memoryGb: 1, cacheTrust: "untrusted" as const }), cacheVolumeOf: (repo) => `drafts-of-${repo}` }, fake, given);
+    await exec("true", [], { cwd: "/wt/shop/luna-proof-draft", repoPath: "/a/shop", trust: "untrusted" });
+    const session = await exec.session({ cwd: "/wt/shop/luna-proof-draft", repoPath: "/a/shop", services: {}, trust: "untrusted" });
+    await session.exec("true", [], { cwd: "/wt/shop/luna-proof-draft", repoPath: "/a/shop" });
+    await session.close();
+    expect(seen).toEqual(["drafts-of-/a/shop", "drafts-of-/a/shop"]);
+  });
+});
+
+describe("sandboxExecutor's read-only `.git`: the pointer file of a linked worktree", () => {
+  const seen: Array<string | undefined> = [];
+  const fake = (async (r: { gitFile?: string }) => (seen.push(r.gitFile), { code: 0, stdout: "", stderr: "" })) as never;
+  const exec = sandboxExecutor({ machine: "m", imageOf: async () => "img" }, fake, NO_DAEMON);
+  const folder = (): string => mkdtempSync(join(tmpdir(), "git-file-"));
+
+  it("is bound when the work folder holds a regular `.git` file", async () => {
+    seen.length = 0;
+    const work = folder();
+    writeFileSync(join(work, ".git"), "gitdir: /repo/.git/worktrees/x\n");
+    await exec("true", [], { cwd: work });
+    expect(seen).toEqual([join(work, ".git")]);
+  });
+
+  it("is not bound when `.git` is a link: a check left it, and docker would bind the host file that it points at for the next check", async () => {
+    seen.length = 0;
+    const secret = join(folder(), "id_ed25519");
+    writeFileSync(secret, "a host file of the machine's user\n");
+    const work = folder();
+    // Check 1 of a proof: `ln -sf <any host path> /work/.git`. Check 2 would get that file at /work/.git through the bind mount.
+    symlinkSync(secret, join(work, ".git"));
+    await exec("true", [], { cwd: work });
+    // A link to a folder, a broken link and a folder are no pointer file either.
+    for (const make of [(at: string) => symlinkSync(folder(), at), (at: string) => symlinkSync("/no/such/file", at), (at: string) => mkdirSync(at)]) {
+      const other = folder();
+      make(join(other, ".git"));
+      await exec("true", [], { cwd: other });
+    }
+    await exec("true", [], { cwd: folder() });
+    expect(seen).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

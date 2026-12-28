@@ -60,8 +60,9 @@ export function reposRoutes(deps: RouteDeps) {
     }
   });
 
-  // The setup skill's checks of a luna.yaml: `check` reads the text it is given (nothing runs, nothing is written); `prove` runs every check of the
-  // file at the repository's root once in the sandbox, as a job read by id, and names the hosts the sandbox refused.
+  // The setup skill's checks of a luna.yaml: `check` reads the text it is given (nothing runs, nothing is written); `prove` runs the checks of a
+  // config once in the sandbox, as a job read by id, and names the hosts the sandbox refused. The config is the repository's settings in the machine,
+  // or a draft's: the text of the request at the commit it names (RFC 0019).
   app.openapi(checkConfigRoute, async (c) => {
     const { text } = c.req.valid("json");
     return c.json(checkLunaConfigText(text), 200);
@@ -69,8 +70,8 @@ export function reposRoutes(deps: RouteDeps) {
 
   app.openapi(proveConfigRoute, async (c) => {
     if (!configProofs) return fail(c, 503, "sandbox_off", "the machine has no sandbox to prove checks in (MACHINE_AGENTS=off or no Docker)");
-    const { repoPath } = c.req.valid("json");
-    return c.json(await configProofs.start(await checkoutOf(resolveRepo, repoPath)), 202);
+    const { repoPath, ...asked } = c.req.valid("json");
+    return c.json(await configProofs.start({ ...asked, repoPath: await checkoutOf(resolveRepo, repoPath) }), 202);
   });
 
   app.openapi(proofJobRoute, (c) => {

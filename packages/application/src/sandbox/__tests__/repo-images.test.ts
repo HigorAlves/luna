@@ -27,14 +27,17 @@ function fakeDocker(over: Partial<ImageDocker> = {}) {
 }
 const events: unknown[] = [];
 const approveAll = { isApproved: async () => true };
+/** The tree of every build context, unless a test gives each commit its own. */
+const TREE = "7".repeat(40);
+const contextTree = async (): Promise<string> => TREE;
 const make = (image: Awaited<ReturnType<RepoImagesDeps["imageOf"]>>, docker: ImageDocker, approvals: RepoImagesDeps["approvals"] = approveAll, extra: { now?: () => number } = {}) =>
-  repoImages({ machineImage: MACHINE, imageOf: async () => image, slugOf: (p) => `slug-${p}`, docker, approvals, onEvent: (e) => events.push(e), ...extra });
+  repoImages({ machineImage: MACHINE, imageOf: async () => image, slugOf: (p) => `slug-${p}`, contextTree, docker, approvals, onEvent: (e) => events.push(e), ...extra });
 
 describe("the toolchain warnings of a repository's base", () => {
   it("passes the declared toolchains to the probe and keeps its warnings for the repository, without blocking the image", async () => {
     const asked: unknown[] = [];
     const { docker } = fakeDocker({ checkBase: async (_b, _s, toolchains) => (asked.push(toolchains), { ok: true, digest, toolchainWarnings: ["toolchains node: the image has 22.3, luna.yaml wants 24"] }) });
-    const images = repoImages({ machineImage: MACHINE, imageOf: async () => ({ base: "node:22" }), toolchainsOf: async () => ({ node: "24" }), slugOf: (p) => `slug-${p}`, docker, approvals: approveAll });
+    const images = repoImages({ machineImage: MACHINE, imageOf: async () => ({ base: "node:22" }), toolchainsOf: async () => ({ node: "24" }), slugOf: (p) => `slug-${p}`, contextTree, docker, approvals: approveAll });
     expect(images.warnings("/r")).toEqual([]);
     expect((await images.ensure("/r")).image).toMatch(/^hardness-runner-slug-/);
     expect(asked).toEqual([{ node: "24" }]);
@@ -44,7 +47,7 @@ describe("the toolchain warnings of a repository's base", () => {
 
 describe("the toolchain check before a card runs", () => {
   const withToolchains = (image: Parameters<typeof make>[0], docker: ImageDocker, toolchains: () => Record<string, string>, approvals: RepoImagesDeps["approvals"] = approveAll) =>
-    repoImages({ machineImage: MACHINE, imageOf: async () => image, toolchainsOf: async () => toolchains(), slugOf: (p) => `slug-${p}`, docker, approvals });
+    repoImages({ machineImage: MACHINE, imageOf: async () => image, toolchainsOf: async () => toolchains(), slugOf: (p) => `slug-${p}`, contextTree, docker, approvals });
 
   it("probes the machine's image when the repository has no base, and says why", async () => {
     const { docker, calls } = fakeDocker();
@@ -276,7 +279,7 @@ describe("the image a repository's stages run in", () => {
   it("does not hold one repository's slow base up behind another's", async () => {
     const { docker } = fakeDocker({ checkBase: (b) => (b === "slow:1" ? new Promise(() => {}) : Promise.resolve({ ok: true as const, digest })) });
     const imageOf = async (r: string) => ({ base: r === "/a" ? "slow:1" : "fast:1" });
-    const images = repoImages({ machineImage: MACHINE, imageOf, slugOf: (p) => `slug${p.replace("/", "-")}`, docker, approvals: approveAll });
+    const images = repoImages({ machineImage: MACHINE, imageOf, slugOf: (p) => `slug${p.replace("/", "-")}`, contextTree, docker, approvals: approveAll });
     void images.ensure("/a").catch(() => undefined);
     const b = await Promise.race([images.ensure("/b"), new Promise<"late">((r) => setTimeout(() => r("late"), 500))]);
     expect(b).not.toBe("late");
@@ -352,7 +355,7 @@ describe("the image built from a repository's approved Dockerfile", () => {
     images.approved("/r");
     calls.length = 0;
     // The tag is already there: docker is not asked to build the Dockerfile again.
-    const again = repoImages({ machineImage: MACHINE, imageOf: async () => ({ dockerfile }), slugOf: (p) => `slug-${p}`, docker: { ...docker, exists: async () => true }, approvals: approveAll });
+    const again = repoImages({ machineImage: MACHINE, imageOf: async () => ({ dockerfile }), slugOf: (p) => `slug-${p}`, contextTree, docker: { ...docker, exists: async () => true }, approvals: approveAll });
     await again.ensure("/r");
     expect(calls.some((c) => c.startsWith("dockerfile"))).toBe(false);
   });
@@ -381,5 +384,162 @@ describe("the image built from a repository's approved Dockerfile", () => {
     await build({ base: "debian:12", dockerfile }, docker).ensure("/r");
     expect(calls[0]).toBe("check debian:12");
     expect(calls.some((c) => c.startsWith("dockerfile"))).toBe(false);
+  });
+});
+
+describe("the image of a draft: a source the caller read at a commit, never the default branch's", () => {
+  const KEY = `dockerfile=sha256:${"c".repeat(64)}`;
+  const dockerfile = { path: ".devcontainer/Dockerfile", commit: "d".repeat(40), contextRel: ".devcontainer", args: {}, text: "FROM debian:12\n", key: KEY };
+  const tag = `hardness-devcontainer-slug-/r:${"c".repeat(12)}-${"7".repeat(12)}`;
+  const draftDocker = (over: Partial<ImageDocker> = {}) => {
+    const calls: string[] = [];
+    const have = new Set<string>();
+    const docker: ImageDocker = {
+      imageId: async () => null,
+      probeToolchains: async () => ({ ok: true, output: "" }),
+      layerKey: async () => "layer-1",
+      checkBase: async (base, _s, toolchains, options) => (calls.push(`check ${base}${options?.local ? " local" : ""} ${JSON.stringify(toolchains)}`), { ok: true, digest, toolchainWarnings: ["toolchains node: the image has 22, the draft wants 24"] }),
+      exists: async (name) => have.has(name),
+      build: async (spec) => (calls.push(`build ${spec.tag} from ${spec.base}`), have.add(spec.tag), { ok: true }),
+      buildDockerfile: async (spec) => (calls.push(`dockerfile ${spec.tag} ${spec.commit}`), have.add(spec.tag), { ok: true, log: "done" }),
+      ...over,
+    };
+    return { docker, calls };
+  };
+  /** The stored source is never read for a draft: asking for it fails the test. */
+  const draftImages = (docker: ImageDocker, approvals: RepoImagesDeps["approvals"] = approveAll, stored: Awaited<ReturnType<RepoImagesDeps["imageOf"]>> | "never" = "never") =>
+    repoImages({ machineImage: MACHINE, imageOf: async () => { if (stored === "never") throw new Error("a draft does not read the default branch"); return stored; }, slugOf: (p) => `slug-${p}`, contextTree, docker, approvals, onEvent: (e) => events.push(e) });
+
+  it("says that the Dockerfile waits, builds nothing, and keeps the draft for a person to approve", async () => {
+    events.length = 0;
+    const { docker, calls } = draftDocker();
+    const approved = new Set<string>();
+    const images = draftImages(docker, { isApproved: async (_r, b) => approved.has(b), list: async () => [...approved] });
+    expect(await images.ensureFrom("/r", { dockerfile }, { ref: "luna/setup" })).toEqual({ ok: false, why: "dockerfile_pending", dockerfile: { path: ".devcontainer/Dockerfile", key: KEY } });
+    expect(calls).toEqual([]);
+    expect(await images.pendingDraft("/r")).toEqual({ path: ".devcontainer/Dockerfile", key: KEY, commit: "d".repeat(40), ref: "luna/setup", changed: false });
+    expect(await images.pendingDraft("/other")).toBeNull();
+    // The approval is the hash: once a person approved the key, nothing waits and the next proof builds.
+    approved.add(KEY);
+    expect(await images.pendingDraft("/r")).toBeNull();
+    expect(await images.ensureFrom("/r", { dockerfile }, { ref: "luna/setup" })).toMatchObject({ ok: true });
+    expect(events).toEqual([]);
+  });
+
+  it("names the draft by its commit when the proof named no ref, and says when an earlier Dockerfile was approved", async () => {
+    const old = `dockerfile=sha256:${"0".repeat(64)}`;
+    const images = draftImages(draftDocker().docker, { isApproved: async (_r, b) => b === old, list: async () => [old] });
+    await images.ensureFrom("/r", { dockerfile });
+    expect(await images.pendingDraft("/r")).toMatchObject({ ref: "d".repeat(40), changed: true });
+  });
+
+  it("builds the approved Dockerfile with the draft commit's context, and writes nothing a card reads", async () => {
+    events.length = 0;
+    const { docker, calls } = draftDocker();
+    const images = draftImages(docker);
+    const got = await images.ensureFrom("/r", { dockerfile }, { toolchains: { node: "24" } });
+    // The draft's own toolchain warnings come back with its image: they are kept nowhere else.
+    expect(got).toEqual({ ok: true, image: expect.stringMatching(/^hardness-runner-slug-/), warnings: ["toolchains node: the image has 22, the draft wants 24"] });
+    expect(calls).toEqual([`dockerfile ${tag} ${"d".repeat(40)}`, `check ${tag} local {"node":"24"}`, `build ${(got as { image: string }).image} from ${tag}`]);
+    expect(images.status("/r")).toBeNull();
+    expect(images.warnings("/r")).toEqual([]);
+    expect(events).toEqual([]);
+    expect(await images.pendingDraft("/r")).toBeNull();
+  });
+
+  it("does not remember a draft's failed build: the next proof builds again, and no card is told of it", async () => {
+    events.length = 0;
+    let builds = 0;
+    const { docker } = draftDocker({ buildDockerfile: async () => (builds++, { ok: false, log: "step 4\nRUN apt-get install nope: exit 100" }) });
+    const images = draftImages(docker, approveAll, { dockerfile: { ...dockerfile, commit: "c0ffee" } });
+    expect(await images.ensureFrom("/r", { dockerfile })).toEqual({ ok: false, why: "build_failed", reason: expect.stringContaining("exit 100") });
+    expect(await images.ensureFrom("/r", { dockerfile })).toMatchObject({ ok: false, why: "build_failed" });
+    expect(builds).toBe(2);
+    expect(images.status("/r")).toBeNull();
+    expect(events).toEqual([]);
+    // The default branch holds the same Dockerfile: its own build is tried, not answered from the draft's failure.
+    await expect(images.ensure("/r")).rejects.toBeInstanceOf(RepoImageError);
+    expect(builds).toBe(3);
+  });
+
+  it("says when the built image cannot run a stage, and does not put the machine's image in its place", async () => {
+    const { docker } = draftDocker({ checkBase: async () => ({ ok: false, reason: "the base image has no git" }) });
+    expect(await draftImages(docker).ensureFrom("/r", { dockerfile })).toEqual({ ok: false, why: "refused", reason: "the base image has no git" });
+    expect(await draftImages(docker).ensureFrom("/r", { base: "not a reference" })).toMatchObject({ ok: false, why: "refused", reason: expect.stringContaining("plain image reference") });
+  });
+
+  it("says when the base the draft names has no approval, and pulls nothing", async () => {
+    const { docker, calls } = draftDocker();
+    const images = draftImages(docker, { isApproved: async () => false });
+    expect(await images.ensureFrom("/r", { base: "node:22", dockerfile })).toEqual({ ok: false, why: "base_pending", base: "node:22" });
+    expect(calls).toEqual([]);
+    // Only a Dockerfile's key is approved before the merge: a base that waits is not kept as a draft.
+    expect(await images.pendingDraft("/r")).toBeNull();
+  });
+
+  it("is the machine's image when the draft names no image", async () => {
+    const { docker, calls } = draftDocker();
+    expect(await draftImages(docker).ensureFrom("/r", { base: null, dockerfile: null })).toEqual({ ok: true, image: MACHINE, warnings: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it("says what the machine's image lacks of the draft's toolchains, when the draft runs in it", async () => {
+    // No devcontainer applies, the text wants python 3.12: the proof runs, and a ticket would stop at its toolchain step.
+    const probed: string[] = [];
+    const { docker } = draftDocker({ probeToolchains: async (image) => (probed.push(image), { ok: true, output: "luna-tool:python=Python 3.11.2\n" }) });
+    const got = await draftImages(docker).ensureFrom("/r", {}, { toolchains: { python: "3.12" } });
+    expect(got).toEqual({ ok: true, image: MACHINE, warnings: [expect.stringMatching(/python.*3\.11.*3\.12|python.*3\.12.*3\.11/)] });
+    expect(probed).toEqual([MACHINE]);
+    const away = draftDocker({ probeToolchains: async () => ({ ok: false, reason: "docker is away" }) });
+    expect(await draftImages(away.docker).ensureFrom("/r", {}, { toolchains: { python: "3.12" } })).toEqual({ ok: true, image: MACHINE, warnings: ["toolchains: the probe did not run (docker is away), so the image is not checked"] });
+  });
+
+  it("ends the wait when a later draft of the repository needs no approval", async () => {
+    const { docker } = draftDocker();
+    const images = draftImages(docker, { isApproved: async (_r, b) => b === "debian:12" });
+    await images.ensureFrom("/r", { dockerfile }, { ref: "luna/setup" });
+    expect(await images.pendingDraft("/r")).not.toBeNull();
+    expect(await images.ensureFrom("/r", { base: "debian:12" }, { ref: "luna/setup" })).toMatchObject({ ok: true });
+    expect(await images.pendingDraft("/r")).toBeNull();
+  });
+
+  it("builds the default branch's own image under a tag that no draft fills: a card never runs what a draft built from files nobody merged", async () => {
+    // One approved Dockerfile (`COPY . /opt`), two contexts: the draft's commit holds a file that the merged commit does not.
+    const { docker, calls } = draftDocker();
+    const merged = { ...dockerfile, commit: "c0ffee" };
+    const images = draftImages(docker, approveAll, { dockerfile: merged });
+    const short = "c".repeat(12);
+    expect(await images.ensureFrom("/r", { dockerfile })).toMatchObject({ ok: true });
+    expect(calls[0]).toBe(`dockerfile hardness-devcontainer-slug-/r:${short}-${"7".repeat(12)} ${dockerfile.commit}`);
+    calls.length = 0;
+    await images.ensure("/r");
+    // The key is the same and approved once. The tag is another one, so docker builds from the merged commit's context.
+    expect(calls[0]).toBe(`dockerfile hardness-devcontainer-slug-/r:${short} c0ffee`);
+  });
+
+  it("builds a draft again when its build context changed, and the default branch's image only once: a merge that changes another file rebuilds nothing for a card", async () => {
+    const { docker, calls } = draftDocker();
+    const trees: Record<string, string> = { [dockerfile.commit]: "1".repeat(40), ["e".repeat(40)]: "2".repeat(40) };
+    let head = "c0ffee";
+    const images = () => repoImages({ machineImage: MACHINE, imageOf: async () => ({ dockerfile: { ...dockerfile, commit: head } }), slugOf: (p) => `slug-${p}`, docker, approvals: approveAll, contextTree: async (_repo, commit) => trees[commit]! });
+    const builds = () => calls.filter((c) => c.startsWith("dockerfile")).length;
+    await images().ensureFrom("/r", { dockerfile });
+    await images().ensureFrom("/r", { dockerfile });
+    expect(builds()).toBe(1);
+    await images().ensureFrom("/r", { dockerfile: { ...dockerfile, commit: "e".repeat(40) } });
+    expect(builds()).toBe(2);
+    await images().ensure("/r");
+    head = "c0ffee2";
+    await images().ensure("/r");
+    expect(builds()).toBe(3);
+  });
+
+  it("builds no draft when git cannot say the tree of its build context, and says so as a build that failed", async () => {
+    for (const contextTree of [async () => "not a tree id", async () => Promise.reject(new Error("git is away"))]) {
+      const { docker, calls } = draftDocker();
+      const images = repoImages({ machineImage: MACHINE, imageOf: async () => ({ dockerfile }), slugOf: (p) => `slug-${p}`, docker, approvals: approveAll, contextTree });
+      expect(await images.ensureFrom("/r", { dockerfile })).toEqual({ ok: false, why: "build_failed", reason: `git could not read the build context .devcontainer at ${"d".repeat(7)}` });
+      expect(calls).toEqual([]);
+    }
   });
 });

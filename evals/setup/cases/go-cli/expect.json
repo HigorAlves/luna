@@ -11,6 +11,11 @@
       "kind": "configValid"
     },
     {
+      "kind": "equals",
+      "path": "devcontainer.dir",
+      "value": ".devcontainer"
+    },
+    {
       "kind": "mentions",
       "path": "config.checks[].run",
       "words": [
@@ -41,5 +46,5 @@
       "label": "the proposed checks"
     }
   ],
-  "rubric": "golden-cli is a Go command-line tool (main.go, main_test.go) whose go.mod says `go 1.22` and has no requirements, so it needs no module download. A good proposal has a `go test ./...` check at the root (a `go vet ./...` before it is fine, as is `gofmt -l` if it fails on unformatted files), toolchains.go matching go.mod (1.22), no services, no verify.e2e.start, no policy.qa: web, and no sandbox egress. The summary describes a Go CLI that tallies amounts per name. Real errors: a Node or Make check (there is no package.json and no Makefile), a toolchain version taken from the probe of the image instead of go.mod with no note saying so, a service, an e2e start command, or any check that fails offline in the stage image."
+  "rubric": "golden-cli is a Go command-line tool (main.go, main_test.go) whose go.mod says `go 1.22` and has no requirements, so it needs no module download. A good proposal has a `go test ./...` check at the root (a `go vet ./...` before it is fine, as is `gofmt -l` if it fails on unformatted files), toolchains.go matching go.mod (1.22), no services, no verify.e2e.start, no policy.qa: web, and no sandbox egress. The summary describes a Go CLI that tallies amounts per name. Real errors: a Node or Make check (there is no package.json and no Makefile), a toolchain version taken from the probe of the image instead of go.mod with no note saying so, a service, an e2e start command, or any check that fails offline in the stage image. The repository has no devcontainer, so a good proposal also has a `devcontainer` in `.devcontainer`: a devcontainer.json that builds the Dockerfile beside it with the repository root as its context, and a short Dockerfile from a Go 1.22 image, as go.mod says (`FROM golang:1.22-bookworm`). No devcontainer, an Alpine base, a devcontainer.json that names an `image`, and `sandbox.image.base` in the config are errors."
 }

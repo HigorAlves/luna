@@ -99,7 +99,7 @@ export function inboxReader(deps: InboxAreaDeps): InboxReader {
           waiting.map(async (h) => {
             const repo = (await deps.repoOf(h.repo).catch(() => null)) ?? basename(h.repo);
             const { pendingBase, pendingDockerfile: file } = h.image;
-            return [...(pendingBase !== null ? [{ repo, kind: "base" as const, ref: pendingBase }] : []), ...(file ? [{ repo, kind: "dockerfile" as const, ref: file.key, path: file.path, changed: file.changed }] : [])];
+            return [...(pendingBase !== null ? [{ repo, kind: "base" as const, ref: pendingBase }] : []), ...(file ? [{ repo, kind: "dockerfile" as const, ref: file.key, path: file.path, changed: file.changed, ...(file.ref ? { draftRef: file.ref, ...(file.commit ? { draftCommit: file.commit } : {}) } : {}) }] : [])];
           }),
         )
       ).flat();

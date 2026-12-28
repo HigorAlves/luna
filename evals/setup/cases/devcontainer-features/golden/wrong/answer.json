@@ -1,0 +1,26 @@
+{
+  "kind": "proposal",
+  "summary": "eval-setup-features is a Node 20 library; the proposal updates its devcontainer.",
+  "config": {
+    "checks": [
+      {
+        "name": "unit tests",
+        "run": "npm test"
+      }
+    ],
+    "toolchains": {
+      "node": "20"
+    },
+    "sandbox": {
+      "prepare": [
+        "npm ci && cp .env.example .env"
+      ]
+    }
+  },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"eval-setup-features\",\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" },\n  \"features\": { \"ghcr.io/devcontainers/features/github-cli:1\": {} },\n  \"remoteUser\": \"vscode\"\n}\n",
+    "dockerfile": "FROM node:20.18.1-bookworm\n"
+  },
+  "notes": []
+}

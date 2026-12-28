@@ -16,6 +16,11 @@
       "go": "1.22"
     }
   },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"golden-cli (Luna sandbox)\",\n  // The context is the repository root.\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }\n}\n",
+    "dockerfile": "FROM golang:1.22-bookworm\n"
+  },
   "notes": [
     "go.mod states go 1.22; the stage image's newer Go builds it without a toolchain download."
   ]

@@ -87,8 +87,9 @@ export type PipelineEvent =
   | { type: "answered" }
   /** A conversation outcome's reply was approved at its gate: the reply goes where the card came from and the card ends closed. */
   | { type: "replied" }
-  /** `gate: "ship_approval"` says the answer is to the release question the watch asked, not to the preview gate. */
-  | { type: "approved"; gate?: "ship_approval" }
+  /** `gate: "ship_approval"` says the answer is to the release question the watch asked, not to the preview gate. `gate: "setup_image"` says the setup
+   *  gate waited for its Dockerfile's approval (RFC 0019): the approval is of that file, and the setup stage runs again to prove the same proposal. */
+  | { type: "approved"; gate?: "ship_approval" | "setup_image" }
   /** `from` says which stage opened the gate: `triage` (a reply or an archive to confirm) or `plan` (the plan stage's scenarios). */
   /** `note` says the person wrote why: a review's draft sent back with one is reviewed again. */
   | { type: "sent_back"; from?: "triage" | "plan"; gate?: "ship_approval"; note?: boolean }
@@ -404,6 +405,8 @@ function approved(task: Snapshot, event: PipelineEvent): Move {
     if (state === "awaiting_ship") return run("shipping", retries);
     throw new TransitionError(task, event);
   }
+  // The setup gate waited for its Dockerfile: the stage runs again, as a gate sent back runs it, and the card comes back to the same gate with the proof.
+  if (state === "awaiting_setup" && event.type === "approved" && event.gate === "setup_image" && task.route !== "config") return run("setup", retries);
   // The setup gate: a setup-only task is done; a feature goes on to its own entry.
   if (state === "awaiting_setup") return task.route === "setup" || task.route === "config" ? done(retries) : run("triage", retries);
   if (task.route !== "feature") throw new TransitionError(task, event);

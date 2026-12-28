@@ -10177,6 +10177,14 @@
                   },
                   "changed": {
                     "type": "boolean"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "The branch or the commit of the draft that waits; absent for the default branch's own Dockerfile"
+                  },
+                  "commit": {
+                    "type": "string",
+                    "description": "The commit that the draft's proof read the Dockerfile at. An approval is refused once `ref` names another commit"
                   }
                 },
                 "required": [
@@ -10853,18 +10861,72 @@
               "startedAt": {
                 "type": "string"
               },
+              "draft": {
+                "type": "boolean",
+                "description": "A proof of a commit, a text or a command the caller named, not of the stored settings on the default branch"
+              },
+              "ref": {
+                "type": "string",
+                "description": "The ref the request named"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit a draft is proven at"
+              },
+              "configFrom": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "file",
+                  "settings"
+                ],
+                "description": "Where the config under proof came from: the `text` of the request, `luna.yaml` at the draft's commit (`file`), or the settings in the machine"
+              },
+              "image": {
+                "$ref": "#/components/schemas/ConfigProofImage"
+              },
               "state": {
                 "type": "string",
                 "enum": [
                   "running"
                 ]
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "cmd": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "tail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "cmd",
+                    "ok",
+                    "tail"
+                  ]
+                },
+                "description": "The checks that ended so far"
               }
             },
             "required": [
               "id",
               "repoPath",
               "startedAt",
-              "state"
+              "draft",
+              "configFrom",
+              "state",
+              "reports"
             ]
           },
           {
@@ -10878,6 +10940,103 @@
               },
               "startedAt": {
                 "type": "string"
+              },
+              "draft": {
+                "type": "boolean",
+                "description": "A proof of a commit, a text or a command the caller named, not of the stored settings on the default branch"
+              },
+              "ref": {
+                "type": "string",
+                "description": "The ref the request named"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit a draft is proven at"
+              },
+              "configFrom": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "file",
+                  "settings"
+                ],
+                "description": "Where the config under proof came from: the `text` of the request, `luna.yaml` at the draft's commit (`file`), or the settings in the machine"
+              },
+              "image": {
+                "$ref": "#/components/schemas/ConfigProofImage"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "blocked"
+                ]
+              },
+              "finishedAt": {
+                "type": "string"
+              },
+              "dockerfile": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "What `POST /repos/base/approve` takes as `base`"
+                  }
+                },
+                "required": [
+                  "path",
+                  "key"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "repoPath",
+              "startedAt",
+              "draft",
+              "configFrom",
+              "state",
+              "finishedAt",
+              "dockerfile"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "repoPath": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "boolean",
+                "description": "A proof of a commit, a text or a command the caller named, not of the stored settings on the default branch"
+              },
+              "ref": {
+                "type": "string",
+                "description": "The ref the request named"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit a draft is proven at"
+              },
+              "configFrom": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "file",
+                  "settings"
+                ],
+                "description": "Where the config under proof came from: the `text` of the request, `luna.yaml` at the draft's commit (`file`), or the settings in the machine"
+              },
+              "image": {
+                "$ref": "#/components/schemas/ConfigProofImage"
               },
               "state": {
                 "type": "string",
@@ -10905,6 +11064,8 @@
               "id",
               "repoPath",
               "startedAt",
+              "draft",
+              "configFrom",
               "state",
               "finishedAt",
               "check",
@@ -10924,6 +11085,30 @@
               "startedAt": {
                 "type": "string"
               },
+              "draft": {
+                "type": "boolean",
+                "description": "A proof of a commit, a text or a command the caller named, not of the stored settings on the default branch"
+              },
+              "ref": {
+                "type": "string",
+                "description": "The ref the request named"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit a draft is proven at"
+              },
+              "configFrom": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "file",
+                  "settings"
+                ],
+                "description": "Where the config under proof came from: the `text` of the request, `luna.yaml` at the draft's commit (`file`), or the settings in the machine"
+              },
+              "image": {
+                "$ref": "#/components/schemas/ConfigProofImage"
+              },
               "state": {
                 "type": "string",
                 "enum": [
@@ -10941,12 +11126,54 @@
               "id",
               "repoPath",
               "startedAt",
+              "draft",
+              "configFrom",
               "state",
               "finishedAt",
               "error"
             ]
           }
         ]
+      },
+      "ConfigProofImage": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dockerfile",
+              "base",
+              "machine"
+            ],
+            "description": "Built from the devcontainer's Dockerfile, a base that the config or the devcontainer names, or the machine's own image"
+          },
+          "from": {
+            "type": "string",
+            "description": "The same in a few words",
+            "example": "built from .devcontainer/Dockerfile"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the machine does not apply of the devcontainer at the draft's commit"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the image does not have of the config's `toolchains`"
+          }
+        },
+        "required": [
+          "kind",
+          "from",
+          "notes",
+          "warnings"
+        ],
+        "description": "What a draft's checks run in, once its image is ready. A draft that brings no image of its own runs in the machine's, and `kind` says so"
       },
       "ConfigProof": {
         "type": [
@@ -11021,6 +11248,13 @@
           },
           "reason": {
             "type": "string"
+          },
+          "needsSecrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The secrets the app start and its seed name, when a draft did not start the app for them"
           },
           "logTail": {
             "type": "string"
@@ -17011,6 +17245,9 @@
                 },
                 "ownTicket": {
                   "type": "boolean"
+                },
+                "setupTools": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -20872,6 +21109,13 @@
               "null"
             ]
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "full",
+              "setup"
+            ]
+          },
           "createdAt": {
             "type": "string"
           },
@@ -20892,6 +21136,7 @@
           "id",
           "label",
           "session",
+          "scope",
           "createdAt",
           "expiresAt",
           "lastUsedAt",
@@ -20915,6 +21160,13 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 8760
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "full",
+              "setup"
+            ]
           }
         },
         "required": [
@@ -20937,6 +21189,13 @@
               "null"
             ]
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "full",
+              "setup"
+            ]
+          },
           "createdAt": {
             "type": "string"
           },
@@ -20954,6 +21213,7 @@
           "id",
           "label",
           "session",
+          "scope",
           "createdAt",
           "expiresAt",
           "lastUsedAt"
@@ -21267,6 +21527,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "branch": {
+                "type": "string"
               }
             },
             "required": [
@@ -22802,6 +23065,14 @@
                   },
                   "changed": {
                     "type": "boolean"
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "The branch or the commit of the draft that waits; absent for the default branch's own Dockerfile"
+                  },
+                  "commit": {
+                    "type": "string",
+                    "description": "The commit that the draft's proof read the Dockerfile at. An approval is refused once `ref` names another commit"
                   }
                 },
                 "required": [
@@ -26571,7 +26842,7 @@
           "Repos"
         ],
         "summary": "Approve a repository's base image",
-        "description": "Approves that exact base for that repository, so the machine pulls or builds from it. An approved base is trusted with the stage's credential, like code you run yourself. A 400 follows when the repository is not one the machine knows, when `base` is not what the checkout names now, or when the policy refuses it. The route is absent when the machine has no base approval.",
+        "description": "Approves that exact base for that repository, so the machine pulls or builds from it. An approved base is trusted with the stage's credential, like code you run yourself. A Dockerfile's key names no commit: the key of a draft that waits (`GET /repos`, `image.pendingDockerfile` with a `ref`) is approved here too, and counts after the merge. A 400 follows when the repository is not one the machine knows, when `base` is not what the checkout or a waiting draft names now, when the draft's `ref` names another commit than its proof read, or when the policy refuses it. The route is absent when the machine has no base approval.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26585,7 +26856,7 @@
                   },
                   "base": {
                     "type": "string",
-                    "description": "The image reference luna.yaml or the devcontainer names now, or `dockerfile=sha256:<hex>`"
+                    "description": "The image reference luna.yaml or the devcontainer names now, or `dockerfile=sha256:<hex>`: the key of the default branch's Dockerfile, or of a draft that waits"
                   }
                 },
                 "required": [
@@ -26686,7 +26957,7 @@
           "Repos"
         ],
         "summary": "Start a setup task for a checkout",
-        "description": "A setup-only task (route `setup`), started at once; its one gate is the proposed settings (as luna.yaml text) with the proof per check. Approving saves them as the repository's settings in the machine (no file is written) and closes the task.",
+        "description": "A setup-only task (route `setup`), started at once. Its one gate shows the proposed settings (`config`, as luna.yaml text), the proposed devcontainer (`devcontainer`: `{ dir, json, dockerfile, dockerignore?, key? }`) and the proof per check. The machine commits the proposal on a branch of its own and proves that commit as a draft. A gate with `blocked: { path, key }` waits for its Dockerfile: approving it approves that key and runs the proof, and the task comes back to the gate (409 `image_not_approved` when the machine refuses the key). Approving a gate that is not blocked saves the settings in the machine, pushes the branch and opens a draft pull request with `luna.yaml` and the devcontainer files. The task closes when the pull request opened, and the gate then has `pr: { url, number }`. When the push or GitHub fails, the task stays at the gate, and a second approval tries again. A repository that can have no pull request (no GitHub remote, or no account) closes without one. The machine writes no file in the checkout.",
         "requestBody": {
           "required": true,
           "content": {
@@ -32789,8 +33060,8 @@
         "tags": [
           "Repos"
         ],
-        "summary": "Prove a repository's settings in the sandbox",
-        "description": "Starts a job that runs every check of the repository's settings (in the machine, never its luna.yaml) once in a throwaway clone; read it with `GET /repos/config/prove/{id}`. A proof already running for the repository is answered instead of a second one. 503 `sandbox_off` when the machine has no sandbox.",
+        "summary": "Prove a repository's settings, or a draft of them, in the sandbox",
+        "description": "Starts a job that runs the checks of a config once in the repository's proof clone; read it with `GET /repos/config/prove/{id}`. With only `repoPath`, the config is the repository's settings in the machine (never its luna.yaml), on the default branch. A `ref`, a `text` or a `smoke` makes it a draft: the text (else `luna.yaml` at the commit, else the settings) is proven at that commit, on its own policy and the commit's own devcontainer, with no project secret. The job's `image` says what a draft's checks run in. `checks` names the checks to run. Without it, every check runs, then the app start. With it, the app starts only when the list names `luna-app`. One proof runs for a repository at a time: the same request is answered with the running job, any other with 409 `proof_running` and that job's id in `job`. 400 for a ref the checkout does not have, a check the config does not name, or a `smoke` with a config that has a check named `agent smoke`. 503 `sandbox_off` when the machine has no sandbox.",
         "requestBody": {
           "required": true,
           "content": {
@@ -32801,6 +33072,29 @@
                   "repoPath": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "checks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 100
+                  },
+                  "smoke": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
                   }
                 },
                 "required": [
@@ -32843,6 +33137,16 @@
           },
           "403": {
             "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
             "content": {
               "application/json": {
                 "schema": {
@@ -32906,7 +33210,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The job: running, done or failed",
+            "description": "The job: running (with the reports of the checks that ended), blocked (a draft's Dockerfile waits for approval), done or failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -54807,7 +55111,7 @@
           "Agents"
         ],
         "summary": "Make a limited token for an agent",
-        "description": "It opens `POST /agent/mcp` and no other route: whoever holds it reads tickets, pull requests and Jira, and proposes changes, which only a person applies. The answer is the one time that `token` is shown. `session` names the session that it is for: its proposals are that session's. Without it they are a terminal's, and wait in the inbox. It lives for `hours`: left out, a day for a session and 90 days for a terminal.",
+        "description": "It opens `POST /agent/mcp` and no other route: whoever holds it reads tickets, pull requests and Jira, and proposes changes, which only a person applies. The answer is the one time that `token` is shown. `session` names the session that it is for: its proposals are that session's. Without it they are a terminal's, and wait in the inbox. It lives for `hours`: left out, a day for a session and 90 days for a terminal. `scope` says which tools it opens: `full` (left out) opens every tool, and `setup` opens only `repo_health`, `config_check` and `config_prove`. A `setup` token takes no `session`. The answer says the `scope` that the token has.",
         "requestBody": {
           "required": true,
           "content": {
@@ -55037,7 +55341,7 @@
           "Agents"
         ],
         "summary": "The machine's MCP server",
-        "description": "Streamable HTTP of the Model Context Protocol, without a session: each request stands alone. It takes an agent's token (`POST /agent/tokens`) and never the machine's own, also on a machine that asks for none. An answer is JSON; a call of `changes_propose`, which waits for a person for up to 4 minutes, is a stream of events. An agent makes 120 calls a minute at most, and 20 of them can reach Jira or GitHub. No tool applies what it proposes: `POST /changes/{id}/apply` does, with the machine's token.",
+        "description": "Streamable HTTP of the Model Context Protocol, without a session: each request stands alone. It takes an agent's token (`POST /agent/tokens`) and never the machine's own, also on a machine that asks for none. An answer is JSON. A call of `changes_propose`, which waits for a person, or of `config_prove`, which waits for a check to end, is a stream of events: each waits 4 minutes at most. An agent makes 120 calls a minute at most, and 20 of them can reach Jira or GitHub. No tool applies what it proposes: `POST /changes/{id}/apply` does, with the machine's token. A token of the `setup` scope lists and runs only `repo_health`, `config_check` and `config_prove`. Every other token has those three beside its own tools.",
         "security": [
           {
             "agentToken": []

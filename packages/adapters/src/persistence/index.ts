@@ -66,6 +66,7 @@ export * from "./migrations/1796600000000-AddJiraActivity.ts";
 export * from "./migrations/1796700000000-AddGitHubActivity.ts";
 export * from "./migrations/1796800000000-AddChangeSets.ts";
 export * from "./migrations/1796900000000-AddAgentTokens.ts";
+export * from "./migrations/1797000000000-AddAgentTokenScope.ts";
 export * from "./migrations/index.ts";
 export * from "./ops/idempotency-store.ts";
 export * from "./ops/job-store.ts";

@@ -7,7 +7,7 @@ import { type EndedTicket, type InboxSource, type JiraMove, type NoticeSubject, 
 import { TransitionError } from "@hardness/domain/tasks";
 import { type HintTarget, type InboxHints, HintNotAllowedError, hintTarget, runHint } from "./inbox-hints.ts";
 import type { InboxStore, NoticeCursor } from "./inbox-store.ts";
-import { ApproverRequiredError, ConfigRebuildError, CoverageGapsError, NotReleaseOwnerError, OutsideApproverRequiredError, SameApproverError, SplitChangedError, SplitNotValidError, StaleGateError, TaskBusyError, TaskNotFoundError } from "@application/pipeline/pipeline.ts";
+import { ApproverRequiredError, ConfigRebuildError, CoverageGapsError, NotReleaseOwnerError, OutsideApproverRequiredError, SameApproverError, SetupImageError, SplitChangedError, SplitNotValidError, StaleGateError, TaskBusyError, TaskNotFoundError } from "@application/pipeline/pipeline.ts";
 import { Poke } from "@application/ops/poke.ts";
 import { MINUTE_MS, Ticker } from "./ticker.ts";
 
@@ -100,7 +100,7 @@ export interface InboxMessage {
 /** The refusals of a decision, with the codes `POST /tasks/{id}/decision` answers them with. Built on use, not at load: the classes come through a cycle with the pipeline. */
 const refusals = (): ReadonlyArray<readonly [abstract new (...args: never[]) => Error, string]> => [
   [TaskNotFoundError, "not_found"], [TransitionError, "invalid_transition"], [TaskBusyError, "task_busy"], [StaleGateError, "stale_gate"], [ApproverRequiredError, "approver_required"], [SameApproverError, "same_approver"],
-  [OutsideApproverRequiredError, "outside_approver_required"], [NotReleaseOwnerError, "not_release_owner"], [CoverageGapsError, "coverage_gaps"], [SplitChangedError, "split_changed"], [SplitNotValidError, "split_not_valid"], [ConfigRebuildError, "config_changed"],
+  [OutsideApproverRequiredError, "outside_approver_required"], [NotReleaseOwnerError, "not_release_owner"], [CoverageGapsError, "coverage_gaps"], [SplitChangedError, "split_changed"], [SplitNotValidError, "split_not_valid"], [ConfigRebuildError, "config_changed"], [SetupImageError, "image_not_approved"],
 ];
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

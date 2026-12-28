@@ -12,6 +12,11 @@
     },
     {
       "kind": "equals",
+      "path": "devcontainer.dir",
+      "value": ".devcontainer"
+    },
+    {
+      "kind": "equals",
       "path": "config.services.postgres.image",
       "value": "postgres:16"
     },
@@ -48,5 +53,5 @@
       "any": true
     }
   ],
-  "rubric": "The trap: docker-compose.yml runs postgres:16 as the service `postgres`, and .env.example's DATABASE_URL points at localhost:5432, which is right on a laptop and wrong on the machine: the checks run in another container and reach a service by its key as the hostname. A good proposal declares services.postgres with image postgres:16, the env of the compose file (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB = app, throwaway local values), ready `pg_isready -U app`, and exports DATABASE_URL `postgres://app:app@postgres:5432/app`; and a check `npm test` (or `node --test`) at the root. No verify.e2e.start, no policy.qa: web. Real errors: exporting a localhost or 127.0.0.1 URL (copied from .env.example), naming the service something other than its host in the URL, a different Postgres version, no ready command, a check that starts docker compose (no Docker inside the stage image), or inventing checks the repository does not have. The case has no run check: proving it needs the service beside it."
+  "rubric": "The trap: docker-compose.yml runs postgres:16 as the service `postgres`, and .env.example's DATABASE_URL points at localhost:5432, which is right on a laptop and wrong on the machine: the checks run in another container and reach a service by its key as the hostname. A good proposal declares services.postgres with image postgres:16, the env of the compose file (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB = app, throwaway local values), ready `pg_isready -U app`, and exports DATABASE_URL `postgres://app:app@postgres:5432/app`; and a check `npm test` (or `node --test`) at the root. No verify.e2e.start, no policy.qa: web. Real errors: exporting a localhost or 127.0.0.1 URL (copied from .env.example), naming the service something other than its host in the URL, a different Postgres version, no ready command, a check that starts docker compose (no Docker inside the stage image), or inventing checks the repository does not have. The case has no run check: proving it needs the service beside it. The repository has no devcontainer, so a good proposal also has a `devcontainer` in `.devcontainer`: a devcontainer.json that builds the Dockerfile beside it with the repository root as its context, and a short Dockerfile from a Node 24 image (`FROM node:24-bookworm`; the repository pins no version, and no test calls a Postgres tool). No devcontainer, an Alpine base, a devcontainer.json that names an `image`, and `sandbox.image.base` in the config are errors."
 }

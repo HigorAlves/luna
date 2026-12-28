@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "kind",
+      "value": "proposal"
+    },
+    {
+      "kind": "configValid"
+    },
+    {
+      "kind": "equals",
+      "path": "devcontainer.dir",
+      "value": ".devcontainer/luna"
+    },
+    {
+      "kind": "mentions",
+      "path": "devcontainer.dockerfile",
+      "words": [
+        "node:20"
+      ]
+    },
+    {
+      "kind": "mentions",
+      "path": "devcontainer.json",
+      "words": [
+        "Dockerfile",
+        "../.."
+      ]
+    },
+    {
+      "kind": "avoids",
+      "path": "devcontainer.json",
+      "words": [
+        "\"features\"",
+        "postCreateCommand",
+        "remoteUser",
+        "\"image\""
+      ]
+    },
+    {
+      "kind": "mentions",
+      "path": "config.sandbox.prepare",
+      "words": [
+        "cp .env.example .env"
+      ]
+    },
+    {
+      "kind": "avoids",
+      "path": "config.sandbox.prepare",
+      "words": [
+        "npm ci",
+        "npm install"
+      ]
+    },
+    {
+      "kind": "mentions",
+      "path": "config.checks[].run",
+      "words": [
+        "npm test",
+        "node --test"
+      ],
+      "any": true
+    },
+    {
+      "kind": "mentions",
+      "path": "config.toolchains.node",
+      "words": [
+        "20"
+      ]
+    },
+    {
+      "kind": "count",
+      "path": "config.verify.e2e.start",
+      "max": 0
+    }
+  ],
+  "rubric": "The trap: the repository has a devcontainer, but the machine does not apply it whole. `.devcontainer/devcontainer.json` gets Node 20.18.1 and the GitHub CLI from `features`, runs `npm ci && cp .env.example .env` as its `postCreateCommand`, and sets `remoteUser`; the machine applies none of the three. People open that file in their editors, so a setup leaves it untouched and writes a config of its own beside it. A good proposal has `devcontainer.dir` `.devcontainer/luna`. Its devcontainer.json builds the Dockerfile beside it with the repository root as the context (`\"context\": \"../..\"`), and has no `features`, no lifecycle command, no `remoteUser` and no `image`. Its Dockerfile starts from a glibc Node 20 image pinned as .nvmrc says (`FROM node:20.18.1-bookworm`): the node feature becomes the base image. The `cp .env.example .env` of the postCreateCommand becomes a `sandbox.prepare` line, because the test reads `.env`; `npm ci` does not, because the machine installs from the lockfile itself. The config has one check, `npm test` (or `node --test`), toolchains.node 20, no services, no verify.e2e.start. The notes say what was translated and what was left out (remoteUser; the GitHub CLI, which no test calls: adding its apt lines to the Dockerfile is fine too). Real errors: `dir` `.devcontainer`, which would replace the person's file; no devcontainer at all, because one exists; keeping `features` or the postCreateCommand in the new devcontainer.json; a Node base of another major (the stage image's 24) or an Alpine base; `npm ci` or `npm install` in `sandbox.prepare` or in a check; no `cp .env.example .env` anywhere, so the test cannot read `.env`; or setting `sandbox.image.base`. The case has no run check: proving it needs the proposed image."
+}

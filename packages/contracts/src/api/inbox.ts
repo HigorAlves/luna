@@ -41,6 +41,8 @@ export const InboxRef = z.object({
   url: z.string().nullable(),
   /** `github.com`, a GitHub Enterprise host, a Jira site; null when it has none. */
   host: z.string().nullable(),
+  /** A `base` item whose Dockerfile is of a draft (RFC 0019): the branch or the commit that the draft's proof named. Absent for anything else. */
+  branch: z.string().optional(),
 });
 export type InboxRef = z.infer<typeof InboxRef>;
 

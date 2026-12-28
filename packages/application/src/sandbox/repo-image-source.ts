@@ -1,6 +1,7 @@
-// Where a repository's base image comes from: its luna.yaml (`sandbox.image.base`), else its `.devcontainer/devcontainer.json` (or
-// `.devcontainer.json`) read from the default branch of the USER's checkout (`origin/HEAD`, else main, else master), never the working tree
-// and never a card's folder: a `git checkout` of another branch must not change the image. luna.yaml wins.
+// Where a repository's base image comes from: its luna.yaml (`sandbox.image.base`), else its devcontainer (`.devcontainer/luna/devcontainer.json`,
+// else `.devcontainer/devcontainer.json`, else `.devcontainer.json`) read from the default branch of the USER's checkout (`origin/HEAD`, else main,
+// else master), never the working tree and never a card's folder: a `git checkout` of another branch must not change the image. luna.yaml wins.
+// A draft proof reads the same at the commit it names (`forCommit`), with the base of the text under proof (RFC 0019).
 // The machine's policy bounds the source: `images.devcontainer: deny` turns the reader off, `images.repo_base: deny` refuses its image.
 // The same answer feeds the image build, the approval gate, repo health and the container env of a repo's own commands.
 import { dirname, isAbsolute, join, posix } from "node:path";
@@ -44,6 +45,9 @@ export interface RepoImageSourceOf {
 
 export interface RepoImageSource {
   for(repoPath: string): Promise<RepoImageSourceOf>;
+  /** The source of a draft: the devcontainer at `commit` of the user's checkout, and `ownBase` (the `sandbox.image.base` of the text under proof,
+   *  already held within the machine's policy) in place of the stored settings'. Throws when git cannot read the commit. */
+  forCommit(repoPath: string, commit: string, ownBase: string | null): Promise<RepoImageSourceOf>;
 }
 
 export interface RepoImageSourceDeps {
@@ -56,7 +60,10 @@ export interface RepoImageSourceDeps {
   read?: (path: string) => Promise<string | null>;
 }
 
-const FILES = [".devcontainer/devcontainer.json", ".devcontainer.json"];
+/** The first that exists is the whole answer. The `luna` config is first: a setup writes it beside a devcontainer that has a field the machine does not apply. */
+const FILES = [".devcontainer/luna/devcontainer.json", ".devcontainer/devcontainer.json", ".devcontainer.json"];
+/** The commits kept: each repository's default branch, and the drafts under proof. */
+const MEMO_MAX = 64;
 const MAX_BYTES = 256 * 1024;
 const DOCKERFILE_NOT_APPLIED = "devcontainer.json build.dockerfile: not applied:";
 const ARG_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -75,8 +82,8 @@ type Loaded = { parsed: ReturnType<typeof devcontainerOf>; found: string; docker
 
 export function repoImageSource(deps: RepoImageSourceDeps): RepoImageSource {
   const present = deps.read ?? readFileOrNull(deps.fs);
-  // The latest answer for each repository: `containerEnvOf` asks on every check command.
-  const memo = new Map<string, { commit: string; loaded: Loaded | null }>();
+  // What each commit says, by repository and commit: `containerEnvOf` asks on every check command, and a draft's read keeps the default branch's answer.
+  const memo = new Map<string, Loaded | null>();
   /** The Dockerfile and its context at `commit`; the path and context are relative to devcontainer.json's folder. */
   const dockerfileOf = async (repoPath: string, commit: string, dir: string, build: { dockerfile: string; context: string | null; args: Record<string, string> }): Promise<Dockerfile> => {
     const leaves = (raw: string) => isAbsolute(raw) || raw.startsWith("/");
@@ -96,8 +103,14 @@ export function repoImageSource(deps: RepoImageSourceDeps): RepoImageSource {
     return { ok: true, dockerfile: { path, commit, contextRel, args, text, ...(ignore !== undefined ? { ignore } : {}), key: dockerfileKey({ text, args, context: contextRel, ignore }) } };
   };
   const load = async (repoPath: string, commit: string): Promise<Loaded | null> => {
-    const known = memo.get(repoPath);
-    if (known?.commit === commit) return known.loaded;
+    const key = `${repoPath}\0${commit}`;
+    if (memo.has(key)) {
+      // Asked again: it is the newest, so the commits nobody asks for are the ones dropped.
+      const known = memo.get(key) ?? null;
+      memo.delete(key);
+      memo.set(key, known);
+      return known;
+    }
     let loaded: Loaded | null = null;
     for (const file of FILES) {
       const blob = await deps.git.blobAt(repoPath, commit, file, MAX_BYTES);
@@ -106,13 +119,48 @@ export function repoImageSource(deps: RepoImageSourceDeps): RepoImageSource {
       loaded = { parsed, found: file, dockerfile: parsed.ok && parsed.dockerfile ? await dockerfileOf(repoPath, commit, dirname(file), parsed.dockerfile) : null };
       break;
     }
-    memo.set(repoPath, { commit, loaded });
+    memo.set(key, loaded);
+    while (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value!);
     return loaded;
   };
+  const noneOf = (own: string | null): RepoImageSourceOf => ({ base: own, origin: own ? "luna.yaml" : null, containerEnv: {}, notes: [], bounds: [], dockerfile: null });
+  /** What a commit's devcontainer gives a repository whose own base is `own`, within the machine's policy. */
+  const applied = (own: string | null, loaded: Loaded): RepoImageSourceOf => {
+    const none = noneOf(own);
+    const { parsed } = loaded;
+    if (!parsed.ok) return { ...none, notes: [`${safe(parsed.reason).slice(0, 300)}: not applied`] };
+    const extra: string[] = [];
+    const bounds: string[] = [];
+    let base = own;
+    let origin = none.origin;
+    if (!own && parsed.image) {
+      if (deps.machinePolicy.images.repo_base === "deny") {
+        bounds.push(`devcontainer.json image "${safe(parsed.image).slice(0, 200)}" is refused by the machine's sandbox policy (images.repo_base: deny); the machine's image runs`);
+      } else {
+        base = parsed.image;
+        origin = "devcontainer";
+      }
+    }
+    let dockerfile: RepoDockerfile | null = null;
+    if (parsed.dockerfile) {
+      if (base) extra.push(`${DOCKERFILE_NOT_APPLIED} ${origin === "luna.yaml" ? "luna.yaml sandbox.image.base" : "the devcontainer image"} wins`);
+      else if (deps.machinePolicy.images.repo_base === "deny") {
+        bounds.push("devcontainer.json build.dockerfile is refused by the machine's sandbox policy (images.repo_base: deny); the machine's image runs");
+      } else if (loaded.dockerfile?.ok) dockerfile = loaded.dockerfile.dockerfile;
+      else if (loaded.dockerfile) extra.push(`${DOCKERFILE_NOT_APPLIED} ${loaded.dockerfile.reason}`);
+    }
+    const notes = [...parsed.notApplied, ...extra].map((line) => safe(line).slice(0, 400));
+    return { base, origin, containerEnv: parsed.containerEnv, notes, bounds, dockerfile };
+  };
   return {
+    async forCommit(repoPath, commit, ownBase) {
+      if (deps.machinePolicy.images.devcontainer === "deny") return noneOf(ownBase);
+      const loaded = await load(repoPath, commit);
+      return loaded ? applied(ownBase, loaded) : noneOf(ownBase);
+    },
     async for(repoPath) {
       const own = (await deps.policies.for(repoPath)).factory.sandbox.image.base;
-      const none: RepoImageSourceOf = { base: own, origin: own ? "luna.yaml" : null, containerEnv: {}, notes: [], bounds: [], dockerfile: null };
+      const none = noneOf(own);
       if (deps.machinePolicy.images.devcontainer === "deny") return none;
       const inCheckout = async (): Promise<boolean> => {
         for (const file of FILES) if ((await present(join(repoPath, file))) !== null) return true;
@@ -129,30 +177,7 @@ export function repoImageSource(deps: RepoImageSourceDeps): RepoImageSource {
       // A repository with no default branch and no devcontainer has nothing to say.
       if (!def) return (await inCheckout()) ? { ...none, notes: ["the repository has no default branch (origin/HEAD, main or master): the devcontainer in your checkout is not applied"] } : none;
       if (!loaded) return (await inCheckout()) ? { ...none, notes: [`devcontainer.json is in your checkout but not on ${safe(def.ref).slice(0, 100)}: not applied until merged`] } : none;
-      const { parsed } = loaded;
-      if (!parsed.ok) return { ...none, notes: [`${safe(parsed.reason).slice(0, 300)}: not applied`] };
-      const extra: string[] = [];
-      const bounds: string[] = [];
-      let base = own;
-      let origin = none.origin;
-      if (!own && parsed.image) {
-        if (deps.machinePolicy.images.repo_base === "deny") {
-          bounds.push(`devcontainer.json image "${safe(parsed.image).slice(0, 200)}" is refused by the machine's sandbox policy (images.repo_base: deny); the machine's image runs`);
-        } else {
-          base = parsed.image;
-          origin = "devcontainer";
-        }
-      }
-      let dockerfile: RepoDockerfile | null = null;
-      if (parsed.dockerfile) {
-        if (base) extra.push(`${DOCKERFILE_NOT_APPLIED} ${origin === "luna.yaml" ? "luna.yaml sandbox.image.base" : "the devcontainer image"} wins`);
-        else if (deps.machinePolicy.images.repo_base === "deny") {
-          bounds.push("devcontainer.json build.dockerfile is refused by the machine's sandbox policy (images.repo_base: deny); the machine's image runs");
-        } else if (loaded.dockerfile?.ok) dockerfile = loaded.dockerfile.dockerfile;
-        else if (loaded.dockerfile) extra.push(`${DOCKERFILE_NOT_APPLIED} ${loaded.dockerfile.reason}`);
-      }
-      const notes = [...parsed.notApplied, ...extra].map((line) => safe(line).slice(0, 400));
-      return { base, origin, containerEnv: parsed.containerEnv, notes, bounds, dockerfile };
+      return applied(own, loaded);
     },
   };
 }

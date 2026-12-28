@@ -20,7 +20,8 @@ type Asked = { name: string; args: unknown; caller: AgentToken; signal: AbortSig
 function wire({ token = MACHINE as string | null, answer = async (_: Asked): Promise<ToolAnswer> => ({ text: "Nothing.", isError: false }) } = {}) {
   const asked: Asked[] = [];
   const tools = {
-    list: Object.entries(SESSION_TOOLS).map(([name, { description, input, own }]) => ({ name: name as SessionToolName, description, input, readOnly: name !== "changes_propose", own: own ?? false })),
+    // As `SessionTools.list` reads the tools: a tool is read-only unless it says that it is not.
+    list: Object.entries(SESSION_TOOLS).map(([name, { description, input, readOnly, own, setup }]) => ({ name: name as SessionToolName, description, input, readOnly: readOnly ?? true, own: own ?? false, setup: setup ?? false })),
     call: async (name: string, args: unknown, caller: AgentToken, signal?: AbortSignal) => {
       const call = { name, args, caller, signal };
       asked.push(call);
@@ -70,6 +71,17 @@ describe("the tokens of agents", () => {
     expect(await send("DELETE", `/agent/tokens/${made.body.id}`)).toMatchObject({ status: 404, body: { error: "not_found" } });
     expect((await send("DELETE", "/agent/tokens/not-an-id")).status).toBe(404);
     expect((await send("POST", "/agent/tokens", { label: "" })).status).toBe(400);
+  });
+
+  it("say what they open: every tool when nobody says, the setup tools alone when asked", async () => {
+    const { send } = wire();
+    const made = await send("POST", "/agent/tokens", { label: "Luna mod for Claude Code", scope: "setup" });
+    expect(made).toMatchObject({ status: 201, body: { id: expect.any(String), expiresAt: expect.any(String), token: expect.stringMatching(/^luna_agent_/), scope: "setup", session: null } });
+    expect((await send("POST", "/agent/tokens", { label: "My terminal" })).body).toMatchObject({ scope: "full" });
+    expect((await send("POST", "/agent/tokens", { label: "Export", session: "s1", scope: "full" })).body).toMatchObject({ scope: "full", session: "s1" });
+    expect(((await send("GET", "/agent/tokens")).body.tokens as Array<{ scope: string }>).map((t) => t.scope).sort()).toEqual(["full", "full", "setup"]);
+    expect(await send("POST", "/agent/tokens", { label: "Export", session: "s1", scope: "setup" })).toMatchObject({ status: 400, body: { error: "invalid_request", message: "a setup token takes no session" } });
+    expect((await send("POST", "/agent/tokens", { label: "x", scope: "everything" })).status).toBe(400);
   });
 
   it("make no other token, and open nothing but the MCP server", async () => {
@@ -136,6 +148,53 @@ describe("the MCP server", () => {
     expect(session.list).toContain("task_comment");
     expect(session.told).toContain("task_status");
     expect(session.wrote).toMatchObject({ isError: false });
+  });
+
+  it("has the setup tools alone for a setup token, and says what they are for", async () => {
+    const { connect, make, asked } = wire();
+    const { client, types } = await connect((await make({ label: "Luna mod for Claude Code", scope: "setup" })).token);
+    // A proof starts sandbox work that runs a caller's commands: its hint is not read-only, so a client asks its person before the call.
+    expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([["repo_health", true], ["config_check", true], ["config_prove", false]]);
+    const told = client.getInstructions() ?? "";
+    for (const name of ["repo_health", "config_check", "config_prove"]) expect(told).toContain(name);
+    for (const other of ["changes_propose", "work_status", "task_"]) expect(told).not.toContain(other);
+    expect(await client.callTool({ name: "ticket_read", arguments: { ticket: "LUNA-14" } })).toMatchObject({ isError: true });
+    expect(await client.callTool({ name: "changes_propose", arguments: { title: "Smaller", why: "Too big", rows: [{ kind: "comment", on: "LUNA-14", body: "x" }] } })).toMatchObject({ isError: true });
+    expect(asked).toEqual([]);
+    expect(await client.callTool({ name: "config_check", arguments: { text: "checks: []" } })).toMatchObject({ isError: false, content: [{ type: "text", text: "Nothing." }] });
+    expect(asked).toMatchObject([{ name: "config_check", args: { text: "checks: []" }, caller: { scope: "setup", session: null } }]);
+    // A proof waits for its next check, so it answers on a stream.
+    await client.callTool({ name: "config_prove", arguments: { job: "j1", seen: 2 } });
+    expect(asked[1]).toMatchObject({ name: "config_prove", args: { job: "j1", seen: 2 } });
+    expect(types.at(-1)).toContain("text/event-stream");
+    await client.close();
+  });
+
+  it("answers one call that stands alone, as the mod asks for a repository's health", async () => {
+    const { send, make, asked } = wire({ answer: async () => ({ text: "acme/app: linked, 2 checks, image ready\n\nLuna machine: healthy", isError: false }) });
+    const { token } = await make({ label: "Luna mod for Claude Code", scope: "setup" });
+    const call = (name: string) => send("POST", "/agent/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { repo: "/Users/me/Developer/app/src" } } }, token, ACCEPT);
+    const answer = await call("repo_health");
+    expect(answer).toMatchObject({ status: 200, body: { jsonrpc: "2.0", id: 1, result: { isError: false, content: [{ type: "text", text: expect.stringMatching(/^acme\/app: linked/) }] } } });
+    expect(answer.type).toContain("application/json");
+    expect(asked).toMatchObject([{ name: "repo_health", args: { repo: "/Users/me/Developer/app/src" } }]);
+    // A tool that this token does not have reads as one that the machine does not have.
+    expect(JSON.stringify((await call("ticket_list")).body)).toMatch(/ticket_list not found/);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("gives the fixed words of an answer beside its text, and no such field for an answer that has none", async () => {
+    const structured = { machine: "ok", repository: "attention" };
+    const { send, connect, make } = wire({ answer: async ({ name }) => (name === "repo_health" ? { text: "acme/app: linked, a Dockerfile waits for approval", isError: false, structured } : { text: "Nothing.", isError: false }) });
+    const { token } = await make({ label: "Luna mod for Claude Code", scope: "setup" });
+    const call = (name: string, args: Record<string, unknown>) => send("POST", "/agent/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, token, ACCEPT);
+    // What the plugin's mod reads: `structuredContent`, beside `content`.
+    expect((await call("repo_health", { repo: "acme/app" })).body.result).toEqual({ isError: false, content: [{ type: "text", text: "acme/app: linked, a Dockerfile waits for approval" }], structuredContent: structured });
+    expect((await call("config_check", { text: "checks: []" })).body.result).toEqual({ isError: false, content: [{ type: "text", text: "Nothing." }] });
+    // The SDK's own client reads it too.
+    const { client } = await connect(token);
+    expect(await client.callTool({ name: "repo_health", arguments: { repo: "acme/app" } })).toMatchObject({ isError: false, structuredContent: structured });
+    await client.close();
   });
 
   it("gives a tool's own error as one, and a wrong argument too", async () => {

@@ -5,6 +5,10 @@ import { z } from "zod";
 export const SESSION_TOKEN_HOURS = 24;
 export const TERMINAL_TOKEN_HOURS = 90 * 24;
 
+/** Which tools a token opens (RFC 0019): every tool (`full`), or the tools that set a repository up and no other (`setup`). */
+export const AgentTokenScope = z.enum(["full", "setup"]);
+export type AgentTokenScope = z.infer<typeof AgentTokenScope>;
+
 /** `POST /agent/tokens`. */
 export const AgentTokenInput = z
   .object({
@@ -13,6 +17,8 @@ export const AgentTokenInput = z
     /** The session that Luna runs. Without it the token is a terminal's, and its proposals wait in the inbox. */
     session: z.string().min(1).max(200).optional(),
     hours: z.number().int().min(1).max(365 * 24).optional(),
+    /** Left out: `full`. A `setup` token takes no `session`. */
+    scope: AgentTokenScope.optional(),
   })
   .strict();
 export type AgentTokenInput = z.infer<typeof AgentTokenInput>;
@@ -22,6 +28,7 @@ export const AgentToken = z.object({
   id: z.string(),
   label: z.string(),
   session: z.string().nullable(),
+  scope: AgentTokenScope,
   createdAt: z.string(),
   expiresAt: z.string(),
   /** To the minute; null when nobody used it yet. */

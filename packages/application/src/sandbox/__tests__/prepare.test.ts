@@ -1,5 +1,5 @@
 // The prepare step: the repository's own commands, run once in the sandbox after an install, so a clone has what its checks and its reviewer need built.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -9,7 +9,7 @@ import { sandboxPort } from "@hardness/testing/adapters/docker";
 import type { SandboxExec } from "@application/shared/ports/sandbox.ts";
 import type { InstallOutcome } from "../install.ts";
 import { PolicyStore } from "@application/projects/policy.ts";
-import { type PrepareDeps, ensurePrepared, withPrepare } from "../prepare.ts";
+import { type PrepareDeps, ensurePrepared, forgetPrepared, withPrepare } from "../prepare.ts";
 
 const root = mkdtempSync(join(tmpdir(), "prepare-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -94,6 +94,92 @@ describe("ensurePrepared", () => {
     expect(runs).toHaveLength(2);
     await ensurePrepared({ ...deps, policies: { for: async (repo) => { const p = await deps.policies.for(repo); return { ...p, factory: { ...p.factory, sandbox: { ...p.factory.sandbox, prepare: ["pnpm build:other"] } } }; } } }, input);
     expect(runs).toHaveLength(3);
+  });
+
+  it("runs again in a clone that moved to another commit, and the install's own key stays (a proof's clone)", async () => {
+    const { deps, runs, input } = setup({ prepare: ["pnpm build:libs"] });
+    const stamp = stampOf(deps.stateDir, input.taskId, input.workspace);
+    mkdirSync(join(stamp, ".."), { recursive: true });
+    writeFileSync(stamp, JSON.stringify({ key: "install-key-1" }));
+    await ensurePrepared(deps, input);
+    // The clone is at another commit now: what the commands built is of the old one.
+    await forgetPrepared(deps.stateDir, input.taskId, input.workspace);
+    expect(JSON.parse(readFileSync(stamp, "utf8"))).toEqual({ key: "install-key-1" });
+    await ensurePrepared(deps, input);
+    expect(runs).toHaveLength(2);
+    // A clone with no stamp has nothing to forget.
+    await forgetPrepared(deps.stateDir, input.taskId, "/ws/repo/never-installed");
+  });
+
+  describe("in a clone that stays between runs of different configs (a repository's proof clone)", () => {
+    /** The prepare step with the clone kept, and a policy whose prepare commands the test changes between runs. */
+    const kept = (first: string[]) => {
+      const made = setup({ prepare: first });
+      let commands = first;
+      const removed: string[] = [];
+      const deps: PrepareDeps = {
+        ...made.deps,
+        policies: { for: async (repo) => { const p = await made.deps.policies.for(repo); return { ...p, factory: { ...p.factory, sandbox: { ...p.factory.sandbox, prepare: commands } } }; } },
+        kept: { is: (workspace) => workspace.endsWith("/luna-proof-draft"), removeBuilt: async (workspace) => void removed.push(workspace) },
+      };
+      const input = { ...made.input, workspace: "/ws/repo/luna-proof-draft" };
+      return { ...made, deps, input, removed, set: (next: string[]) => (commands = next) };
+    };
+
+    it("removes what other prepare commands built before the new ones run: text 1 builds dist/, text 2 builds something else", async () => {
+      const { deps, runs, input, removed, set } = kept(["pnpm build:libs"]);
+      await ensurePrepared(deps, input);
+      expect(removed, "the first commands of a clone have nothing to remove").toEqual([]);
+      // The same commands again: nothing runs, nothing is removed.
+      await ensurePrepared(deps, input);
+      expect([runs.length, removed]).toEqual([1, []]);
+      set(["pnpm build:other"]);
+      await ensurePrepared(deps, input);
+      expect(removed).toEqual([input.workspace]);
+      expect(runs.map((run) => run.argv[2])).toEqual(["pnpm build:libs", "pnpm build:other"]);
+    });
+
+    it("removes it when the next config has no prepare command at all: its checks do not pass on a dist/ that it does not build", async () => {
+      const { deps, runs, input, removed, set } = kept(["pnpm build:libs"]);
+      await ensurePrepared(deps, input);
+      set([]);
+      expect(await ensurePrepared(deps, input)).toEqual({ ok: true, ran: [], notes: [], blocked: [] });
+      expect(removed).toEqual([input.workspace]);
+      // Once: the clone holds nothing of the old commands any more.
+      await ensurePrepared(deps, input);
+      expect(removed).toHaveLength(1);
+      // The first commands again build from nothing.
+      set(["pnpm build:libs"]);
+      await ensurePrepared(deps, input);
+      expect([runs.length, removed.length]).toEqual([2, 1]);
+    });
+
+    it("removes what commands that failed half way left, and what an install in between did not: the install writes the stamp anew", async () => {
+      const failing = kept(["pnpm build:libs", "pnpm run codegen"]);
+      await ensurePrepared({ ...failing.deps, exec: async () => ({ code: 2, stdout: "", stderr: "error" }) }, failing.input);
+      failing.set([]);
+      await ensurePrepared(failing.deps, failing.input);
+      expect(failing.removed).toEqual([failing.input.workspace]);
+
+      const { deps, input, removed, set } = kept(["pnpm build:libs"]);
+      await ensurePrepared(deps, input);
+      // Another image: the install ran again, and its stamp names no prepare commands any more.
+      writeFileSync(stampOf(deps.stateDir, input.taskId, input.workspace), JSON.stringify({ key: "install-key-2" }));
+      set([]);
+      await ensurePrepared(deps, input);
+      expect(removed).toEqual([input.workspace]);
+    });
+
+    it("removes nothing in any other clone: a card's workspace keeps what its own runs built", async () => {
+      const { deps, runs, input, removed, set } = kept(["pnpm build:libs"]);
+      const card = { ...input, workspace: "/ws/repo/card-1.verify-run1" };
+      await ensurePrepared(deps, card);
+      set(["pnpm build:other"]);
+      await ensurePrepared(deps, card);
+      set([]);
+      await ensurePrepared(deps, card);
+      expect([runs.length, removed]).toEqual([2, []]);
+    });
   });
 
   it("never stops the run when a command fails: it says so in a note, runs no later command and keeps no stamp, so the next run tries again", async () => {

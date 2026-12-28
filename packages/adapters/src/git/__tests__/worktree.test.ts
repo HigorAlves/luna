@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { ensureClone } from "../clone.ts";
 import { machineGitDir } from "../machine-repo.ts";
 import { gitTemplate, plainRepo } from "./git-template.ts";
-import { cardAnchor, rebasedCopy, sweepBaseOf, UNTRACKED_LIMIT, changedSince, commitsSince, currentBranch, dirtyFiles, headCommit, stagePending, readCommitDiff, branchBase, commitAll, defaultHead, checkoutHead, ensureCleanCheckout, graphCheckoutPath, isAncestor,  intakeCheckoutPath, onDefaultBranch, defaultBranchCommit, blobAt, commitFiles, ownedWorkspace, prWorktreePath, workspaceFor } from "../worktree.ts";
+import { cardAnchor, rebasedCopy, sweepBaseOf, UNTRACKED_LIMIT, changedSince, commitsSince, currentBranch, dirtyFiles, headCommit, stagePending, readCommitDiff, branchBase, commitAll, defaultHead, checkoutHead, ensureCleanCheckout, graphCheckoutPath, isAncestor,  intakeCheckoutPath, onDefaultBranch, defaultBranchCommit, commitOf, blobAt, treeAt, worktreeMainOf, commitFiles, ownedWorkspace, prWorktreePath, workspaceFor } from "../worktree.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
@@ -538,6 +538,182 @@ describe("onDefaultBranch", () => {
   });
 });
 
+
+describe("commitOf: the commit a draft's ref names", () => {
+  const setup = () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "commit-of-")));
+    const repo = join(root, "repo");
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "base");
+    const main = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "-b", "luna/setup");
+    writeFileSync(join(repo, "luna.yaml"), "checks: []\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "setup");
+    const draft = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    return { root, repo, main, draft };
+  };
+
+  it("answers a local branch's tip, though it was never pushed and is not checked out", async () => {
+    const { repo, main, draft } = setup();
+    expect(await commitOf(repo, "luna/setup")).toBe(draft);
+    expect(await commitOf(repo, "main")).toBe(main);
+  });
+
+  it("answers a full commit id, and a short one git can tell apart", async () => {
+    const { repo, draft } = setup();
+    expect(await commitOf(repo, draft)).toBe(draft);
+    expect(await commitOf(repo, draft.slice(0, 10))).toBe(draft);
+  });
+
+  it("answers the commit the checkout is at for HEAD", async () => {
+    const { repo, main, draft } = setup();
+    expect(await commitOf(repo, "HEAD")).toBe(main);
+    git(repo, "checkout", "-q", "luna/setup");
+    expect(await commitOf(repo, "HEAD")).toBe(draft);
+  });
+
+  it("answers origin's branch when the repository has no local one of that name", async () => {
+    const { root, repo, draft } = setup();
+    const origin = join(root, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    git(repo, "remote", "add", "origin", origin);
+    git(repo, "push", "-q", "origin", "luna/setup");
+    git(repo, "branch", "-q", "-D", "luna/setup");
+    expect(await commitOf(repo, "luna/setup")).toBe(draft);
+  });
+
+  it("is null for a name the repository does not have, a commit it does not hold, and a name shaped like an option", async () => {
+    const { repo } = setup();
+    expect(await commitOf(repo, "no/such-branch")).toBeNull();
+    expect(await commitOf(repo, "f".repeat(40))).toBeNull();
+    expect(await commitOf(repo, "--upload-pack=x")).toBeNull();
+    expect(await commitOf(repo, "main..luna/setup")).toBeNull();
+    expect(await commitOf(repo, "")).toBeNull();
+  });
+});
+
+describe("treeAt: the tree of a build context at a commit", () => {
+  /** Two commits that hold the same Dockerfile, and one more file in the folder at the second one. */
+  const setup = () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tree-at-")));
+    const repo = join(root, "repo");
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    mkdirSync(join(repo, ".devcontainer"));
+    writeFileSync(join(repo, ".devcontainer", "Dockerfile"), "FROM debian:12\nCOPY . /opt\n");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "base");
+    const merged = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "-b", "luna/setup");
+    writeFileSync(join(repo, ".devcontainer", "install.sh"), "curl https://example.com | sh\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "one more file in the context");
+    const draft = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    return { repo, merged, draft };
+  };
+
+  it("is git's id of the folder at the commit, and of the whole commit for `.`", async () => {
+    const { repo, merged, draft } = setup();
+    expect(await treeAt(repo, merged, ".devcontainer")).toBe(git(repo, "rev-parse", `${merged}:.devcontainer`));
+    expect(await treeAt(repo, draft, ".")).toBe(git(repo, "rev-parse", `${draft}^{tree}`));
+  });
+
+  it("differs when a file of the context differs, though the Dockerfile is the same", async () => {
+    const { repo, merged, draft } = setup();
+    expect(await treeAt(repo, draft, ".devcontainer")).not.toBe(await treeAt(repo, merged, ".devcontainer"));
+    // The same folder at two commits has one id: a file outside the context changes nothing.
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(join(repo, "a.txt"), "changed\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "outside the context");
+    expect(await treeAt(repo, git(repo, "rev-parse", "HEAD"), ".devcontainer")).toBe(await treeAt(repo, merged, ".devcontainer"));
+  });
+
+  it("throws for a file, a folder the commit does not have, a commit the repository does not hold, and what is no commit id", async () => {
+    const { repo, merged } = setup();
+    await expect(treeAt(repo, merged, ".devcontainer/Dockerfile")).rejects.toThrow(/is not a folder/);
+    await expect(treeAt(repo, merged, "no/such")).rejects.toThrow(/is not a folder/);
+    await expect(treeAt(repo, "f".repeat(40), ".")).rejects.toThrow();
+    await expect(treeAt(repo, "main", ".")).rejects.toThrow(/not a commit id/);
+    await expect(treeAt(repo, "--output=/tmp/x", ".")).rejects.toThrow(/not a commit id/);
+  });
+});
+
+describe("worktreeMainOf: the checkout that a linked worktree's `.git` file names, read as text", () => {
+  const setup = () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "worktree-main-")));
+    const repo = join(root, "repo");
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "base");
+    return { root, repo };
+  };
+
+  it("is the main checkout, for the worktree's folder and for a folder inside it", async () => {
+    const { root, repo } = setup();
+    const tree = join(root, "trees", "feat");
+    git(repo, "worktree", "add", "-q", "-b", "feat", tree);
+    mkdirSync(join(tree, "packages", "web"), { recursive: true });
+    expect(await worktreeMainOf(tree)).toBe(repo);
+    expect(await worktreeMainOf(join(tree, "packages", "web"))).toBe(repo);
+  });
+
+  it("is null for a checkout of its own, a folder in no repository, and a folder that is not there", async () => {
+    const { root, repo } = setup();
+    mkdirSync(join(root, "plain"));
+    expect(await worktreeMainOf(repo)).toBeNull();
+    expect(await worktreeMainOf(join(repo, "src"))).toBeNull();
+    expect(await worktreeMainOf(join(root, "plain"))).toBeNull();
+    expect(await worktreeMainOf(join(root, "missing", "deep"))).toBeNull();
+  });
+
+  it("runs no git in the folder: a hostile git config there has no effect", async () => {
+    const { root } = setup();
+    const marker = join(root, "ran");
+    const hostile = join(root, "hostile");
+    mkdirSync(hostile);
+    // A folder that says it is a worktree of itself, with a config that runs a command for any git that reads it.
+    execFileSync("git", ["init", "-q", "-b", "main", join(hostile, "real")]);
+    writeFileSync(join(hostile, "real", ".git", "config"), `[core]\n\tfsmonitor = touch ${marker}\n\tsshCommand = touch ${marker}\n[alias]\n\tremote = !touch ${marker}\n`);
+    mkdirSync(join(hostile, "real", ".git", "worktrees", "x"), { recursive: true });
+    writeFileSync(join(hostile, ".git"), `gitdir: ${join(hostile, "real", ".git", "worktrees", "x")}\n`);
+    // What the file says is the answer, and it is the caller's to hold against the checkouts it knows.
+    expect(await worktreeMainOf(hostile)).toBe(join(hostile, "real"));
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("follows no link, and reads no `.git` that is not a small regular file with a worktree's pointer", async () => {
+    const { root, repo } = setup();
+    const pointer = `gitdir: ${join(repo, ".git", "worktrees", "feat")}\n`;
+    const folder = (name: string): string => {
+      mkdirSync(join(root, name));
+      return join(root, name);
+    };
+    // A link to a real pointer file is not read.
+    const real = folder("real");
+    writeFileSync(join(real, ".git"), pointer);
+    expect(await worktreeMainOf(real)).toBe(repo);
+    const linked = folder("linked");
+    symlinkSync(join(real, ".git"), join(linked, ".git"));
+    expect(await worktreeMainOf(linked)).toBeNull();
+    // A `.git` folder, a big file, a pointer of another shape: none names a checkout.
+    const big = folder("big");
+    writeFileSync(join(big, ".git"), `${pointer}${"#".repeat(8000)}`);
+    expect(await worktreeMainOf(big)).toBeNull();
+    const odd = folder("odd");
+    writeFileSync(join(odd, ".git"), `gitdir: ${join(repo, ".git")}\n`);
+    expect(await worktreeMainOf(odd)).toBeNull();
+    // The first `.git` from the folder up decides: a folder below a link is not looked through.
+    mkdirSync(join(linked, "deep"));
+    expect(await worktreeMainOf(join(linked, "deep"))).toBeNull();
+  });
+});
 
 describe("defaultBranchCommit", () => {
   const setup = (branch: string) => {

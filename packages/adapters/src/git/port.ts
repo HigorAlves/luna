@@ -6,7 +6,7 @@ import { dropHelperRefs, helperWorkspace, isAncestor, landInWorktree, landPicked
 import { at, configureMachineRepos, machineGitDir, removeNestedRepositories } from "./machine-repo.ts";
 import { pushRemote } from "./push-remote.ts";
 import {
-  branchBase, branchDiffStat, cardAnchor, changedPaths, commitAll, commitFiles, commonGitDir, blobAt, defaultBranch, defaultBranchCommit, defaultBranchFile, defaultHead, diffNameStatus, diffText, dirtyFiles, ensureCleanCheckout,
+  branchBase, branchDiffStat, cardAnchor, changedPaths, commitAll, commitFiles, commitOf, commonGitDir, blobAt, treeAt, defaultBranch, defaultBranchCommit, defaultBranchFile, defaultHead, diffNameStatus, diffText, dirtyFiles, ensureCleanCheckout,
   adoptParent, ensureWorktree, forgetBase, gitIdentity, headCommit, intakeCheckoutPath, leaveStack, lockfilesAt, onDefaultBranch, originSlugOf, ownedWorkspace, prWorktreePath, probeBaseConflict, readCommitDiff, rebaseOntoBase,
   rebaseOntoDefault, removeWorktree, replayAfter, repoHead, removeFiles, resetWorktree, restoreFiles, revertCommit, scopeStartOf, stackOf, unstack, workspaceFor,
 } from "./worktree.ts";
@@ -41,7 +41,9 @@ export const gitPort: GitPort = {
   defaultBranch,
   defaultBranchFile,
   defaultBranchCommit,
+  commitOf,
   blobAt,
+  treeAt,
   onDefaultBranch,
   commonGitDir,
   gitIdentity,

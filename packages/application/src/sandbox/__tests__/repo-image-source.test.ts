@@ -159,6 +159,84 @@ describe("the repository's image source", () => {
     expect(calls.length).toBe(first);
   });
 
+  it("reads the luna config first, then the devcontainer's own two places", async () => {
+    const own = { ".devcontainer/devcontainer.json": '{"image":"node:22","features":{}}', ".devcontainer.json": '{"image":"go:1"}' };
+    const make = (map: Record<string, string>) => repoImageSource({ fs: fsPort, policies: { for: policyOf(null) }, machinePolicy: machine(), git: gitOf(map) });
+    const luna = await make({ ...own, ".devcontainer/luna/devcontainer.json": '{"build":{"dockerfile":"Dockerfile"}}', ".devcontainer/luna/Dockerfile": "FROM node:22\n" }).for("/repo");
+    // The luna config is the whole answer: the devcontainer beside it, with a field the machine does not apply, is not read.
+    expect(luna).toMatchObject({ base: null, notes: [], dockerfile: { path: ".devcontainer/luna/Dockerfile", contextRel: ".devcontainer/luna" } });
+    expect(await make(own).for("/repo")).toMatchObject({ base: "node:22", origin: "devcontainer" });
+    expect(await make({ ".devcontainer.json": '{"image":"go:1"}' }).for("/repo")).toMatchObject({ base: "go:1" });
+  });
+
+  it("says when only the working tree has the luna config", async () => {
+    const source = repoImageSource({ fs: fsPort, policies: { for: policyOf(null) }, machinePolicy: machine(), git: gitOf({}), read: async (path) => (path === "/repo/.devcontainer/luna/devcontainer.json" ? '{"image":"go:1"}' : null) });
+    expect((await source.for("/repo")).notes).toEqual(["devcontainer.json is in your checkout but not on refs/remotes/origin/main: not applied until merged"]);
+  });
+
+  describe("at a commit the caller names (a draft)", () => {
+    const DRAFT = "d".repeat(40);
+    /** A git whose default branch holds `main` and whose draft commit holds `draft`. */
+    const gitAt = (main: Record<string, string>, draft: Record<string, string>, calls: string[] = []) => ({
+      defaultBranchCommit: async () => ({ ref: "refs/remotes/origin/main", commit: COMMIT }),
+      blobAt: async (_repo: string, commit: string, path: string) => {
+        calls.push(`${commit}:${path}`);
+        const map = commit === DRAFT ? draft : main;
+        if (path in map) return { kind: "file" as const, text: map[path]! };
+        return Object.keys(map).some((k) => k.startsWith(`${path}/`)) ? { kind: "tree" as const } : { kind: "absent" as const };
+      },
+    });
+    const stored = { for: async () => { throw new Error("a draft does not read the stored settings"); } };
+
+    it("reads the devcontainer at that commit, and the key of its Dockerfile names that commit as the build's context", async () => {
+      const source = repoImageSource({ fs: fsPort, policies: stored, machinePolicy: machine(), git: gitAt({}, { ".devcontainer/devcontainer.json": '{"build":{"dockerfile":"Dockerfile"},"containerEnv":{"CI":"1"}}', ".devcontainer/Dockerfile": "FROM debian:12\n" }) });
+      const got = await source.forCommit("/repo", DRAFT, null);
+      expect(got).toMatchObject({ base: null, containerEnv: { CI: "1" }, dockerfile: { path: ".devcontainer/Dockerfile", commit: DRAFT, text: "FROM debian:12\n" } });
+      expect(got.dockerfile!.key).toMatch(/^dockerfile=sha256:[0-9a-f]{64}$/);
+    });
+
+    it("takes the base the caller gives (the draft text's), which wins over the devcontainer as luna.yaml's does", async () => {
+      const source = repoImageSource({ fs: fsPort, policies: stored, machinePolicy: machine(), git: gitAt({}, { ".devcontainer.json": '{"image":"go:1"}' }) });
+      expect(await source.forCommit("/repo", DRAFT, "python:3.13")).toMatchObject({ base: "python:3.13", origin: "luna.yaml" });
+      expect(await source.forCommit("/repo", DRAFT, null)).toMatchObject({ base: "go:1", origin: "devcontainer" });
+    });
+
+    it("gives the same key for the same Dockerfile on the default branch and at the draft: the key names no commit", async () => {
+      const files = { ".devcontainer/devcontainer.json": '{"build":{"dockerfile":"Dockerfile"}}', ".devcontainer/Dockerfile": "FROM debian:12\n" };
+      const source = repoImageSource({ fs: fsPort, policies: { for: policyOf(null) }, machinePolicy: machine(), git: gitAt(files, files) });
+      const merged = await source.for("/repo");
+      const draft = await source.forCommit("/repo", DRAFT, null);
+      expect(draft.dockerfile!.key).toBe(merged.dockerfile!.key);
+      expect([merged.dockerfile!.commit, draft.dockerfile!.commit]).toEqual([COMMIT, DRAFT]);
+    });
+
+    it("keeps the default branch's answer when a draft is read: neither is read again", async () => {
+      const calls: string[] = [];
+      const source = repoImageSource({ fs: fsPort, policies: { for: policyOf(null) }, machinePolicy: machine(), git: gitAt({ ".devcontainer.json": '{"image":"go:1"}' }, { ".devcontainer.json": '{"image":"go:2"}' }, calls) });
+      await source.for("/repo");
+      await source.forCommit("/repo", DRAFT, null);
+      const read = calls.length;
+      expect(await source.for("/repo")).toMatchObject({ base: "go:1" });
+      expect(await source.forCommit("/repo", DRAFT, null)).toMatchObject({ base: "go:2" });
+      expect(calls.length).toBe(read);
+    });
+
+    it("is held by the machine's policy as the default branch is", async () => {
+      const files = { ".devcontainer.json": '{"build":{"dockerfile":"Dockerfile"},"containerEnv":{"A":"1"}}', "Dockerfile": "FROM a\n" };
+      const make = (m: Partial<MachinePolicy["images"]>) => repoImageSource({ fs: fsPort, policies: stored, machinePolicy: machine(m), git: gitAt({}, files) });
+      expect(await make({ devcontainer: "deny" }).forCommit("/repo", DRAFT, null)).toEqual({ base: null, origin: null, containerEnv: {}, notes: [], bounds: [], dockerfile: null });
+      const denied = await make({ repo_base: "deny" }).forCommit("/repo", DRAFT, null);
+      expect(denied.dockerfile).toBeNull();
+      expect(denied.bounds[0]).toContain("images.repo_base: deny");
+    });
+
+    it("throws when the commit cannot be read: a draft never runs as if it had no devcontainer", async () => {
+      const git = { ...gitAt({}, {}), blobAt: async () => { throw new Error("git ls-tree failed for dddd"); } };
+      const source = repoImageSource({ fs: fsPort, policies: stored, machinePolicy: machine(), git });
+      await expect(source.forCommit("/repo", DRAFT, null)).rejects.toThrow("git ls-tree failed");
+    });
+  });
+
   it("says a file that does not parse gives nothing", async () => {
     const source = repoImageSource({ fs: fsPort, policies: { for: policyOf(null) }, machinePolicy: machine(), git: gitOf({ ".devcontainer.json": "{ nope" }) });
     const got = await source.for("/repo");

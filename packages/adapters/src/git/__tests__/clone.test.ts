@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { bringBack, copiedSettings, ensureClone, ensurePrClone, freshClone, hostBaselineWorkspace, inUseClones, isClone, isFreshWorkspace, localPrDiff, moveToClone, ownCommitsSince, publishBranch, readCopy, removeCardSiblings, removeClone, removeLeftovers, reviewClone, syncPrHead, unpushedCommits } from "../clone.ts";
+import { bringBack, copiedSettings, ensureClone, ensurePrClone, freshClone, hostBaselineWorkspace, hostProofWorkspace, inUseClones, isClone, isFreshWorkspace, localPrDiff, moveToClone, ownCommitsSince, publishBranch, readCopy, removeCardSiblings, removeClone, removeLeftovers, reviewClone, syncPrHead, unpushedCommits } from "../clone.ts";
 import { configureMachineRepos, machineGitDir, machineRepoRoot } from "../machine-repo.ts";
 import { gitTemplate } from "./git-template.ts";
 import { branchBase, changedPaths, commitAll, ensureWorktree, nestedLockfilesAt, removeWorktree, scopeStartOf, workspaceFor } from "../worktree.ts";
@@ -197,6 +197,214 @@ describe("a card's workspace is a folder and a repository of the machine's", () 
 function removeFolderOnly(path: string): void {
   execFileSync("rm", ["-rf", path]);
 }
+
+describe("a workspace at a commit the caller names (a proof's clone)", () => {
+  /** A repository with `main`, and a branch `luna/setup` one commit ahead (`luna.yaml`) that is not checked out and was never pushed. */
+  function drafted(prefix: string) {
+    const { root, repo, dir } = repository(prefix);
+    const main = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "-b", "luna/setup");
+    writeFileSync(join(repo, "luna.yaml"), "checks: []\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "setup");
+    const draft = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    return { root, repo, main, draft, workspace: { path: join(dir, "luna-proof"), branch: "luna-proof" } };
+  }
+
+  it("starts at exactly that commit, which needs no push and is not the repository's head", async () => {
+    const { repo, draft, workspace } = drafted("clone-at-");
+    await ensureClone(repo, workspace, { commit: draft });
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(draft);
+    expect(wgit(workspace.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("luna-proof");
+    expect(readFileSync(join(workspace.path, "luna.yaml"), "utf8")).toBe("checks: []\n");
+    expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+  });
+
+  it("asks the remote for nothing: a repository whose origin is gone still gives its commit", async () => {
+    const { repo, draft, workspace } = drafted("clone-at-offline-");
+    git(repo, "remote", "add", "origin", join(repo, "..", "gone.git"));
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    const warned: unknown[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warned.push(args);
+    try {
+      await ensureClone(repo, workspace, { commit: draft });
+    } finally {
+      console.warn = warn;
+    }
+    expect(warned).toEqual([]);
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(draft);
+  });
+
+  it("refuses what is not a full commit id, and a commit the repository does not hold", async () => {
+    const { repo, workspace } = drafted("clone-at-bad-");
+    await expect(ensureClone(repo, workspace, { commit: "luna/setup" })).rejects.toThrow(/not a commit id/);
+    await expect(ensureClone(repo, workspace, { commit: "abc1234" })).rejects.toThrow(/not a commit id/);
+    await expect(ensureClone(repo, workspace, { commit: "f".repeat(40) })).rejects.toThrow(/fffffff is not in/);
+    expect(isClone(workspace.path)).toBe(false);
+  });
+
+  it("moves an existing workspace to the next commit: tracked files as committed, untracked files gone, what is ignored kept", async () => {
+    const { repo, main, draft, workspace } = drafted("clone-at-move-");
+    git(repo, "checkout", "-q", "luna/setup");
+    writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "ignore");
+    const next = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    await ensureClone(repo, workspace, { commit: next });
+    // What a proof leaves: an install (ignored), a report (untracked), an edit to a tracked file, and a repository of a check's own.
+    mkdirSync(join(workspace.path, "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(workspace.path, "node_modules", "dep", "index.js"), "x\n");
+    writeFileSync(join(workspace.path, "report.xml"), "<r/>\n");
+    writeFileSync(join(workspace.path, "a.txt"), "edited\n");
+    mkdirSync(join(workspace.path, "tmp", ".git"), { recursive: true });
+    mkdirSync(join(workspace.path, ".git"), { recursive: true });
+    await ensureClone(repo, workspace, { commit: draft });
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(draft);
+    expect(readFileSync(join(workspace.path, "a.txt"), "utf8")).toBe("a\n");
+    expect(existsSync(join(workspace.path, "report.xml"))).toBe(false);
+    expect(existsSync(join(workspace.path, "tmp"))).toBe(false);
+    expect(existsSync(join(workspace.path, ".git"))).toBe(false);
+    // The draft's commit has no .gitignore: the install stays only while the commit ignores it.
+    await ensureClone(repo, workspace, { commit: next });
+    mkdirSync(join(workspace.path, "node_modules"), { recursive: true });
+    writeFileSync(join(workspace.path, "node_modules", "kept.js"), "x\n");
+    await ensureClone(repo, workspace, { commit: next });
+    expect(readFileSync(join(workspace.path, "node_modules", "kept.js"), "utf8")).toBe("x\n");
+    await ensureClone(repo, workspace, { commit: main });
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(main);
+    expect(existsSync(join(workspace.path, "luna.yaml"))).toBe(false);
+  });
+
+  it("sees a commit the person made after the workspace was made", async () => {
+    const { repo, main, workspace } = drafted("clone-at-later-");
+    await ensureClone(repo, workspace, { commit: main });
+    git(repo, "checkout", "-q", "luna/setup");
+    writeFileSync(join(repo, "later.txt"), "later\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "later");
+    const later = git(repo, "rev-parse", "HEAD");
+    await ensureClone(repo, workspace, { commit: later });
+    expect(readFileSync(join(workspace.path, "later.txt"), "utf8")).toBe("later\n");
+  });
+
+  it("is made again when the folder holds the clone of another repository of the same name", async () => {
+    const first = drafted("clone-at-first-");
+    const other = repository("clone-at-other-");
+    writeFileSync(join(other.repo, "other.txt"), "other\n");
+    git(other.repo, "add", "-A");
+    git(other.repo, "commit", "-q", "-m", "other");
+    const sha = git(other.repo, "rev-parse", "HEAD");
+    await ensureClone(first.repo, first.workspace, { commit: first.draft });
+    mkdirSync(join(first.workspace.path, "node_modules"), { recursive: true });
+    await ensureClone(other.repo, first.workspace, { commit: sha });
+    expect(wgit(first.workspace.path, "rev-parse", "HEAD")).toBe(sha);
+    expect(readFileSync(join(machineGitDir(first.workspace.path), "objects", "info", "alternates"), "utf8").trim()).toBe(join(other.repo, ".git", "objects"));
+    expect(existsSync(join(first.workspace.path, "luna.yaml"))).toBe(false);
+    expect(existsSync(join(first.workspace.path, "node_modules")), "nothing of the other repository's install stays").toBe(false);
+  });
+
+  it("gives one proof at a time the repository's clone: the next waits for the first to close, and is told when the clone moved", async () => {
+    const { repo, main, draft, workspace } = drafted("proof-clone-");
+    const first = await hostProofWorkspace.open(repo, workspace.path, draft);
+    expect(first).toMatchObject({ path: workspace.path, head: draft, moved: true });
+    let second: Awaited<ReturnType<typeof hostProofWorkspace.open>> | null = null;
+    const waiting = hostProofWorkspace.open(repo, workspace.path, main).then((opened) => (second = opened));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(second, "the first proof still works in the clone").toBeNull();
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(draft);
+    await first.close();
+    await waiting;
+    expect(second).toMatchObject({ head: main, moved: true });
+    expect(wgit(workspace.path, "rev-parse", "HEAD")).toBe(main);
+    await second!.close();
+    // The same commit again: the clone did not move, and it is kept after the close.
+    const third = await hostProofWorkspace.open(repo, workspace.path, main);
+    expect(third.moved).toBe(false);
+    await third.close();
+    expect(isClone(workspace.path)).toBe(true);
+  });
+
+  it("removes from a proof clone that moved what the old commit ignored, except what an install made: a proof passes on nothing that another proof built", async () => {
+    const { root, repo, workspace } = drafted("proof-clone-built-");
+    writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules/\n.venv/\n*.log\ncache-link\n");
+    // A workspace package: its manifest is tracked, so an install puts a `node_modules` beside it.
+    mkdirSync(join(repo, "packages", "web"), { recursive: true });
+    writeFileSync(join(repo, "packages", "web", "package.json"), "{}\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "ignore");
+    const first = git(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "b.txt"), "b\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "next");
+    const second = git(repo, "rev-parse", "HEAD");
+    const at = (...parts: string[]) => join(workspace.path, ...parts);
+    const write = (parts: string[], text = "x\n") => {
+      mkdirSync(join(at(...parts), ".."), { recursive: true });
+      writeFileSync(at(...parts), text);
+    };
+    // A host folder that a check linked to from the clone: the link is removed, and nothing behind it.
+    const host = join(root, "host");
+    mkdirSync(host);
+    writeFileSync(join(host, "keep.txt"), "the host's\n");
+    const leave = () => {
+      // What a proof's prepare lines and checks build, and what its install made.
+      write(["dist", "index.js"]);
+      write(["packages", "web", "dist", "y.js"]);
+      write(["debug.log"]);
+      write(["node_modules", "dep", "index.js"]);
+      write(["node_modules", "dep", "dist", "built.js"]);
+      write(["packages", "web", "node_modules", "x.js"]);
+      write([".venv", "bin", "python"]);
+      if (!existsSync(at("cache-link"))) symlinkSync(host, at("cache-link"));
+    };
+    await (await hostProofWorkspace.open(repo, workspace.path, first)).close();
+    leave();
+    // The same commit again: the clone did not move, and it keeps what the last proof built (its prepare stamp still holds).
+    const same = await hostProofWorkspace.open(repo, workspace.path, first);
+    expect(same.moved).toBe(false);
+    expect(readFileSync(at("dist", "index.js"), "utf8")).toBe("x\n");
+    await same.close();
+    const moved = await hostProofWorkspace.open(repo, workspace.path, second);
+    expect(moved.moved).toBe(true);
+    for (const gone of [["dist"], ["packages", "web", "dist"], ["debug.log"], ["cache-link"]]) expect(existsSync(at(...gone)), gone.join("/")).toBe(false);
+    expect(() => lstatSync(at("cache-link")), "the link itself is gone").toThrow();
+    expect(readFileSync(join(host, "keep.txt"), "utf8")).toBe("the host's\n");
+    // The install stays whole, a package's own `dist` in it too: the install's stamp still says the dependencies are there.
+    for (const kept of [["node_modules", "dep", "index.js"], ["node_modules", "dep", "dist", "built.js"], ["packages", "web", "node_modules", "x.js"], [".venv", "bin", "python"]]) expect(existsSync(at(...kept)), kept.join("/")).toBe(true);
+    expect(readFileSync(at("b.txt"), "utf8")).toBe("b\n");
+    expect(existsSync(at("packages", "web", "package.json"))).toBe(true);
+    await moved.close();
+  });
+
+  it("stops waiting for the clone when its caller is stopped, and holds nobody up after", async () => {
+    const { repo, main, draft, workspace } = drafted("proof-clone-stop-");
+    const first = await hostProofWorkspace.open(repo, workspace.path, draft);
+    const stop = new AbortController();
+    const stopped = hostProofWorkspace.open(repo, workspace.path, main, stop.signal);
+    const third = hostProofWorkspace.open(repo, workspace.path, main);
+    stop.abort();
+    await expect(stopped).rejects.toThrow(/stopped while waiting/);
+    expect(wgit(workspace.path, "rev-parse", "HEAD"), "the stopped proof never touched the clone").toBe(draft);
+    await first.close();
+    const opened = await third;
+    expect(opened.head).toBe(main);
+    await opened.close();
+    // A caller that was stopped before it asked gets nothing either.
+    await expect(hostProofWorkspace.open(repo, workspace.path, main, stop.signal)).rejects.toThrow(/stopped while waiting/);
+    await (await hostProofWorkspace.open(repo, workspace.path, main)).close();
+  });
+
+  it("lets the next proof in when the first could not be given its commit", async () => {
+    const { repo, main, workspace } = drafted("proof-clone-bad-");
+    await expect(hostProofWorkspace.open(repo, workspace.path, "f".repeat(40))).rejects.toThrow(/is not in/);
+    const next = await hostProofWorkspace.open(repo, workspace.path, main);
+    expect(next.head).toBe(main);
+    await next.close();
+  });
+});
 
 describe("a card in flight moves from a linked worktree to a workspace of its own", () => {
   it("keeps the branch, its commits and the uncommitted and untracked work; the worktree and the repository's branch go", async () => {
@@ -585,8 +793,13 @@ describe("what a card's workspace leaves behind", () => {
     mkdirSync(`${workspace.path}.scratch`, { recursive: true });
     writeFileSync(join(`${workspace.path}.scratch`, "f"), "x");
     mkdirSync(`${workspace.path}.verify-run-1`, { recursive: true });
+    // A proof's clone had a new name each time before a repository kept one: a crash left it. The kept ones stay.
+    const repoDir = join(workspace.path, "..");
+    for (const name of ["luna-proof-0a1b2c3d", "luna-proof", "luna-proof-draft"]) mkdirSync(join(repoDir, name), { recursive: true });
     const removed = await removeLeftovers(dir);
-    expect(removed.sort()).toEqual([join(stateRoot, "in", "old.bundle"), `${workspace.path}.scratch`].sort());
+    expect(removed.sort()).toEqual([join(stateRoot, "in", "old.bundle"), `${workspace.path}.scratch`, join(repoDir, "luna-proof-0a1b2c3d")].sort());
+    expect(existsSync(join(repoDir, "luna-proof"))).toBe(true);
+    expect(existsSync(join(repoDir, "luna-proof-draft"))).toBe(true);
     expect(existsSync(workspace.path)).toBe(true);
     expect(existsSync(`${workspace.path}.verify-run-1`)).toBe(true);
     expect(machineRepoRoot()).toBe(stateRoot);

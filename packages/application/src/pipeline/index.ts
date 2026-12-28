@@ -5,6 +5,7 @@ export * from "./recipes.ts";
 export * from "./reports.ts";
 export * from "./retro-outputs.ts";
 export * from "./retro-text.ts";
+export * from "./setup-branch.ts";
 export * from "./split-depth.ts";
 export * from "./stage-facts.ts";
 export * from "./stages/checkpoint.ts";

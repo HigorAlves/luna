@@ -26,8 +26,9 @@ export interface ToolchainStop {
   reason?: string;
 }
 
-/** The escalation detail when the image lacks a toolchain the project's settings want. It names the settings, not luna.yaml: the file is imported once, and an edit to it changes nothing after. */
-export function toolchainDetail(check: ToolchainStop): Record<string, unknown> {
+/** The escalation detail when the image lacks a toolchain the project's settings want. It names the settings, not luna.yaml: the file is imported once, and an edit to it changes nothing after.
+ *  `setupPr` is the repository's open setup pull request that the machine opened (RFC 0019): its devcontainer applies to tickets only after the merge, so the stop names it. */
+export function toolchainDetail(check: ToolchainStop, setupPr?: { url: string; number: number } | null): Record<string, unknown> {
   const lines = check.stop.join("; ");
   const base = check.base ?? "";
   const reason =
@@ -42,8 +43,9 @@ export function toolchainDetail(check: ToolchainStop): Record<string, unknown> {
     escalation: "env_broken",
     envBroken: true,
     step: "toolchain",
-    reason,
+    reason: setupPr ? `${reason} The setup pull request ${setupPr.url} is open: merging it gives the repository its image.` : reason,
     options: [
+      ...(setupPr ? [`merge the setup pull request #${setupPr.number} (${setupPr.url}), then resume`] : []),
       "add a devcontainer (or sandbox.image.base) whose image has the tool, merge it, then resume",
       ...(check.why === "pending" ? ["approve the base on the board (A), then resume"] : []),
       "change toolchains in the project's settings (Luna: Machine → Projects), then resume",

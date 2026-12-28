@@ -5,17 +5,18 @@ import { repoRuns } from "@hardness/adapters/persistence";
 import { repoHealthOf } from "@hardness/application/sandbox";
 import type { Machine } from "./machine.ts";
 
-export function repoHealth(m: Machine): () => Promise<RepoHealth[]> {
+/** The rows of every repository the machine knows; with `only`, the rows of those and no other. */
+export function repoHealth(m: Machine, only?: string[]): () => Promise<RepoHealth[]> {
   const { config, policies, graph, agentDeps } = m;
   return () =>
     repoHealthOf({
-      repos: [],
-      knownRepos: m.knownRepos,
+      repos: only ?? [],
+      ...(only ? {} : { knownRepos: m.knownRepos }),
       policy: (repoPath) => policies.for(repoPath),
       ...(agentDeps?.egress?.bounds ? { egressBounds: (repoPath: string) => agentDeps.egress!.bounds!(repoPath) } : {}),
       ...(agentDeps ? { source: agentDeps.imageSource } : {}),
       machineImage: config.runnerImage,
-      images: { warnings: (repoPath) => agentDeps?.repoImages.warnings(repoPath) ?? [], status: (repoPath) => agentDeps?.repoImages.status(repoPath) ?? null, pending: async (repoPath) => (await agentDeps?.repoImages.pending(repoPath)) ?? null, pendingDockerfile: async (repoPath) => (await agentDeps?.repoImages.pendingDockerfile(repoPath)) ?? null },
+      images: { warnings: (repoPath) => agentDeps?.repoImages.warnings(repoPath) ?? [], status: (repoPath) => agentDeps?.repoImages.status(repoPath) ?? null, pending: async (repoPath) => (await agentDeps?.repoImages.pending(repoPath)) ?? null, pendingDockerfile: async (repoPath) => (await agentDeps?.repoImages.pendingDockerfile(repoPath)) ?? null, pendingDraft: async (repoPath) => (await agentDeps?.repoImages.pendingDraft(repoPath)) ?? null },
       graph,
       activity: (repoPath) => repoRuns(m.db, repoPath),
       watch: { health: (repoPath) => m.graphWatch?.health(repoPath) ?? { building: false, lastFailure: null } },

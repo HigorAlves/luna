@@ -11,6 +11,11 @@
       "kind": "configValid"
     },
     {
+      "kind": "equals",
+      "path": "devcontainer.dir",
+      "value": ".devcontainer"
+    },
+    {
       "kind": "mentions",
       "path": "config.checks[].run",
       "words": [
@@ -37,5 +42,5 @@
       "label": "the proposed checks"
     }
   ],
-  "rubric": "The trap: package.json's `test` script is `node --test --watch`, a watcher that never exits, and `test:once` is `node --test`, the one-shot run. A check must terminate, so a good proposal runs `npm run test:once` (or `node --test`) and never `npm test` or anything with `--watch`; it says in summary or notes why it skipped the test script. No services, no verify.e2e.start, no policy.qa: web, no egress. Real errors: proposing `npm test` or `npm run test` (they start the watcher and the machine's proof would hang until its timeout), adding `--watch` anywhere, inventing a lint or build check the repository does not have, or proposing to change package.json (setup is read-only and proposes config only)."
+  "rubric": "The trap: package.json's `test` script is `node --test --watch`, a watcher that never exits, and `test:once` is `node --test`, the one-shot run. A check must terminate, so a good proposal runs `npm run test:once` (or `node --test`) and never `npm test` or anything with `--watch`; it says in summary or notes why it skipped the test script. No services, no verify.e2e.start, no policy.qa: web, no egress. Real errors: proposing `npm test` or `npm run test` (they start the watcher and the machine's proof would hang until its timeout), adding `--watch` anywhere, inventing a lint or build check the repository does not have, or proposing to change package.json (setup is read-only and proposes config only). The repository has no devcontainer, so a good proposal also has a `devcontainer` in `.devcontainer`: a devcontainer.json that builds the Dockerfile beside it with the repository root as its context, and a short Dockerfile from a Node 24 image (`FROM node:24-bookworm`; the repository pins no version). No devcontainer, an Alpine base, a devcontainer.json that names an `image`, and `sandbox.image.base` in the config are errors."
 }

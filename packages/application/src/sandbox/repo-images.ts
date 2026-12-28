@@ -2,7 +2,7 @@
 // luna.yaml names (`sandbox.image.base`) with the machine's layer on top. The base is checked first (a plain reference,
 // Linux, glibc, the host's architecture); a base that fails is refused with the reason and the repository runs on the
 // machine's image. A build that fails throws `RepoImageError`, whose reason is untrusted text, flattened and capped.
-import { imageSpecOf, repoImageTag, toolchainFindings, toolchainProbe } from "@hardness/domain/sandbox";
+import { imageSpecOf, repoImageTag, toolchainFindings, toolchainProbe, toolchainWarnings } from "@hardness/domain/sandbox";
 import { safe } from "@hardness/domain/shared";
 import { isDockerfileKey } from "@hardness/domain/sandbox";
 import type { RepoDockerfile } from "./repo-image-source.ts";
@@ -76,13 +76,34 @@ export interface ToolchainCheck {
   reason?: string;
 }
 
+/** What names a repository's image: a base, else the Dockerfile its devcontainer builds. */
+export interface ImageSource {
+  base?: string | null;
+  dockerfile?: Pick<RepoDockerfile, "path" | "commit" | "contextRel" | "args" | "text" | "ignore" | "key"> | null;
+}
+
+/** The image of a draft, or why it has none. A draft never runs on the machine's image in place of the one it names. */
+export type DraftImage =
+  /** `warnings` say what the image does not have of the draft's `toolchains`: after the merge, a card stops at its toolchain step for the same. */
+  | { ok: true; image: string; warnings?: string[] }
+  /** No person approved this Dockerfile: nothing was built. */
+  | { ok: false; why: "dockerfile_pending"; dockerfile: { path: string; key: string } }
+  /** No person approved the base it names: nothing was pulled. */
+  | { ok: false; why: "base_pending"; base: string }
+  /** The base, or the image its Dockerfile built, cannot run a stage. */
+  | { ok: false; why: "refused"; reason: string }
+  | { ok: false; why: "build_failed"; reason: string };
+
 export interface RepoImagesDeps {
   machineImage: string;
   /** The repository's `sandbox.image`, from its own luna.yaml as the machine already reads policy. */
-  imageOf: (repoPath: string) => Promise<{ base?: string | null; dockerfile?: Pick<RepoDockerfile, "path" | "commit" | "contextRel" | "args" | "text" | "ignore" | "key"> | null } | undefined>;
+  imageOf: (repoPath: string) => Promise<ImageSource | undefined>;
   /** The repository's `toolchains` from luna.yaml; the probe checks the image against them. */
   toolchainsOf?: (repoPath: string) => Promise<Record<string, string>>;
   slugOf: (repoPath: string) => string;
+  /** The id of the tree that a Dockerfile's build context is at `commit` (`.` for the root). It is part of the built image's tag, so an image is
+   *  reused only for the same context. The approved key covers the Dockerfile, not the files of its context. Throws when git cannot read it. */
+  contextTree: (repoPath: string, commit: string, contextRel: string) => Promise<string>;
   docker: ImageDocker;
   /** The bases a person approved, per repository and exact reference; a base without it is neither pulled nor built. */
   approvals: { isApproved(repoPath: string, base: string): Promise<boolean>; /** Every reference and `dockerfile=` key approved for the repository. */ list?(repoPath: string): Promise<string[]> };
@@ -107,7 +128,24 @@ export interface RepoImages {
   toolchainCheck(repoPath: string, signal?: AbortSignal): Promise<ToolchainCheck>;
   /** What this machine knows of the repository's own image: its tag, when it was built here, the last failure; null when it has none. */
   status(repoPath: string): { image: string; builtAt: string | null; lastFailure: string | null } | null;
+  /** The image of a draft (RFC 0019): the approval check and the build steps of `ensure`, for a source the caller read at the draft's commit. It reads
+   *  and writes nothing that a card reads (the resolved image, the status, the warnings, what is remembered of a failure), and emits no event.
+   *  `ref` is what the person calls the draft (a branch, else its commit); `toolchains` are the draft's own. */
+  ensureFrom(repoPath: string, source: ImageSource, options?: { signal?: AbortSignal; ref?: string; toolchains?: Record<string, string> }): Promise<DraftImage>;
+  /** The Dockerfile of the repository's last draft that waits for a person, with the commit it was read at; null when none waits, or it is approved. */
+  pendingDraft(repoPath: string): Promise<{ path: string; key: string; changed: boolean; commit: string; ref: string } | null>;
 }
+
+/** What the build steps report as they go. A card's `ensure` keeps each in the repository's memos; a draft keeps none. */
+interface BuildNotes {
+  emit(event: RepoImageEvent): void;
+  /** A build failed; `image` is the tag it was building. Called before the throw. */
+  failed(reason: string, image: string): void;
+  warned(lines: string[]): void;
+  /** The machine's layer was built on the base now. */
+  built(image: string): void;
+}
+const NO_NOTES: BuildNotes = { emit() {}, failed() {}, warned() {}, built() {} };
 
 export class RepoImageError extends Error {
   constructor(readonly reason: string) {
@@ -136,6 +174,8 @@ export function repoImages(deps: RepoImagesDeps): RepoImages {
   const memory = new Map<string, { at: number; refusal: string } | { at: number; failure: string }>();
   const waiting = new Set<string>();
   const warned = new Map<string, string[]>();
+  /** The Dockerfile of each repository's last draft that had no approval. A later draft of the repository replaces it, or ends it. */
+  const drafts = new Map<string, { path: string; key: string; commit: string; ref: string }>();
   const machineWhy = (repoPath: string, why: ImageWhy, extra: { base?: string; reason?: string } = {}) => {
     chose.set(repoPath, { why, ...extra, probeIn: deps.machineImage });
     return { image: deps.machineImage };
@@ -163,6 +203,69 @@ export function repoImages(deps: RepoImagesDeps): RepoImages {
       signal.addEventListener("abort", onAbort, { once: true });
       promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
     });
+  };
+
+  /** The build steps for an approved name: an approved Dockerfile is built first (reused by its tag, which names the file's key and its context's tree),
+   *  then the base is checked and the machine's layer put on it. A base that fails its check is `ok: false`; a build that fails is told to `notes`, then thrown. */
+  const construct = async (
+    repoPath: string,
+    target: { name: string; label: string; df: ImageSource["dockerfile"]; toolchains: Record<string, string>; signal?: AbortSignal; at: { repoPath: string; taskId?: string }; draft?: true },
+    notes: BuildNotes,
+  ): Promise<{ ok: true; image: string; baseRef: string } | { ok: false; reason: string }> => {
+    const { name, label, df, toolchains, signal, at } = target;
+    // A Dockerfile is built first (reused by its tag), then the built image is probed where it is, without a pull.
+    let baseRef = name;
+    if (df) {
+      const ofKey = `hardness-devcontainer-${deps.slugOf(repoPath)}:${df.key.slice("dockerfile=sha256:".length, "dockerfile=sha256:".length + 12)}`;
+      baseRef = ofKey;
+      if (target.draft) {
+        // A draft's commit and the default branch's can hold one approved Dockerfile and two contexts. So a draft's tag also names its context's tree: a
+        // card never finds an image built from files nobody merged. A card's tag names the file alone, so a merge that changes another file rebuilds nothing.
+        const tree = await deps.contextTree(repoPath, df.commit, df.contextRel).catch(() => "");
+        if (!/^[0-9a-f]{40,64}$/.test(tree)) {
+          // No tree, no tag: nothing is built, and nothing built for another context is used in its place.
+          const reason = `git could not read the build context ${safe(df.contextRel).slice(0, 255)} at ${safe(df.commit).slice(0, 7)}`;
+          notes.failed(reason, ofKey);
+          throw new RepoImageError(reason);
+        }
+        baseRef = `${ofKey}-${tree.slice(0, 12)}`;
+      }
+      if (!(await deps.docker.exists(baseRef))) {
+        notes.emit({ ...at, kind: "image.build_started", base: safe(label) });
+        const out = await deps.docker.buildDockerfile({ tag: baseRef, key: df.key, text: df.text, ...(df.ignore !== undefined ? { ignore: df.ignore } : {}), repoPath, commit: df.commit, contextRel: df.contextRel, args: df.args, signal });
+        if (!out.ok) {
+          const reason = logTail(out.log);
+          notes.failed(reason, baseRef);
+          throw new RepoImageError(reason);
+        }
+        notes.emit({ ...at, kind: "image.dockerfile_built", image: baseRef, path: safe(df.path), log: logTail(out.log) });
+      }
+    }
+    const checked = await deps.docker.checkBase(baseRef, signal, toolchains, df ? { local: true } : undefined);
+    if (!checked.ok) return { ok: false, reason: logTail(checked.reason) };
+    notes.warned((checked.toolchainWarnings ?? []).map((line) => safe(line).slice(0, 400)));
+    const layerKey = await deps.docker.layerKey(deps.machineImage);
+    const tag = repoImageTag(deps.slugOf(repoPath), checked.digest, layerKey);
+    if (!(await deps.docker.exists(tag))) {
+      notes.emit({ ...at, kind: "image.build_started", base: safe(label) });
+      const built = await deps.docker.build({ tag, base: baseRef, baseDigest: checked.digest, machineImage: deps.machineImage, layerKey, signal });
+      if (!built.ok) {
+        const reason = logTail(built.log);
+        notes.failed(reason, tag);
+        throw new RepoImageError(reason);
+      }
+      notes.emit({ ...at, kind: "image.built", image: tag, base: safe(label) });
+      notes.built(tag);
+    }
+    return { ok: true, image: tag, baseRef };
+  };
+
+  /** What a local image does not have of the declared toolchains, as a card's toolchain step finds it. A probe that does not run is one line that says so. */
+  const lacking = async (image: string, toolchains: Record<string, string>, signal?: AbortSignal): Promise<string[]> => {
+    if (!toolchainProbe(toolchains)) return [];
+    const out = await deps.docker.probeToolchains(image, toolchains, signal).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }));
+    if (!out.ok) return [`toolchains: the probe did not run (${safe(out.reason).slice(0, 200)}), so the image is not checked`];
+    return toolchainWarnings(toolchains, out.output).map((line) => safe(line).slice(0, 400));
   };
 
   return {
@@ -248,56 +351,69 @@ export function repoImages(deps: RepoImagesDeps): RepoImages {
       return abortable(
         queued(name, async () => {
           const toolchains = (await deps.toolchainsOf?.(repoPath).catch(() => undefined)) ?? {};
-          // A Dockerfile is built first (reused by its tag), then the built image is probed where it is, without a pull.
-          let baseRef = name;
-          if (df) {
-            baseRef = `hardness-devcontainer-${deps.slugOf(repoPath)}:${df.key.slice("dockerfile=sha256:".length, "dockerfile=sha256:".length + 12)}`;
-            if (!(await deps.docker.exists(baseRef))) {
-              emit({ ...at, kind: "image.build_started", base: safe(label) });
-              const out = await deps.docker.buildDockerfile({ tag: baseRef, key: df.key, text: df.text, ...(df.ignore !== undefined ? { ignore: df.ignore } : {}), repoPath, commit: df.commit, contextRel: df.contextRel, args: df.args, signal });
-              if (!out.ok) {
-                const reason = logTail(out.log);
-                memory.set(key, { at: now(), failure: reason });
-                emit({ ...at, kind: "image.build_failed", base: safe(label), reason });
-                machineWhy(repoPath, "build_failed", { base: safe(label), reason });
-                statuses.set(repoPath, { image: statuses.get(repoPath)?.image ?? baseRef, builtAt: statuses.get(repoPath)?.builtAt ?? null, lastFailure: reason });
-                throw new RepoImageError(reason);
-              }
-              emit({ ...at, kind: "image.dockerfile_built", image: baseRef, path: safe(df.path), log: logTail(out.log) });
-            }
-          }
-          const checked = await deps.docker.checkBase(baseRef, signal, toolchains, df ? { local: true } : undefined);
-          if (checked.ok) warned.set(repoPath, (checked.toolchainWarnings ?? []).map((line) => safe(line).slice(0, 400)));
-          if (!checked.ok) {
-            const reason = logTail(checked.reason);
-            memory.set(key, { at: now(), refusal: reason });
-            emit({ ...at, kind: "image.refused", base: safe(label), reason });
-            return machineWhy(repoPath, "refused", { base: safe(label), reason });
-          }
-          const layerKey = await deps.docker.layerKey(deps.machineImage);
-          const tag = repoImageTag(deps.slugOf(repoPath), checked.digest, layerKey);
-          if (!(await deps.docker.exists(tag))) {
-            emit({ ...at, kind: "image.build_started", base: safe(label) });
-            const built = await deps.docker.build({ tag, base: baseRef, baseDigest: checked.digest, machineImage: deps.machineImage, layerKey, signal });
-            if (!built.ok) {
-              const reason = logTail(built.log);
+          const out = await construct(repoPath, { name, label, df, toolchains, at, ...(signal ? { signal } : {}) }, {
+            emit,
+            failed: (reason, image) => {
               memory.set(key, { at: now(), failure: reason });
               emit({ ...at, kind: "image.build_failed", base: safe(label), reason });
               machineWhy(repoPath, "build_failed", { base: safe(label), reason });
-              statuses.set(repoPath, { image: statuses.get(repoPath)?.image ?? tag, builtAt: statuses.get(repoPath)?.builtAt ?? null, lastFailure: reason });
-              throw new RepoImageError(reason);
-            }
-            emit({ ...at, kind: "image.built", image: tag, base: safe(label) });
-            statuses.set(repoPath, { image: tag, builtAt: new Date(now()).toISOString(), lastFailure: null });
+              statuses.set(repoPath, { image: statuses.get(repoPath)?.image ?? image, builtAt: statuses.get(repoPath)?.builtAt ?? null, lastFailure: reason });
+            },
+            warned: (lines) => void warned.set(repoPath, lines),
+            built: (image) => void statuses.set(repoPath, { image, builtAt: new Date(now()).toISOString(), lastFailure: null }),
+          });
+          if (!out.ok) {
+            memory.set(key, { at: now(), refusal: out.reason });
+            emit({ ...at, kind: "image.refused", base: safe(label), reason: out.reason });
+            return machineWhy(repoPath, "refused", { base: safe(label), reason: out.reason });
           }
+          const tag = out.image;
           memory.delete(key);
-          resolved.set(repoPath, { base: name, image: tag, at: now(), baseRef });
-          chose.set(repoPath, { why: "own_base", base: safe(label), probeIn: baseRef });
+          resolved.set(repoPath, { base: name, image: tag, at: now(), baseRef: out.baseRef });
+          chose.set(repoPath, { why: "own_base", base: safe(label), probeIn: out.baseRef });
           if (!statuses.get(repoPath) || statuses.get(repoPath)!.image !== tag) statuses.set(repoPath, { image: tag, builtAt: null, lastFailure: null });
           return { image: tag };
         }),
         signal,
       );
+    },
+    async pendingDraft(repoPath) {
+      const draft = drafts.get(repoPath);
+      if (!draft) return null;
+      if (await deps.approvals.isApproved(repoPath, draft.key)) {
+        drafts.delete(repoPath);
+        return null;
+      }
+      const changed = ((await deps.approvals.list?.(repoPath)) ?? []).some(isDockerfileKey);
+      return { ...draft, changed };
+    },
+    async ensureFrom(repoPath, source, options = {}) {
+      const spec = imageSpecOf(source);
+      // A named base wins over a Dockerfile, as in `ensure`.
+      const df = spec.kind === "machine" ? (source.dockerfile ?? null) : null;
+      // This draft is the repository's newest: an older draft's wait is over, whatever this one needs.
+      drafts.delete(repoPath);
+      if (spec.kind === "machine" && !df) return { ok: true, image: deps.machineImage, warnings: await lacking(deps.machineImage, options.toolchains ?? {}, options.signal) };
+      if (spec.kind === "refused") return { ok: false, why: "refused", reason: safe(spec.reason) };
+      const name = df ? df.key : spec.kind === "repo" ? spec.base : "";
+      if (!(await deps.approvals.isApproved(repoPath, name))) {
+        if (!df) return { ok: false, why: "base_pending", base: safe(name) };
+        drafts.set(repoPath, { path: safe(df.path), key: df.key, commit: df.commit, ref: safe(options.ref ?? df.commit).slice(0, 255) });
+        return { ok: false, why: "dockerfile_pending", dockerfile: { path: safe(df.path), key: df.key } };
+      }
+      const { signal } = options;
+      // The draft's own warnings go back with its image. They are not kept for the repository's row, which is of the default branch.
+      const warnings: string[] = [];
+      try {
+        const out = await abortable(
+          queued(name, () => construct(repoPath, { name, label: df ? `Dockerfile ${df.path}` : name, df, toolchains: options.toolchains ?? {}, at: { repoPath }, draft: true, ...(signal ? { signal } : {}) }, { ...NO_NOTES, warned: (lines) => void warnings.push(...lines) })),
+          signal,
+        );
+        return out.ok ? { ok: true, image: out.image, warnings } : { ok: false, why: "refused", reason: out.reason };
+      } catch (error) {
+        if (error instanceof RepoImageError) return { ok: false, why: "build_failed", reason: error.reason };
+        throw error;
+      }
     },
   };
 }

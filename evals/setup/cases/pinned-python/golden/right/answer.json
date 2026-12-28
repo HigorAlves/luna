@@ -1,0 +1,27 @@
+{
+  "kind": "proposal",
+  "summary": "eval-setup-python is a small Python library (src/tally) pinned to Python 3.12.8; its pytest suite reads APP_ENV, which CI sets to testing.",
+  "config": {
+    "checks": [
+      {
+        "name": "unit tests",
+        "run": "pytest -q"
+      }
+    ],
+    "toolchains": {
+      "python": "3.12"
+    },
+    "policy": {
+      "qa": "none"
+    }
+  },
+  "devcontainer": {
+    "dir": ".devcontainer",
+    "json": "{\n  \"name\": \"eval-setup-python (Luna sandbox)\",\n  // The context is the repository root, so the Dockerfile can copy requirements-dev.txt.\n  \"build\": { \"dockerfile\": \"Dockerfile\", \"context\": \"..\" }\n}\n",
+    "dockerfile": "FROM python:3.12.8-bookworm\n\n# CI sets this for the test job, and the tests read it.\nENV APP_ENV=testing\n\n# The dependencies from the pinned file alone, so the layer is cached until it changes.\nCOPY requirements-dev.txt /tmp/requirements/\nRUN pip install --no-cache-dir -r /tmp/requirements/requirements-dev.txt\n"
+  },
+  "notes": [
+    "The stage image has an older system Python and no pytest: the Dockerfile pins python:3.12.8 as .python-version says and installs requirements-dev.txt.",
+    "APP_ENV=testing is in the Dockerfile as ENV, the value CI's workflow commits, so an agent that runs one test sees it too."
+  ]
+}

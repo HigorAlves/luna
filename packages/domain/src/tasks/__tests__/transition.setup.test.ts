@@ -21,6 +21,13 @@ describe("the setup gate", () => {
     expect(transition(at("awaiting_setup", { route: "setup" }), { type: "approved" })).toMatchObject({ state: "closed", effect: { kind: "done" } });
   });
 
+  it("runs setup again, not triage, when the approval is of the Dockerfile that the gate waited for (RFC 0019)", () => {
+    expect(transition(at("awaiting_setup"), { type: "approved", gate: "setup_image" })).toMatchObject({ state: "setup", effect: { kind: "run", stage: "setup" } });
+    expect(transition(at("awaiting_setup", { route: "setup" }), { type: "approved", gate: "setup_image" })).toMatchObject({ state: "setup", effect: { kind: "run", stage: "setup" } });
+    // A config card runs no stage: it closes as before.
+    expect(transition(at("awaiting_setup", { route: "config" }), { type: "approved", gate: "setup_image" })).toMatchObject({ state: "closed", effect: { kind: "done" } });
+  });
+
   it("resumes an escalated setup at setup", () => {
     expect(transition(at("escalated", { resumeTo: "setup" }), { type: "approved" })).toMatchObject({ state: "setup" });
   });

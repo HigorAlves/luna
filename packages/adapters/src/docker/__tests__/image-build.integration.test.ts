@@ -39,6 +39,8 @@ describe.skipIf(!ready)("a repository's image, built for real", () => {
       machineImage,
       imageOf: async () => ({ base }),
       slugOf: () => "test-11b-integration",
+      // It names a base, so no Dockerfile's context is read.
+      contextTree: async () => Promise.reject(new Error("not asked")),
       docker: dockerImages(),
       approvals: { isApproved: async () => true },
     });

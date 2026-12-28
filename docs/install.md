@@ -35,7 +35,7 @@ claude plugin marketplace add HigorAlves/luna      # or the path of your Luna ch
 claude plugin install luna@luna
 ```
 
-`:setup <repo>` proves only checks and services. The skill also finds the app start and the egress hosts.
+`:setup <repo>` and the skill propose the same things: the checks, the services, the app start, the egress hosts and the repo's devcontainer. Both prove the proposal before any merge. `:setup <repo>` asks you nothing: it proposes from the repo alone, and you answer at its gate. Its approval saves the settings and opens a draft pull request with the files.
 
 No key ever goes into a repository's settings: a secret a check names is set in Luna (Machine → Projects → Checks), write-only, and kept in the machine's credential store. The secret files of `~/.config/hardness/secrets/<repo>/` are imported there once. The scripts are in `scripts/setup/`. They use gum for the prompts when you have gum, and plain prompts otherwise. Each script opens with Luna's mark in the terminal. The mark moves on a real terminal. `LUNA_NO_ANIMATION=1` keeps it still. `NO_COLOR=1` drops the colours.
 

@@ -50,6 +50,10 @@ export interface BaseFacts {
   ref: string;
   path?: string;
   changed?: boolean;
+  /** The branch or the commit of the draft a Dockerfile is of; absent for the default branch's own. */
+  draftRef?: string;
+  /** The commit that the draft's proof read the Dockerfile at. */
+  draftCommit?: string;
 }
 
 /** What the inbox says of a change set (RFC 0018). */
@@ -249,7 +253,7 @@ function changeEntries(facts: InboxFacts): InboxEntry[] {
 function machineEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
   const base = { taskId: null, split: "machine" as const, overdue: false, priority: null, gate: null, since: null, ...noNames };
   return [
-    ...facts.bases.map((b) => ({ ...base, key: `base:${b.repo}:${b.kind}`, kind: "base" as const, ref: { label: shortRepo(b.repo), repo: b.repo, number: null, url: null, host: null }, title: b.repo, why: b.kind === "base" ? `${b.ref} waits for approval` : b.changed ? `${b.path ?? "Dockerfile"} changed since approval` : `${b.path ?? "Dockerfile"} waits for approval`, actions: [allowed("approve")], episode: b.ref })),
+    ...facts.bases.map((b) => ({ ...base, key: `base:${b.repo}:${b.kind}`, kind: "base" as const, ref: { label: shortRepo(b.repo), repo: b.repo, number: null, url: null, host: null, ...(b.kind === "dockerfile" && b.draftRef ? { branch: b.draftRef } : {}) }, title: b.repo, why: b.kind === "base" ? `${b.ref} waits for approval` : `${b.path ?? "Dockerfile"}${b.draftRef ? ` of the draft ${b.draftRef}${b.draftCommit ? ` at ${b.draftCommit.slice(0, 7)}` : ""}` : ""} ${b.changed ? "changed since approval" : "waits for approval"}`, actions: [allowed("approve")], episode: b.ref })),
     ...facts.mcp.filter((m) => !m.loggedIn).map((m) => ({ ...base, key: `mcp:${m.server}`, kind: "mcp" as const, ref: { label: m.server, repo: null, number: null, url: null, host: null }, title: m.server, why: "not logged in", actions: [allowed("login")], episode: "logged out" })),
   ];
 }

@@ -2,7 +2,7 @@
 // /work (read-only for read-only stages), the stage input at /in, and results come back in /out.
 import { LiveRuns, keepRunLog } from "@hardness/application/ops";
 import { orderedLogsArgs } from "./container-logs.ts";
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -180,11 +180,19 @@ function stageSecrets(run: SandboxRun): Record<string, string> {
 }
 const secretsMount = (host: string): string[] => ["-v", `${host}:${SECRETS_MOUNT}:ro`];
 
-/** The docker volume holding one repo's caches: `hardness-cache-<repo>`, from the checkout's name; an untrusted card's is `hardness-cache-<repo>-untrusted`. The one name install, checks, stages and the app use. */
+/** The docker volume holding one repo's caches: `hardness-cache-<repo>`, from the checkout's name; an untrusted card's is `hardness-cache-<repo>-untrusted`. The one name install, checks, stages and the app use. A draft proof mounts neither (`draftCacheVolumeFor`). */
 export function cacheVolumeFor(repoPath: string, trust: "trusted" | "untrusted" = "trusted"): string {
   const name = repoPath.replace(/\/+$/, "").split("/").pop() ?? "repo";
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
   return `hardness-cache-${slug}${trust === "untrusted" ? "-untrusted" : ""}`;
+}
+
+/** The docker volume of a repository's draft proofs (RFC 0019): `hardness-cache-<slug>-draft`. `slug` names the repository by its path (`repoSlug`),
+ *  not by its folder's name alone, so a draft of another checkout with that name writes another volume. No card and no ticket mounts it: a draft
+ *  runs text that no person read, and what it leaves in a cache is run by the next container that mounts the volume. */
+export function draftCacheVolumeFor(slug: string): string {
+  const safeSlug = slug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "repo";
+  return `hardness-cache-${safeSlug}-draft`;
 }
 
 const cacheHandedOver = new Set<string>();
@@ -553,6 +561,8 @@ export function sandboxExecutor(
     containerEnvOf?: (repoPath: string) => Promise<Record<string, string>>;
     /** The owner's store of this repository's scoped secrets; a check gets only the names it declares. */
     secrets?: SecretStore;
+    /** The cache volume of every check, in place of the repository's (`cacheVolumeFor`): a draft proof's own. */
+    cacheVolumeOf?: (repoPath: string) => string;
   },
   run: typeof execInSandbox = execInSandbox,
   given: Partial<RunDeps> = {}) {
@@ -595,6 +605,7 @@ export function sandboxExecutor(
         name: `hardness-check-${randomUUID().slice(0, 8)}`,
         image,
         worktree: options.cwd,
+        // A linked worktree's pointer file, bound read-only so no check repoints the checkout. Only a regular file: see `isFile`.
         ...(isFile(join(options.cwd, ".git")) ? { gitFile: join(options.cwd, ".git") } : {}),
         argv: [command, ...args],
         env,
@@ -605,7 +616,7 @@ export function sandboxExecutor(
         ...(size ? { limits: options.share ? { ...size, cpu: Math.max(1, Math.round(size.cpu * options.share.cpu)), memoryGb: Math.max(1, Math.round(size.memoryGb * options.share.memory)) } : size } : {}),
         gitIdentity,
         services: options.services,
-        cacheVolume: cacheVolumeFor(options.repoPath ?? dirname(options.cwd), size?.cacheTrust),
+        cacheVolume: images.cacheVolumeOf ? images.cacheVolumeOf(options.repoPath ?? dirname(options.cwd)) : cacheVolumeFor(options.repoPath ?? dirname(options.cwd), size?.cacheTrust),
         ...(verifyCache ? { verifyCache } : {}),
         ...(shared ? { ...(shared.card ? { cardNetwork: shared.card } : {}), servicesUp: true, network: shared.services.network, serviceEnv: shared.services.env, serviceHosts: shared.services.hosts } : {}),
       },
@@ -661,9 +672,11 @@ interface SharedRun {
   fresh: (redactHost: (host: string) => string) => Promise<BlockedRow[]>;
 }
 
+/** Whether `path` is a regular file itself. A link is not: a container can leave one in its work folder, and docker binds what a link points at on the
+ *  host, so the next container would read any file of the machine's user through it. */
 const isFile = (path: string): boolean => {
   try {
-    return statSync(path).isFile();
+    return lstatSync(path).isFile();
   } catch {
     return false;
   }

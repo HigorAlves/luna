@@ -12,7 +12,7 @@ import { exec, execOrThrow } from "@adapters/process/exec.ts";
 import { slugOfRemote } from "@hardness/domain/github";
 import { BASE_REF, HOST_GIT, isBranchName } from "@hardness/domain/shared";
 import { assertNoNestedRepository, at, isUnderWorkspaces, machineGitDir } from "./machine-repo.ts";
-import { type GitExec, type RebaseOptions, type RebaseResult, type Workspace } from "@hardness/application/shared";
+import { type GitExec, type RebaseOptions, type RebaseResult, type Workspace, readRegularFile } from "@hardness/application/shared";
 
 export { slugOfRemote };
 
@@ -441,6 +441,71 @@ export async function defaultBranchCommit(repoPath: string): Promise<{ ref: stri
   return null;
 }
 
+/**
+ * The commit a branch name or a commit id names in the user's repository: a full commit id, `HEAD` (where the checkout is), else the local branch,
+ * else origin's as last fetched, else a short commit id git can tell apart. Null when it names none. No fetch, and a name shaped like an option or
+ * a range is never passed to git.
+ */
+export async function commitOf(repoPath: string, ref: string): Promise<string | null> {
+  const verify = async (rev: string): Promise<string | null> => {
+    const out = await exec("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--verify", "--quiet", "--end-of-options", `${rev}^{commit}`]);
+    const sha = out.stdout.trim();
+    return out.code === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+  };
+  if (ref === "HEAD" || /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref)) return verify(ref);
+  if (!isBranchName(ref)) return null;
+  return (await verify(`refs/heads/${ref}`)) ?? (await verify(`refs/remotes/origin/${ref}`)) ?? (/^[0-9a-f]{7,63}$/.test(ref) ? verify(ref) : null);
+}
+
+/** The id of the tree that the folder `path` is at `commit` (`.` for the root), read from the object database. Throws when the commit has no folder there. */
+export async function treeAt(repoPath: string, commit: string, path: string): Promise<string> {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error(`not a commit id: ${JSON.stringify(commit)}`);
+  if (path === ".") {
+    const root = await exec("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--verify", "--quiet", "--end-of-options", `${commit}^{tree}`]);
+    const id = root.stdout.trim();
+    if (root.code !== 0 || !/^[0-9a-f]{40,64}$/.test(id)) throw new Error(`git could not read the tree of ${commit.slice(0, 7)}`);
+    return id;
+  }
+  // `-d` names the folder itself, never its entries. `-z` keeps a name with a quote or a tab as it is.
+  const listed = await exec("git", [...HOST_GIT, "-C", repoPath, "ls-tree", "-d", "-z", commit, "--", path]);
+  if (listed.code !== 0) throw new Error(`git ls-tree failed for ${commit.slice(0, 7)}`);
+  const match = /^040000 tree ([0-9a-f]{40,64})\t/.exec(listed.stdout);
+  if (!match) throw new Error(`${path} is not a folder at ${commit.slice(0, 7)}`);
+  return match[1]!;
+}
+
+/** The most of a linked worktree's `.git` file that is read: it holds one line. */
+const POINTER_MAX_BYTES = 4096;
+
+/**
+ * The main checkout of the linked worktree that holds `path`, read from the worktree's `.git` file as plain text. No git runs in the folder, so the
+ * folder's own git config has no effect, and no link is followed: a `.git` that is a link, a folder or a big file is not read. Null when the first
+ * `.git` from `path` up is not such a file. The answer is only what the file says: a caller holds it against the checkouts that it knows.
+ */
+export async function worktreeMainOf(path: string): Promise<string | null> {
+  let dir = resolve(path);
+  for (;;) {
+    const entry = join(dir, ".git");
+    let found: boolean;
+    try {
+      lstatSync(entry);
+      found = true;
+    } catch {
+      found = false;
+    }
+    if (found) {
+      const text = await readRegularFile(entry, POINTER_MAX_BYTES).catch(() => null);
+      const pointer = text === null ? null : /^gitdir: (.+)$/m.exec(text);
+      // A worktree's git directory is `<main checkout>/.git/worktrees/<name>`.
+      const main = pointer ? /^(.+)\/\.git\/worktrees\/[^/]+\/?$/.exec(resolve(dir, pointer[1]!.trim())) : null;
+      return main ? main[1]! : null;
+    }
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
 /** What `path` is at `commit`, read from the object database and never the checkout. A link, a submodule and a file over `maxBytes` are `other`. */
 export async function blobAt(repoPath: string, commit: string, path: string, maxBytes: number): Promise<{ kind: "file"; text: string } | { kind: "absent" } | { kind: "tree" } | { kind: "other" }> {
   const listed = await exec("git", [...HOST_GIT, "-C", repoPath, "ls-tree", "-l", commit, "--", path]);
@@ -539,6 +604,29 @@ export async function resetWorktree(path: string, ref = "HEAD"): Promise<void> {
   assertNoNestedRepository(path);
   await execOrThrow("git", [...HOST_GIT, ...at(path), "reset", "--hard", "--quiet", ref]);
   await execOrThrow("git", [...HOST_GIT, ...at(path), "clean", "-fd", "--quiet"]);
+}
+
+/**
+ * Removes what the workspace's commit ignores (build output, a tool's own cache), except every path with a part named in `keep`: what an install
+ * made, which the install's stamp says is there. `resetWorktree` leaves ignored files in place, so a clone that stays between runs would hand a
+ * run what another run built. Git only lists the paths. The host removes them, and a link is removed, never followed. A folder with no tracked
+ * file in it is removed whole: an install makes its folders beside a manifest that the commit tracks. Answers what it removed.
+ */
+export async function removeIgnored(path: string, keep: readonly string[]): Promise<string[]> {
+  assertNoNestedRepository(path);
+  // `--directory` names a folder that is ignored whole once, not each file in it.
+  const listed = await exec("git", [...HOST_GIT, ...at(path), "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]);
+  if (listed.code !== 0) throw new Error(`git could not list the ignored files of ${path}: ${listed.stderr.trim().slice(0, 300)}`);
+  const kept = new Set(keep);
+  const removed: string[] = [];
+  for (const entry of listed.stdout.split("\0")) {
+    const rel = entry.replace(/\/+$/, "");
+    const parts = rel.split("/");
+    if (!rel || parts.some((part) => part === ".." || part === ".git" || kept.has(part))) continue;
+    rmSync(join(path, rel), { recursive: true, force: true });
+    removed.push(rel);
+  }
+  return removed;
 }
 
 /** Removes a task's workspace from disk: a clone is deleted, a linked worktree is removed from its repository (its branch and commits stay). */

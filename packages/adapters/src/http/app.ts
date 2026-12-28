@@ -25,8 +25,8 @@ import { machineCredentials } from "@adapters/credentials/index.ts";
 import { type Credentials } from "@hardness/application/shared";
 import { TransitionError } from "@hardness/domain/tasks";
 import { type RepoSignals, noRepoSignals } from "@hardness/application/projects";
-import { type ConfigProofs, ConfigProofError } from "@hardness/application/projects";
-import { ApproverRequiredError, ConfigRebuildError, CoverageGapsError, RerouteChoiceError, IdempotencyConflictError, InvalidEscalationReasonError, NoEscalationToCorrectError, NoGateToHoldError, MergeError, DedupAnswerError, UnknownRepositoryError, NoCasesToEditError, NoContextGateError, NoPlanToEditError, NoQuestionsToPostError, NotRestorableError, NotWatchingError, OutsideApproverRequiredError, PlanApprovedError, type Pipeline, QuestionsCarrySecretError, RecordNotEditableError, RejectNotAllowedError, ReviewEditError, StaleGateError, RepoPathLockedError, SplitAutoApprovalError, SplitChangedError, SplitNotValidError, SameApproverError, SourceImmutableError, StageStartedError, TaskBusyError, TaskNotFoundError, FindingNotFoundError, NoEvidenceError, NotReleaseOwnerError, WorktreeUnpushedError } from "@hardness/application/pipeline";
+import { type ConfigProofs, ConfigProofBusyError, ConfigProofError } from "@hardness/application/projects";
+import { ApproverRequiredError, ConfigRebuildError, CoverageGapsError, RerouteChoiceError, IdempotencyConflictError, InvalidEscalationReasonError, NoEscalationToCorrectError, NoGateToHoldError, MergeError, DedupAnswerError, UnknownRepositoryError, NoCasesToEditError, NoContextGateError, NoPlanToEditError, NoQuestionsToPostError, NotRestorableError, NotWatchingError, OutsideApproverRequiredError, PlanApprovedError, type Pipeline, QuestionsCarrySecretError, RecordNotEditableError, RejectNotAllowedError, ReviewEditError, StaleGateError, RepoPathLockedError, SetupImageError, SplitAutoApprovalError, SplitChangedError, SplitNotValidError, SameApproverError, SourceImmutableError, StageStartedError, TaskBusyError, TaskNotFoundError, FindingNotFoundError, NoEvidenceError, NotReleaseOwnerError, WorktreeUnpushedError } from "@hardness/application/pipeline";
 import { NoFileError, NoWorktreeError } from "@adapters/git/diff.ts";
 import { ForkError, NoCheckoutError, OwnPrError, PrBusyError } from "@hardness/application/github";
 import { CloneError, NoPullError, NotReadyError, type PullsPort, NotYoursError } from "@hardness/application/github";
@@ -165,6 +165,7 @@ export function createApp({ repoHealth, approveBase, economy, db, pipeline, bus,
     if (error instanceof TaskNotFoundError) return fail(c, 404, "not_found", error.message);
     if (error instanceof TransitionError) return fail(c, 409, "invalid_transition", error.message);
     if (error instanceof ConfigRebuildError) return fail(c, 409, "config_changed", error.message);
+    if (error instanceof SetupImageError) return fail(c, 409, "image_not_approved", error.message);
     if (error instanceof TaskBusyError) return fail(c, 409, "task_busy", error.message);
     if (error instanceof NotWatchingError) return fail(c, 409, "not_watching", error.message);
     if (error instanceof NotRestorableError) return fail(c, 409, "not_restorable", error.message);
@@ -247,6 +248,7 @@ export function createApp({ repoHealth, approveBase, economy, db, pipeline, bus,
     if (error instanceof ZodError) return fail(c, 400, "invalid_request", z.prettifyError(error));
     if (error instanceof BadRequest) return fail(c, 400, "invalid_request", error.message);
     if (error instanceof ConfigProofError) return fail(c, 400, "invalid_request", error.message);
+    if (error instanceof ConfigProofBusyError) return fail(c, 409, "proof_running", error.message, { job: error.job.id });
     console.error(error);
     return fail(c, 500, "internal", error.message);
   });

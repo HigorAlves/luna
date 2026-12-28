@@ -56,6 +56,12 @@ async function atPlan(title = "a") {
 }
 
 describe("GET /inbox", () => {
+  it("says which draft a Dockerfile that waits is of", async () => {
+    const a = area({ repoHealth: async () => [health("/r/shop", { pendingDockerfile: { path: ".devcontainer/Dockerfile", key: "dockerfile=sha256:ab", changed: false, ref: "luna/setup" } })] });
+    const { body } = await a.get("/inbox?split=machine");
+    expect(body.items).toEqual([expect.objectContaining({ key: "base:acme/shop:dockerfile", title: "acme/shop", why: ".devcontainer/Dockerfile of the draft luna/setup waits for approval", ref: expect.objectContaining({ repo: "acme/shop", branch: "luna/setup" }) })]);
+  });
+
   it("says what waits of every part, with the stream's cursor", async () => {
     const { id, gate } = await atPlan("Login page");
     const mcp = { name: "figma", transport: "http" as const, url: "https://x.example.com", credential: { kind: "oauth" as const }, tools: [] };
