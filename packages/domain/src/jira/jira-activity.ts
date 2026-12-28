@@ -3,6 +3,7 @@
 import type { JiraActivityBy, JiraActivityItem, JiraActivityKind, JiraActivityTone, JiraHistoryEntry, JiraRowComment, JiraRowEvent } from "@hardness/contracts";
 
 import type { JiraChange, JiraIssue } from "./jira-types.ts";
+import { jiraWords } from "./jira-words.ts";
 
 /** One recorded fact about a Jira issue or site, before it is worded: a ticket's `jira.*` event, or an outcome. */
 export interface JiraFact {
@@ -63,7 +64,7 @@ function siteWords(code: string | null, site: string): { text: string; tone: Jir
   }
 }
 
-function commentWords(p: Record<string, unknown>, K: string, T: string): Words {
+function commentWords(p: Record<string, unknown>, K: string): Words {
   const luna = (short: string, quote: string | null = null): Words => ({ by: "machine", kind: "commented", text: `Luna commented on ${K}`, short: `Luna commented: ${short}`, quote });
   const because = (label: string, why: string | null) => (why ? `${label}: ${why}.` : `${label}.`);
   const kind = text(p.kind);
@@ -71,15 +72,15 @@ function commentWords(p: Record<string, unknown>, K: string, T: string): Words {
     case "person":
       return { by: "person", kind: "commented", text: `You commented on ${K}`, short: "You commented" };
     case "shipped":
-      return luna("it shipped", typeof p.number === "number" ? `Shipped: PR #${p.number}` : "Shipped.");
+      return luna("it shipped", typeof p.number === "number" ? `Merged: PR #${p.number}` : "Merged.");
     case "rerouted":
       return luna(`it moved to ${text(p.to) ?? "another repository"}`, `Moved to ${text(p.to) ?? "another repository"}: out of scope for its first repository.`);
     case "picked_up":
-      return luna("picked up", `Picked up as ${T} on the Luna board.`);
+      return luna("picked up", jiraWords.pickedUp);
     case "closed":
-      return luna("closed", "Closed on the Luna board.");
+      return luna("closed", jiraWords.done);
     case "archived":
-      return luna("archived", "Archived on the Luna board.");
+      return luna("archived", "Archived.");
     case "needs_you": {
       const ask = text(p.ask);
       return luna("it needs you", ask ? `Needs you: ${ask}` : null);
@@ -87,7 +88,7 @@ function commentWords(p: Record<string, unknown>, K: string, T: string): Words {
     case "escalated":
       return luna("it stopped", because("Escalated", text(p.reason)));
     case "reminder":
-      return luna("a reminder", because("Reminder", text(p.gate) ? `waiting at ${text(p.gate)}` : null));
+      return luna("a reminder", text(p.gate) ? jiraWords.reminder(text(p.gate)!) : "Reminder.");
     case "reply":
       return { by: "machine", kind: "commented", text: `Luna posted your reply on ${K}`, short: "Luna posted your reply" };
     default: {
@@ -127,7 +128,7 @@ function wordsOf(f: JiraFact): Words | null {
       return { by: "jira", kind: "reached", text: `${K} reached ${status} in Jira`, short: `It reached ${status} in Jira`, strong: status };
     }
     case "jira.commented":
-      return commentWords(p, K, T);
+      return commentWords(p, K);
     case "jira.linked":
       return p.created === true
         ? { by: "person", kind: "linked", text: `You made ${K} in Jira from ${T}`, short: `You made it in Jira from ${T}` }

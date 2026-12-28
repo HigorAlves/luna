@@ -17,8 +17,8 @@ type Answer = { status?: number; headers?: Record<string, string>; json?: unknow
 function wire(answer: Answer | Answer[] | ((call: Call) => Answer), over: { cloudId?: string } = {}) {
   const calls: Call[] = [];
   const queue = Array.isArray(answer) ? [...answer] : null;
-  const fetchFake = (async (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect?: string }) => {
-    const call: Call = { url, method: init.method, headers: init.headers, body: init.body === undefined ? undefined : JSON.parse(init.body), ...(init.redirect ? { redirect: init.redirect } : {}) };
+  const fetchFake = (async (url: string, init: { method: string; headers: Record<string, string>; body?: string | FormData; redirect?: string }) => {
+    const call: Call = { url, method: init.method, headers: init.headers, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body, ...(init.redirect ? { redirect: init.redirect } : {}) };
     calls.push(call);
     const a: Answer = queue ? (queue.shift() ?? { status: 500, text: "queue empty" }) : typeof answer === "function" ? answer(call) : (answer as Answer);
     if (a.throws) throw a.throws;
@@ -257,6 +257,24 @@ describe("createJira", () => {
         { id: "9002", name: "x.png", mimetype: "image/png", size: 5 },
       ]);
       expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-1?fields=attachment");
+    });
+
+    it("attaches a file to an issue as a form, and answers the address a person opens it at", async () => {
+      const { jira, calls } = wire({ json: [{ ...meta, id: "9003", filename: "evidence-1.png" }] }, { cloudId: "11111111-2222" });
+      expect(await jira.attach("PLAT-1", { name: "evidence-1.png", contentType: "image/png", data: Buffer.from("png") })).toEqual({ id: "9003", url: "https://acme.atlassian.net/rest/api/3/attachment/content/9003" });
+      const [call] = calls;
+      expect([call!.method, call!.url]).toEqual(["POST", "https://api.atlassian.com/ex/jira/11111111-2222/rest/api/3/issue/PLAT-1/attachments"]);
+      expect(call!.headers).toMatchObject({ "X-Atlassian-Token": "no-check" });
+      // The boundary of the form is fetch's to name.
+      expect(call!.headers["Content-Type"]).toBeUndefined();
+      const sent = (call!.body as FormData).get("file") as File;
+      expect([sent.name, sent.type, await sent.text()]).toEqual(["evidence-1.png", "image/png", "png"]);
+    });
+
+    it("says Jira's reason when it takes no file, and sends the file once", async () => {
+      const { jira, calls } = wire({ status: 413, json: { errorMessages: ["The file is too large"] } });
+      await expect(jira.attach("PLAT-1", { name: "a.mp4", contentType: "video/mp4", data: Buffer.from("x") })).rejects.toThrow("The file is too large");
+      expect(calls).toHaveLength(1);
     });
 
     it("downloads a text attachment's content", async () => {

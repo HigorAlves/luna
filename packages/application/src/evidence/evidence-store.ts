@@ -47,8 +47,14 @@ export class EvidenceStore {
 
   /** Where a task's evidence at one commit lives; throws on an id that is not one path segment. */
   dirFor(taskId: string, sha: string): string {
-    for (const part of [taskId, sha]) if (!SAFE_SEGMENT.test(part)) throw new Error(`not a safe evidence path segment: ${part}`);
-    return join(this.stateDir, "evidence", taskId, sha);
+    if (!SAFE_SEGMENT.test(sha)) throw new Error(`not a safe evidence path segment: ${sha}`);
+    return join(this.taskDir(taskId), sha);
+  }
+
+  /** Where all of a task's evidence lives. A pack that Ship stamped with a later commit has its files in the folder of an earlier one. */
+  taskDir(taskId: string): string {
+    if (!SAFE_SEGMENT.test(taskId)) throw new Error(`not a safe evidence path segment: ${taskId}`);
+    return join(this.stateDir, "evidence", taskId);
   }
 
   /** Copies each regular file (no symlink, no directory, under the cap) into the task's dir and says where each went. */

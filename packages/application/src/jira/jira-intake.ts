@@ -14,6 +14,7 @@
 // no log line holds a word of an issue.
 import { type IssueContext, type JiraIntakeAnswer, type NewJiraOutcome, type TaskClassification, classificationLine } from "@hardness/contracts";
 
+import { jiraWords } from "@hardness/domain/jira";
 import type { Policy } from "@hardness/domain/projects";
 import { issueId } from "@hardness/domain/shared";
 import { canonicalTicketOf, cardText, markMine, screenedIssue } from "@hardness/domain/tickets";
@@ -90,11 +91,7 @@ const COMMENT_STAMP_SLACK_MS = 5_000;
 
 /** The questions as the issue comment reads them. */
 export function briefComment(answer: JiraIntakeAnswer): string {
-  const lines = ["Before an agent starts on this, a few things need settling:", ""];
-  for (const q of answer.questions ?? []) lines.push(`- ${q.question}${q.recommended ? ` (the agent would go with: ${q.recommended})` : ""}`);
-  if (!answer.questions?.length) lines.push(`- ${answer.reason}`);
-  lines.push("", "Edit the issue (or answer here) and it is picked up again.");
-  return lines.join("\n");
+  return jiraWords.brief(answer.questions ?? [], answer.reason);
 }
 
 export class JiraIntake {
@@ -396,7 +393,7 @@ export class JiraIntake {
     pass.check();
     if (confidentQuestion(classification, overrides)) {
       this.answered.set(id, issue.updated);
-      await this.comment(run, issue, `Not for an agent: it reads as a question, not a change (${classificationLine(classification)}).`);
+      await this.comment(run, issue, jiraWords.notPickedUp("it reads as a question, not a change."));
       await this.note(run, issue.key, "intake.declined", { reason: `reads as a question, not a change (${classificationLine(classification)})` });
       this.log(`jira intake: ${issue.key} not for an agent: classified as a question (${classificationLine(classification)})`);
       return;
@@ -420,7 +417,7 @@ export class JiraIntake {
       if (!task) return;
       // The card is made: that it came from the intake is recorded even when the pass has ended since.
       await this.options.pipeline.record(task.id, "jira.intake", { key: issue.key, verdict: "ready", reason: answer.reason });
-      if (comments !== "none") await this.comment(run, issue, `Picked up as task #${task.id.slice(0, 8)} on the Luna board. ${answer.reason}`.trim());
+      if (comments !== "none") await this.comment(run, issue, jiraWords.pickedUp);
       this.log(`jira intake: ${issue.key} -> task ${task.id}`);
       return;
     }
@@ -431,7 +428,7 @@ export class JiraIntake {
       this.log(`jira intake: ${issue.key} needs a brief`);
       return;
     }
-    await this.comment(run, issue, `Not for an agent: ${answer.reason}`);
+    await this.comment(run, issue, jiraWords.notPickedUp(answer.reason));
     await this.note(run, issue.key, "intake.declined", { reason: answer.reason });
     this.log(`jira intake: ${issue.key} not for an agent`);
   }

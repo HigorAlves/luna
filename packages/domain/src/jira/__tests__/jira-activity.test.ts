@@ -57,19 +57,16 @@ describe("jiraActivityOf: a ticket's jira.* events", () => {
     });
     it.each([
       [{ url: "https://gh/pr/1" }, "Luna commented: PR opened", "PR opened: https://gh/pr/1"],
-      [{ kind: "shipped", number: 7 }, "Luna commented: it shipped", "Shipped: PR #7"],
+      [{ kind: "shipped", number: 7 }, "Luna commented: it shipped", "Merged: PR #7"],
       [{ kind: "rerouted", to: "api" }, "Luna commented: it moved to api", "Moved to api: out of scope for its first repository."],
-      [{ kind: "picked_up" }, "Luna commented: picked up", "Picked up as LUNA-41 on the Luna board."],
-      [{ kind: "closed" }, "Luna commented: closed", "Closed on the Luna board."],
-      [{ kind: "archived" }, "Luna commented: archived", "Archived on the Luna board."],
+      [{ kind: "picked_up" }, "Luna commented: picked up", "Picked up. Progress is posted here."],
+      [{ kind: "closed" }, "Luna commented: closed", "Done."],
+      [{ kind: "archived" }, "Luna commented: archived", "Archived."],
       [{ kind: "needs_you", ask: "Which repo?" }, "Luna commented: it needs you", "Needs you: Which repo?"],
       [{ kind: "escalated", reason: "Checks keep failing" }, "Luna commented: it stopped", "Escalated: Checks keep failing."],
-      [{ kind: "reminder", gate: "review" }, "Luna commented: a reminder", "Reminder: waiting at review."],
+      [{ kind: "reminder", gate: "awaiting_approval" }, "Luna commented: a reminder", "Reminder: a person still has to approve the plan."],
     ])("words %j", (payload, short, quote) => {
       expect(say(word("jira.commented", payload))).toEqual(["machine", "commented", "Luna commented on PLAT-412", short, null, null, quote, "plain"]);
-    });
-    it("uses 'a ticket' when the ticket is not known", () => {
-      expect(word("jira.commented", { kind: "picked_up" }, { ticket: null }).quote).toBe("Picked up as a ticket on the Luna board.");
     });
     it("words a reply and an other comment", () => {
       expect(say(word("jira.commented", { kind: "reply" }))).toEqual(["machine", "commented", "Luna posted your reply on PLAT-412", "Luna posted your reply", null, null, null, "plain"]);

@@ -271,11 +271,12 @@ export function createJira(options: JiraRestOptions): Jira {
     for (const [k, v] of Object.entries(query ?? {})) url.searchParams.set(k, v);
     // A write that failed may have reached Jira: it is never sent again by itself. A search is a read.
     const tries = method === "GET" || path === "search/jql" || path === "search/approximate-count" ? RETRY_BACKOFF_MS.length : 0;
+    const form = body instanceof FormData;
     const request = (): Promise<Response> =>
       (raw ? filesFetch : doFetch)(url.toString(), {
         method,
-        headers: { Authorization: auth, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        headers: { Authorization: auth, Accept: "application/json", ...(body === undefined ? {} : form ? { "X-Atlassian-Token": "no-check" } : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
       });
     // A 5xx or a dropped connection is tried again, twice, with a pause; the last failure is the one reported.
     let response: Response;
@@ -460,6 +461,13 @@ export function createJira(options: JiraRestOptions): Jira {
     async fields() {
       const a = await call("GET", "field", SiteFields);
       return a.map((f) => toField(f.id, { required: false, hasDefaultValue: false, name: f.name, schema: f.schema }));
+    },
+
+    async attach(key, { name, contentType, data }) {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(data)], { type: contentType }), name);
+      const [made] = await call("POST", `issue/${encodeURIComponent(key)}/attachments`, z.array(Attachment).min(1), form).catch(notFound(key));
+      return { id: made!.id, url: `${site}/rest/api/3/attachment/content/${made!.id}` };
     },
 
     async attachments(key) {
