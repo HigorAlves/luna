@@ -1,0 +1,161 @@
+# RFC 0020 — QA evidence for APIs and kept specs: a Swagger run, Playwright Test specs, a healer and a working upload
+
+- **Author:** Higor Alves
+- **Status:** Proposed (2026-12-28); set to Accepted when the PR is merged
+- **Created:** 2026-12-28
+- **Discussion:** the PR that adds this file
+- **Related:** [RFC 0005](./0005-software-factory-v1-5.md) (typed decisions and the video Evidence Pack), [RFC 0009](./0009-sandbox-state-of-the-art.md) (the app's container and its network), [RFC 0013](./0013-designer-agents.md) (the steps after a browser run), [RFC 0015](./0015-headless-backend-for-luna-notch.md) (settings live in the machine)
+
+## Summary
+
+An API change gets a video. When a repository names its Swagger page, the browser run drives that page for each approved scenario, and Evidence makes the same film as for a UI change.
+
+The browser run writes Playwright Test specs, one for each scenario. The machine keeps them for the card. A new healer pack repairs a spec that failed because of the spec, within a rule that the machine checks.
+
+The Evidence video reaches the Artifacts tab of the PR with a person's token.
+
+## Context
+
+- The `e2e` stage skips a repository with no web package ("no web surface detected"). Evidence then shows a terminal capture or text, also for an API that a person could watch on its Swagger page.
+- The QA agent writes one throwaway script, `/out/files/qa/pw/run.mjs`, on each run. It corrects a failing scenario itself, at most 3 times. The next attempt starts from nothing.
+- The `recording` pack writes a second spec for the film, from `steps.jsonl`.
+- The film replay gets a QA target or nothing. With no target it starts the `dev` script itself, with no services and no seed. An app that needs a database cannot be filmed.
+- `uploadPrMedia` asks GitHub for an upload permit first. GitHub gives a permit only to a GitHub Actions token. With a person's token it answers 404, and each upload falls back to the draft release.
+- Jev is a decision model: typed questions about a state, with no tools. It chooses the evidence format (`evidence_format`) and the cause of a failed browser run (`e2e_failure_cause`). It cannot drive a browser.
+- Playwright Test Agents are three agent definitions for Claude Code, VS Code, Codex and OpenCode: a planner, a generator and a healer. They need Playwright's MCP tools, and Playwright says to make them again on each upgrade.
+
+## Goals
+
+- A video for a frontend change, and for an API change in a repository that serves a Swagger page.
+- Text evidence for the rest, as today.
+- A browser run that keeps its specs between attempts and repairs a spec without a person.
+- A healed spec never proves less than the spec that failed.
+- The video on the Artifacts tab of the PR.
+- Each new key is a project setting: in `luna.yaml`, through the API and in Luna.
+
+## Non-goals
+
+- Jev does not judge a recording. It decides the format and the cause, as before.
+- No Swagger UI in the QA image. A repository with only an OpenAPI file gets text evidence.
+- No Testcontainers library, and no Docker socket in a stage container.
+- No vendored Playwright agent files, and no Playwright MCP server in a stage.
+- No spec is written in the repository. Build does not write browser tests.
+- No new scenario layer.
+- No change to the terminal capture.
+- No probe for a Swagger page at known paths.
+
+## Decisions
+
+### Playwright Test specs
+
+The `playwright-qa` skill changes from one Node script to Playwright Test.
+
+- The agent writes `/out/files/qa/pw/<n>-<slug>.spec.ts`, one file and one `test()` for each approved scenario. The test title is the scenario title, copied without a change.
+- It writes `/out/files/qa/pw/playwright.config.ts`: `video: "on"`, `trace: "on"`, the proxy from `HTTPS_PROXY`, the browser `/usr/local/bin/chromium-qa`, one worker, no retry.
+- It runs `npx playwright test`. The `e2e` pack gets `npx playwright` on its command list, as `recording` has.
+- The packet keeps its names: `qa-recording.webm`, `scenario-<n>-<slug>.png`, `trace-<n>.zip`, `console-<n>.log`, `network.har`, `steps.md`, `steps.jsonl` and `qa-manifest.json`. Evidence reads the same files.
+- `agent-browser` stays the fallback driver.
+
+### Kept specs
+
+The specs of a run are on the machine's disk already, under `<state>/runs/<run>/files/qa/pw/`.
+
+- The machine reads the specs of the last browser run of the card through the bounded reader (`boundedArtifacts`).
+- It passes them to the next attempt as `context.qaSpecs`: `[{ name, scenario, text }]`. The prompt says to start from them.
+- A spec whose title is not an approved scenario is dropped.
+- A spec is text that a model wrote. The prompt renders it as data, like every declared-foreign variable.
+- The worktree is not changed. Nothing after Verify may change it.
+
+### The healer
+
+A new agent pack, `e2e_heal`, with the role `spec-healer` and the prompt `e2e_heal.md`. It runs on `claude:sonnet` at effort `medium`, with the access of `e2e`.
+
+- It runs in the `e2e` stage, as a sub-run, while the app is open.
+- It runs only when `e2e_failure_cause` answers `test_bug` for the run. A `product_bug` goes back to Build as today. An `env_flake` gets its re-run as today.
+- It gets the failed rows, the specs and the output of the failed tests. It may change a locator or a wait, then run the spec again.
+- It answers `{ summary, healed: [{ scenario, file, change }], unhealed: [{ scenario, reason }] }`.
+- One browser run gets at most `verify.e2e.heal_rounds` rounds. The default is 2. The range is 0 to 5, and 0 turns the healer off.
+- A healed scenario has `healed: true` on its manifest row. The Evidence Pack shows the mark.
+
+The machine checks each heal with a pure rule, `healGuard(before, after)`:
+
+- The `expect` statements of the spec are the same, in the same order.
+- The test titles are the same.
+- The spec has no `test.skip`, `test.fixme`, `test.fail` or `.only` that it did not have.
+
+A heal that breaks the rule is refused. The scenario stays `fail`, and the reason names the rule.
+
+### The Swagger run
+
+A new key, `verify.e2e.api.docs`, holds the path of the Swagger page on the started app, for example `/docs`. The setup pack and the `setup` skill propose it when the repository serves one.
+
+The `e2e` stage runs for a repository with no web package when all of these are true:
+
+- The key is set.
+- The repository has a way to start the app: `verify.e2e.start`, `verify.e2e.deploy` or a QA target.
+- At least one approved scenario has the layer `e2e`.
+
+The test designer learns that the repository has a Swagger page. It gives the layer `e2e` to a scenario that an HTTP caller can see. A plan with no such scenario skips the browser run, with the reason on the record.
+
+The agent drives the page as a person does: it opens the path, expands the operation, uses "Try it out" and "Execute", and asserts the status and the body. A login goes through the Authorize dialog with `qa-fill`, so the model never holds the value.
+
+The rule for a repository with a web package does not change: the change must touch a rendered file.
+
+### The evidence format
+
+`evidence_format` stays Jev's decision. Its state gets one fact, `apiDocs`: true when the repository has the key. The `video` criterion names two cases: a UI or flow change, and an API change that the browser run showed on the Swagger page.
+
+A changed question needs new baselines. `pnpm eval --pack evidence_format --engine <engine> --save-baseline` runs on each engine of `decision-defaults.json`, then `pnpm eval scorecard`. The defaults file changes only from that scorecard.
+
+### The film
+
+An API change that gets `video` goes through the same pipeline as a UI change: `video_script`, `recording`, the voice, the cards, `video_qa` and `video_fix`.
+
+- When the repository has `verify.e2e.start`, Evidence opens a new app session for the replay with `openApp`: the install, the services, the seed and the app in its own container. The network of the `recording` sub-run joins the network of the app. Evidence closes the session after the replay.
+- The film no longer needs a QA target when a start command exists. A target with `reentrant: false` still gets no film.
+- The `recording` pack gets the kept spec as the source of its steps. It adds the narration fixture to it. It does not write a second spec from `steps.jsonl`.
+
+### Posting
+
+`evidence.storage: pr_artifact` stays the default.
+
+`uploadPrMedia` asks for a permit only when `GITHUB_ACTIONS` is `true`. Else it uploads the file directly to `https://uploads.github.com/user-attachments/assets` with `name`, `content_type` and `repository_id`. A refusal still falls back to the release target.
+
+### The settings
+
+The two keys are `verify.e2e.api.docs` and `verify.e2e.heal_rounds`.
+
+- **`luna.yaml`.** Both are in the config schema, with a default and a field number.
+- **The API.** `PATCH /projects/{id}/settings` takes each key in `values`, and `POST /projects/{id}/settings/check` reports a bad value. No new route.
+- **Luna.** The QA tab of the project sheet gets two typed fields: "Swagger page" and "Spec repair rounds". The rest of `verify` stays in the Advanced tab.
+
+## Alternatives rejected
+
+- **Vendor Playwright's agents.** Luna has the planner's result already: the approved scenarios. Their definitions target an editor loop and need an MCP server that a stage does not have. Each Playwright upgrade would change three prompts that no eval of this repository measures.
+- **Specs in the repository, written in Build.** It gives regression tests, but it changes the plan contract and the locked tests. It can follow as its own RFC.
+- **HTTP request tests with text evidence.** A person asked for something to watch. The terminal capture already shows the tests of an API.
+- **A bundled Swagger UI.** A page that the app does not serve is not what the user of the API sees.
+- **A probe for the page.** A guess can film the wrong page. A key is a decision that a person approved.
+- **Jev as the judge of a recording.** Jev reads a state, not a video. The critic pack reads the frames.
+
+## Rollout
+
+One PR for this RFC, then one or more for each part. Each PR passes the checks alone.
+
+| # | Part | Contents |
+|---|---|---|
+| 0 | The record | This RFC |
+| 1 | Posting | `uploadPrMedia` uploads directly with a person's token |
+| 2 | Specs and the healer | The skill, `context.qaSpecs`, `e2e_heal`, the guard, `verify.e2e.heal_rounds` and its API tests |
+| 3 | The Swagger run | `verify.e2e.api.docs` and its API tests, the stage's rule, the designer's prompt, the `apiDocs` fact, the new measure |
+| 4 | The film | The app session of the replay, the kept spec as the source of the steps |
+| 5 | Luna | The two fields of the QA tab |
+
+## Risks
+
+- **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. The healer's prompt forbids a helper, and the spec has one `test()` in one file, but the rule itself does not see inside a function.
+- **A healed spec can find the wrong element.** The assertions are the same, so the scenario still proves its `then`. The mark on the row tells a person to look.
+- **A token on the film.** The Authorize dialog of a Swagger page shows a field for a token. `qa-fill` types the value and prints nothing, and the frames go through the pattern check and `frame_privacy`. One run on this repository must confirm it before the part merges.
+- **The upload address is not a documented API.** GitHub's own `gh-pr-artifact` extension uses it the same way. A change on GitHub's side makes the upload fall back to the release target, as it does today.
+- **A second app session costs time.** Evidence starts the app, the services and the seed again for the film. `MACHINE_MAX_PER_STAGE` can hold Evidence to one card at a time where the video image is built.
+- **A changed decision question.** The baseline of `evidence_format` is not valid for the new question until `pnpm eval` measures it again.
