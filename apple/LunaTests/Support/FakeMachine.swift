@@ -164,9 +164,9 @@ final class FakeHost {
 
 @MainActor
 func eventually(_ what: String = "", _ check: @MainActor () -> Bool) async {
-    // Twenty seconds, for a runner under load; it costs only what never happens.
-    let end = ContinuousClock.now + .seconds(20)
-    while ContinuousClock.now < end {
+    // Twenty seconds of looks, not of the clock: on a runner under load the other tests hold the main
+    // thread for longer than that, and a wait that got no turn has not failed. It costs only what never happens.
+    for _ in 0..<4_000 {
         if check() { return }
         try? await Task.sleep(for: .milliseconds(5))
     }

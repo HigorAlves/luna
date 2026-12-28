@@ -86,7 +86,8 @@ struct BoardVerbsTests {
         let files = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
         for case let file as URL in files where file.pathExtension == "swift" {
             for (n, line) in try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false).enumerated()
-            where line.firstMatch(of: raw) != nil { found.append("\(file.lastPathComponent):\(n + 1)") }
+            // The word first: the pattern on every line of the app held the main thread, and every other test, for seconds.
+            where line.contains(".update") && line.firstMatch(of: raw) != nil { found.append("\(file.lastPathComponent):\(n + 1)") }
         }
         #expect(found.isEmpty, "a raw change of the board: \(found)")
     }
