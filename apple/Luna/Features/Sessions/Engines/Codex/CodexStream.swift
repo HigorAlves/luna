@@ -436,8 +436,8 @@ struct CodexStream {
         case "mcpServer/elicitation/request":
             // Codex asks before an MCP tool runs. Luna's own tools report
             // and propose (docs/notch/HARNESS.md; what goes outside waits for the card's click): accepted, as PandaCode passes its safe tools.
-            // Any other server's request is the user's: a form.
-            if p["serverName"]?.string == "luna" || (hasHarness && p["serverName"]?.string == HarnessTools.server) {
+            // Any other server's request is the user's: a form. So is a proof that starts (`HarnessTools.passes`).
+            if p["serverName"]?.string == "luna" || (hasHarness && p["serverName"]?.string == HarnessTools.server && HarnessTools.passes(codex: p)) {
                 return CodexStep(replies: [JSONRPC.reply(id: id, result: ["action": "accept", "content": [:] as [String: Any]])])
             }
             guard let form = McpForm.codex(requestId: id, p) else {

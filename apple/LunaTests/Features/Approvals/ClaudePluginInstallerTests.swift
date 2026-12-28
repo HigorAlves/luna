@@ -316,6 +316,43 @@ struct ClaudePluginHarnessTests {
         #expect(machine.count("POST /agent/tokens") == 1, "the new one has its 90 days")
     }
 
+    /// At launch and once a day, with the pane never opened. `claude` runs only when there is a token to replace.
+    @Test func aTokenNearItsEndIsReplacedWithThePaneNeverOpened() async {
+        let m = manager()
+        await m.renewToken()
+        ClaudePluginInstaller.keep(.init(id: "k1", expiresAt: clock.now + 30 * 24 * 3600, url: url), in: defaults)
+        await m.renewToken()
+        #expect(cli.runs.isEmpty && machine.requests.isEmpty, "nothing saved, or nothing due")
+        clock.now += 17 * 24 * 3600
+        // The Harness is away at launch: the next day asks it again.
+        machine.fail("POST /agent/tokens", .cannotConnectToHost)
+        await m.renewToken()
+        #expect(kept?.id == "k1")
+        machine.fail("POST /agent/tokens", nil)
+        machine.answer("POST /agent/tokens", 201, token("k2"))
+        machine.answer("DELETE /agent/tokens/k1", 204, "")
+        await m.renewToken()
+        #expect(kept?.id == "k2" && machine.count("DELETE /agent/tokens/k1") == 1 && cli.configured.count == 1)
+    }
+
+    /// The app moved to another Harness: the old one can't be asked from here, so the log says where a token still works.
+    @Test func aTokenOfAnotherHarnessIsSaidToStillWork() async {
+        ClaudePluginInstaller.keep(.init(id: "k1", expiresAt: clock.now + 60 * 24 * 3600, url: "http://10.0.0.7:4318"), in: defaults)
+        let m = manager()
+        await m.refresh()
+        machine.answer("POST /agent/tokens", 201, token("k2"))
+        await m.setUpTools()
+        #expect(kept?.id == "k2" && machine.count("DELETE /agent/tokens/k1") == 0)
+        #expect(m.log.contains("http://10.0.0.7:4318") && m.log.contains("revoke “Luna mod for Claude Code” there"))
+        // One that has ended opens nothing: nothing to say.
+        ClaudePluginInstaller.keep(.init(id: "k0", expiresAt: clock.now - 60, url: "http://10.0.0.7:4318"), in: defaults)
+        let later = manager()
+        await later.refresh()
+        machine.answer("POST /agent/tokens", 201, token("k3"))
+        await later.setUpTools()
+        #expect(kept?.id == "k3" && !later.log.contains("10.0.0.7"))
+    }
+
     /// A Harness that gave none is not asked again at each read: only a click asks again.
     @Test func aHarnessThatGaveNoneIsAskedAgainOnlyFromAClick() async {
         ClaudePluginInstaller.keep(.init(id: "k1", expiresAt: clock.now + 24 * 3600, url: url), in: defaults)

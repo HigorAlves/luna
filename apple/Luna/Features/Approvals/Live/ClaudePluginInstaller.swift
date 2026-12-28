@@ -267,7 +267,7 @@ final class ClaudePluginManager {
     @ObservationIgnored private let now: () -> Date
     /// A test's `claude`: the arguments and what goes on stdin.
     @ObservationIgnored private let runner: (@MainActor ([String], Data?) async -> LoginShell.Output?)?
-    /// A Harness that gave no setup token since launch, by its address: asked again only from a click.
+    /// A Harness that gave no setup token since launch, by its address: a read does not ask it again. A click and the day's renewal do.
     @ObservationIgnored private var gaveNone: Set<String> = []
     @ObservationIgnored private var isSavingOptions = false
 
@@ -301,6 +301,14 @@ final class ClaudePluginManager {
         await readStatus()
         // A token Luna saved before and that ends soon is replaced here, with no click: the person said yes to it once.
         await saveOptions(asked: false)
+    }
+
+    /// At launch and once a day: a token that ends soon is replaced though the pane is never opened, and a Harness
+    /// that was away the last time is asked again. `claude` runs only when there is a token to replace.
+    func renewToken() async {
+        guard let harness = harness(), ClaudePluginInstaller.renews(ClaudePluginInstaller.savedToken(in: defaults), url: harness.url, now: now()) else { return }
+        gaveNone.remove(harness.url)
+        await refresh()
     }
 
     private func readStatus() async {
@@ -432,6 +440,10 @@ final class ClaudePluginManager {
         }
         // The one it replaces, on the same Harness, ends here.
         if let saved, saved.url == harness.url, saved.id != made.id { try? await harness.client.revokeAgentToken(saved.id) }
+        // One of another Harness can't be ended from here: the person is told where it still works.
+        if let saved, saved.url != harness.url, saved.expiresAt > at {
+            log += "The mod's old token still works on \(saved.url) until \(ClaudePluginInstaller.day(saved.expiresAt)): revoke “\(ClaudePluginInstaller.tokenLabel)” there.\n"
+        }
         ClaudePluginInstaller.keep(.init(id: made.id, expiresAt: made.expiresAt, url: harness.url), in: defaults)
         gaveNone.remove(harness.url)
         log += "The mod has the Harness's setup tools until \(ClaudePluginInstaller.day(made.expiresAt)).\n"
