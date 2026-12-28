@@ -22,7 +22,8 @@ const FORBIDDEN: Array<[string, RegExp]> = [
   ["publishEvidence", /\bpublishEvidence\b/],
   ["a call of publish", /(?:^|[^.\w])publish\(\s*\{\s*github|\b(?:deps|evidence)\.publish\(/],
   ["a storage put", /\bstorage\.put\(|\.put\(\{\s*slug/],
-  ["a storage constructor", /\b(?:releaseAssetStorage|localStorage)\(/],
+  ["a storage constructor", /\b(?:prArtifactStorage|releaseAssetStorage|localStorage)\(/],
+  ["a write to the Artifacts tab", /\.(?:putPrArtifact|uploadPrMedia)\(/],
   ["the Evidence section's merge", /\bmergeSection\(/],
 ];
 

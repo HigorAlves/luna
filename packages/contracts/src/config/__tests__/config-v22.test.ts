@@ -216,6 +216,12 @@ describe("the sections in a luna.yaml", () => {
     expect(bad({ ship: { merge: { methd: "squash" } } }).success).toBe(false);
   });
 
+  it("take evidence.storage as the pull request's artifacts (the default), the draft release or the machine", () => {
+    for (const storage of ["pr_artifact", "release_asset", "local"]) expect(bad({ evidence: { storage } }).success, storage).toBe(true);
+    expect(bad({ evidence: { storage: "s3" } }).success).toBe(false);
+    expect(FACTORY_DEFAULTS.evidence.storage).toBe("pr_artifact");
+  });
+
   it("still accept what an older file has: the top-level sla, evidence.retention_days, policy.auto_merge, and an unknown key in evidence", () => {
     expect(bad({ sla: { cycle: "3d" }, evidence: { retention_days: 0, somethingNew: true }, policy: { auto_merge: "low" } }).success).toBe(true);
   });

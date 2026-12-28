@@ -10,6 +10,7 @@ import { FencedError, isFenced } from "@hardness/application/ops";
 
 import { type GitHubFetchOptions, MOVED_HEADER, githubFetch } from "./github-fetch.ts";
 
+import { artifactPage } from "@hardness/domain/evidence";
 import { PR_QUERY, type PrNode, prFields } from "@hardness/domain/github";
 import {
   type AlertSeverity,
@@ -122,6 +123,9 @@ const RESOLVE_MUTATION = `mutation($threadId:ID!){ resolveReviewThread(input:{th
 const UNRESOLVE_MUTATION = `mutation($threadId:ID!){ unresolveReviewThread(input:{threadId:$threadId}){thread{isResolved}} }`;
 const RESOLVED_QUERY = `query($threadId:ID!){ node(id:$threadId){ ... on PullRequestReviewThread{isResolved} } }`;
 const READY_MUTATION = `mutation($id:ID!){ markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}} }`;
+
+/** The version of GitHub's API that has the artifacts of a PR (a public preview since 2026-12-15). */
+const ARTIFACTS_API = { "x-github-api-version": "2026-03-10" };
 
 /** How many of an issue's newest comments the ticket packs read. */
 const ISSUE_COMMENTS = 30;
@@ -1347,6 +1351,41 @@ export class OctokitGitHub implements GitHub {
       this.octokit.rest.repos.uploadReleaseAsset({ owner, repo, release_id: releaseId, name, data, headers: { "content-type": contentType, "content-length": data.length } }),
     );
     return { url: asset.browser_download_url };
+  }
+
+  async prArtifacts(slug: string, number: number): Promise<Array<{ number: number; name: string; url: string }>> {
+    const { owner, repo } = repoRef(slug);
+    const { data } = await call(`listing the artifacts of ${slug}#${number}`, () =>
+      this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/artifacts", { owner, repo, pull_number: number, commit_oid: "all", per_page: 100, headers: ARTIFACTS_API }),
+    );
+    return (data as Array<{ number: number; name: string }>).map((a) => ({ number: a.number, name: a.name, url: artifactPage(slug, number, a.number) }));
+  }
+
+  async putPrArtifact(slug: string, number: number, { name, body, commitSha }: { name: string; body: string; commitSha: string }): Promise<{ number: number; url: string }> {
+    const { owner, repo } = repoRef(slug);
+    const { data } = await call(`publishing the artifact ${name} of ${slug}#${number}`, () =>
+      this.octokit.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}", { owner, repo, pull_number: number, identifier: name, type: "generic", body, commit_oid: commitSha, headers: ARTIFACTS_API }),
+    );
+    const artifact = data as { number: number };
+    return { number: artifact.number, url: artifactPage(slug, number, artifact.number) };
+  }
+
+  /** The two calls of GitHub's own `gh pr-artifact` extension (its REST reference does not list them): a token for this one file, then the file. */
+  async uploadPrMedia(slug: string, number: number, name: string, data: Buffer, contentType: string): Promise<{ url: string }> {
+    const { owner, repo } = repoRef(slug);
+    const what = `uploading ${name} to ${slug}#${number}`;
+    const { data: pr } = await call(what, () => this.octokit.rest.pulls.get({ owner, repo, pull_number: number }));
+    const repositoryId = (pr as { base: { repo: { id: number } } }).base.repo.id;
+    const { data: grant } = await call(what, () =>
+      this.octokit.request("POST /repositories/{repository_id}/pulls/{pull_number}/artifacts/attachment-uploads", { repository_id: repositoryId, pull_number: number, name, size: data.length, content_type: contentType, headers: ARTIFACTS_API }),
+    );
+    const { data: asset } = await call(what, () =>
+      this.octokit.request("POST https://uploads.github.com/user-attachments/assets{?name,content_type,repository_id,upload_token}", {
+        name, content_type: contentType, repository_id: repositoryId, upload_token: (grant as { upload_token: string }).upload_token, data,
+        headers: { "content-type": "application/octet-stream", "content-length": data.length },
+      }),
+    );
+    return { url: (asset as { url: string }).url };
   }
 
   async rerunFailedJobs(slug: string, runId: string): Promise<void> {

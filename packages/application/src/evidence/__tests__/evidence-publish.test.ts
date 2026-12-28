@@ -11,10 +11,10 @@ import { fsPort } from "@hardness/testing/adapters/fs";
 import { evidenceStoragePort } from "@hardness/testing/adapters/evidence-storage";
 import { createPublishEvidence, publishAndReady, publishChosen } from "../evidence-publish.ts";
 
-const publishDeps = { fs: fsPort, evidenceStorage: evidenceStoragePort };
+const publishDeps = { fs: fsPort, evidenceStorage: evidenceStoragePort, uploaded: { get: async () => undefined, set: async () => {} } };
 const publishEvidence = createPublishEvidence(publishDeps);
 import { loadCursor } from "@application/ship/ship-cursor.ts";
-import { localStorage } from "../evidence-storage.ts";
+import { type EvidenceStorage, localStorage } from "../evidence-storage.ts";
 import { GitHubError, noTokenGitHub } from "@application/shared/github.ts";
 
 let localDir: string;
@@ -360,10 +360,107 @@ describe("publishEvidence: what may be uploaded", () => {
   });
 });
 
+describe("a target with pages: the pack on the PR's Artifacts tab", () => {
+  const PAGE = "https://github.com/o/a/pull/3/artifacts/9";
+  const attachment = (name: string) => `https://github.com/user-attachments/assets/${name.replace(/\W/g, "-")}`;
+  const paged = (page: EvidenceStorage["page"] = async () => ({ url: PAGE })) => {
+    const pages: { slug: string; body: string; commitSha: string }[] = [];
+    const stored: string[] = [];
+    const storage: EvidenceStorage = {
+      put: async ({ name }) => (stored.push(name), { url: attachment(name) }),
+      has: async (_slug, url) => url !== "",
+      page: async (input) => (pages.push(input), page!(input)),
+    };
+    return { storage, pages, stored };
+  };
+  const shot = (name = "cart.png") => ({ kind: "screenshot" as const, label: name, url: put(name), scanned: true });
+  const report = (name: string, text: string) => {
+    const url = put(name, text);
+    return { kind: "report" as const, label: name, url, localPath: url };
+  };
+
+  it("writes one page at the pack's commit, with the pictures in place and the redacted output printed, and links it from the body and the comment", async () => {
+    const state = { body: "## Why", comments: [] as Comment[], assets: [] };
+    const { storage, pages, stored } = paged();
+    const media = [shot(), report("tests.txt", "12 passed")];
+    const out = await publishEvidence({ ...base, github: github({}, state), localDir, storage, pack: pack(media) });
+    expect(stored).toEqual(["01234567-abc1234-3a6eb079.png"]);
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({ slug: "o/a", commitSha: "abc1234def5678" });
+    expect(pages[0]!.body).toContain(`![cart.png](${attachment(stored[0]!)})`);
+    expect(pages[0]!.body).toContain("```\n12 passed\n```");
+    expect(out.pack.media.map((m) => m.url)).toEqual([attachment(stored[0]!), PAGE]);
+    expect(out.pack.media[1]!.localPath).toBe(media[1]!.url);
+    expect(out.assets).toBe(1);
+    expect(out.notes).toEqual([]);
+    for (const text of [state.body, state.comments[0]!.body]) expect(text).toContain(`[Evidence artifact](${PAGE})`);
+  });
+
+  it("keeps an output that may hold a secret off the page", async () => {
+    const { storage, pages } = paged();
+    const out = await publishEvidence({ ...base, github: github(), localDir, storage, pack: pack([report("log.txt", "mail ana.souza@client-mail.com now")]) });
+    expect(pages[0]!.body).not.toContain("ana.souza");
+    expect(out.pack.media[0]!.url).toBe(join(localDir, "log.txt"));
+    expect(out.notes!.join(" ")).toMatch(/log\.txt stays a local copy/);
+  });
+
+  it("prints the output again on the next commit's page: the pack names the page then, and the machine still has the file", async () => {
+    const { storage, pages } = paged();
+    const first = await publishEvidence({ ...base, github: github(), localDir, storage, pack: pack([report("tests.txt", "12 passed")]) });
+    await publishEvidence({ ...base, github: github(), localDir, storage, pack: { ...first.pack, commitSha: "fff1234def5678" } });
+    expect(pages[1]!.commitSha).toBe("fff1234def5678");
+    expect(pages[1]!.body).toContain("12 passed");
+  });
+
+  it("stores as a file the output that the page has no room left for", async () => {
+    const { storage, pages, stored } = paged();
+    const media = [report("first.txt", "first output\n".repeat(1_500)), report("second.txt", "second output\n".repeat(1_500)), report("short.txt", "ok")];
+    const out = await publishEvidence({ ...base, github: github(), localDir, storage, pack: pack(media) });
+    expect(stored).toHaveLength(1);
+    expect(out.pack.media.map((m) => m.url)).toEqual([PAGE, attachment(stored[0]!), PAGE]);
+    expect(pages[0]!.body).toContain("first output");
+    expect(pages[0]!.body).not.toContain("second output");
+    expect(pages[0]!.body).toContain("```\nok\n```");
+  });
+
+  it("stores the output as files, and links no page, when GitHub refuses the page", async () => {
+    const state = { body: "", comments: [] as Comment[], assets: [] };
+    const { storage, stored } = paged(async () => null);
+    const out = await publishEvidence({ ...base, github: github({}, state), localDir, storage, pack: pack([report("tests.txt", "12 passed")]) });
+    expect(stored).toHaveLength(1);
+    expect(out.pack.media[0]!.url).toBe(attachment(stored[0]!));
+    expect(out.notes!.join(" ")).toMatch(/no Evidence artifact/);
+    expect(state.body).not.toContain("Evidence artifact");
+  });
+
+  it("links no page whose address is no safe link", async () => {
+    const state = { body: "", comments: [] as Comment[], assets: [] };
+    const { storage, stored } = paged(async () => ({ url: "https://x.example/a).md" }));
+    await publishEvidence({ ...base, github: github({}, state), localDir, storage, pack: pack([report("tests.txt", "12 passed")]) });
+    expect(stored).toHaveLength(1);
+    expect(state.body).not.toContain("x.example");
+  });
+
+  it("gives a pack with no files a page too", async () => {
+    const { storage, pages } = paged();
+    await publishEvidence({ ...base, github: github(), localDir, storage, pack: pack([]) });
+    expect(pages[0]!.body).toContain("**Rollback.** Revert.");
+  });
+
+  it("fails when GitHub fails on the page, so that the next try writes it", async () => {
+    const gh = github();
+    const { storage } = paged(async () => {
+      throw new GitHubError("publishing the artifact: 503", 503);
+    });
+    await expect(publishEvidence({ ...base, github: gh, localDir, storage, pack: pack([shot()]) })).rejects.toThrow(/503/);
+    expect(gh.updatePrBody).not.toHaveBeenCalled();
+  });
+});
+
 describe("publishChosen: the repository's evidence.storage picks the target", () => {
-  it("local uploads nothing, release_asset uploads, and a card with no repository takes release_asset", async () => {
+  it("local uploads nothing, release_asset uploads to the release, pr_artifact to the PR, and a card with no repository takes what the policy says of none", async () => {
     const asked: (string | null)[] = [];
-    const publish = publishChosen(async (repoPath) => (asked.push(repoPath), repoPath === "/local" ? "local" : "release_asset"), publishDeps);
+    const publish = publishChosen(async (repoPath) => (asked.push(repoPath), repoPath === "/local" ? "local" : repoPath === "/artifact" ? "pr_artifact" : "release_asset"), publishDeps);
     const path = put("a.png");
     const media = [{ kind: "screenshot" as const, label: "a.png", url: path }];
     const local = github();
@@ -372,7 +469,20 @@ describe("publishChosen: the repository's evidence.storage picks the target", ()
     const remote = github();
     expect((await publish({ ...base, github: remote, localDir, pack: pack(media), repoPath: "/remote" })).assets).toBe(1);
     expect((await publish({ ...base, github: github(), localDir, pack: pack(media) })).assets).toBe(1);
-    expect(asked).toEqual(["/local", "/remote", null]);
+    const artifact = github({ prArtifacts: async () => [], uploadPrMedia: async () => ({ url: "https://github.com/user-attachments/assets/1" }), putPrArtifact: async () => ({ number: 1, url: "https://github.com/o/a/pull/3/artifacts/1" }) });
+    expect((await publish({ ...base, github: artifact, localDir, pack: pack(media), repoPath: "/artifact" })).pack.media[0]!.url).toBe("https://github.com/user-attachments/assets/1");
+    expect(artifact.uploadPrMedia).toHaveBeenCalledWith("o/a", 3, expect.any(String), Buffer.from("data"), "image/png");
+    expect(artifact.putPrArtifact).toHaveBeenCalledTimes(1);
+    expect(artifact.ensureRelease).not.toHaveBeenCalled();
+    expect(asked).toEqual(["/local", "/remote", null, "/artifact"]);
+  });
+
+  it("takes the release when the policy cannot be read: a draft release shows the media to fewer people than the PR does", async () => {
+    const gh = github();
+    const publish = publishChosen(async () => Promise.reject(new Error("no policy")), publishDeps);
+    await publish({ ...base, github: gh, localDir, pack: pack([{ kind: "screenshot", label: "a.png", url: put("a.png") }]), repoPath: "/r" });
+    expect(gh.uploadReleaseAsset).toHaveBeenCalledTimes(1);
+    expect(gh.uploadPrMedia).not.toHaveBeenCalled();
   });
 });
 

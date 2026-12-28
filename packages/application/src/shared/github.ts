@@ -308,6 +308,12 @@ export interface GitHub {
   recentReleases(slug: string): Promise<Array<{ tag: string; publishedAt: string }>>;
   /** Uploads a file to a release; `url` is the asset's download url. */
   uploadReleaseAsset(slug: string, releaseId: number, name: string, data: Buffer, contentType: string): Promise<{ url: string }>;
+  /** The artifacts of a PR (its Artifacts tab), for any commit; `url` is each one's page. A GitHub that has no artifacts answers 404. */
+  prArtifacts(slug: string, number: number): Promise<Array<{ number: number; name: string; url: string }>>;
+  /** Creates this account's artifact of that name on a PR, or adds a version to it: a Markdown page about `commitSha`. */
+  putPrArtifact(slug: string, number: number, artifact: { name: string; body: string; commitSha: string }): Promise<{ number: number; url: string }>;
+  /** Uploads a picture or a video as an attachment of a PR. Nothing can remove it afterwards, and everyone who can read the repository can open `url`. */
+  uploadPrMedia(slug: string, number: number, name: string, data: Buffer, contentType: string): Promise<{ url: string }>;
 }
 
 const NO_TOKEN = "no GitHub token: set GITHUB_TOKEN (or GH_TOKEN) for the machine";
@@ -387,6 +393,9 @@ export function refusingGitHub(error: GitHubError): GitHub {
     codeScanningAlerts: refuse,
     codeScanningStale: refuse,
     uploadReleaseAsset: refuse,
+    prArtifacts: refuse,
+    putPrArtifact: refuse,
+    uploadPrMedia: refuse,
   };
 }
 

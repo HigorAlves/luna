@@ -107,7 +107,7 @@ export interface EvidenceHandle {
   load: (taskId: string) => Promise<EvidencePack | null>;
   save?: (taskId: string, pack: EvidencePack) => Promise<void>;
   publish?: PublishEvidence;
-  store?: { dirFor: (taskId: string, sha: string) => string };
+  store?: { taskDir: (taskId: string) => string };
 }
 
 export interface FixDeps {
@@ -302,7 +302,7 @@ export async function restampPack(
   if (!save || !publish || !store) return { ok: false, reason: "the Evidence Pack cannot be re-published from here" };
   const next: EvidencePack = { ...pack, commitSha: sha, ...(sentence ? { summary: `${pack.summary} ${sentence}` } : {}) };
   try {
-    const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.dirFor(id, pack.commitSha), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: taskId, repoPath: extra.repoPath ?? null }, slug, number, headSha: sha, draft: false, pack: next, approved: false });
+    const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.taskDir(id), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: taskId, repoPath: extra.repoPath ?? null }, slug, number, headSha: sha, draft: false, pack: next, approved: false });
     if (!done.published) return { ok: false, reason: done.reason };
     if (done.edited) await extra.emit?.("evidence.edited", { ...done.edited }).catch(() => {});
     return { ok: true };
@@ -592,7 +592,7 @@ export async function fixRound(deps: FixDeps, context: StageContext, input: FixI
     const next = refreshPackText(pack, { sha: after, fix: { scope: input.scope, summary: input.threadSummary, at: new Date().toISOString() }, delta, diff, now: new Date().toISOString() });
     const { save, publish, store } = deps.evidence;
     if (!save || !publish || !store) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); the Evidence Pack cannot be re-published from here, so Evidence runs again`, "head_moved") };
-    const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.dirFor(id, pack.commitSha), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: task.id, repoPath: task.repoPath ?? null }, slug: input.slug, number: input.number, headSha: after, draft: false, pack: next, approved: false }).catch((error: unknown) => ({ published: false as const, reason: `re-publishing the Evidence Pack failed: ${messageOf(error)}` }));
+    const done = await publishAndReady({ github: deps.github, publish, save, localDir: (id) => store.taskDir(id), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: task.id, repoPath: task.repoPath ?? null }, slug: input.slug, number: input.number, headSha: after, draft: false, pack: next, approved: false }).catch((error: unknown) => ({ published: false as const, reason: `re-publishing the Evidence Pack failed: ${messageOf(error)}` }));
     if (!done.published) return { ok: false, pushed: out, result: escalated(`the fix is pushed (${after.slice(0, 7)}); ${done.reason}, so Evidence runs again`, "head_moved") };
     if (done.edited) await context.emit?.("evidence.edited", { ...done.edited }).catch(() => {});
     return { ...out, affected, ...(textNote ? { textNote } : {}) };

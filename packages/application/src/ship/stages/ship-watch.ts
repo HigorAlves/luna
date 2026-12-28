@@ -22,7 +22,7 @@ export interface ShipDeps extends DeliverDeps, Pick<ShipMonitorDeps, "stack"> {
     load: (taskId: string) => Promise<EvidencePack | null>;
     save: (taskId: string, pack: EvidencePack) => Promise<void>;
     publish: PublishEvidence;
-    store: { dirFor: (taskId: string, sha: string) => string };
+    store: { taskDir: (taskId: string) => string };
   };
   /** The worktree's HEAD, the head the push just set; tests inject one. */
   headCommit?: (worktreePath: string) => Promise<string>;
@@ -63,7 +63,7 @@ export function shipWatchRunner(deps: ShipDeps): StageRunner {
       shown = fixed.pack;
     }
     // The one publisher: it checks the pack against the head, puts it on the PR, saves it, notes the head in the cursor and marks a draft ready.
-    const done = await publishAndReady({ github: deps.github, publish: evidence.publish, save: evidence.save, localDir: evidence.store.dirFor, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: taskId, repoPath }, slug, number, headSha: head, draft, pack: shown, approved });
+    const done = await publishAndReady({ github: deps.github, publish: evidence.publish, save: evidence.save, localDir: (id) => evidence.store.taskDir(id), ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) }, { task: { id: taskId, repoPath }, slug, number, headSha: head, draft, pack: shown, approved });
     if (!done.published) return { stop: { outcome: "fail", detail: { error: done.reason } } };
     return { published: { comment: done.comment, assets: done.assets }, readied: done.readied, ...(done.edited ? { edited: done.edited } : {}), ...(note ? { note } : {}) };
   };

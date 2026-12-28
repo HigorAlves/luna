@@ -40,12 +40,14 @@ const WRITES: Array<[keyof GitHub, unknown[]]> = [
   ["ensureRelease", ["o/a", "v1", { name: "n", prerelease: true }]],
   ["updateReleaseBody", ["o/a", 1, "b"]],
   ["uploadReleaseAsset", ["o/a", 1, "n", Buffer.from(""), "text/plain"]],
+  ["uploadPrMedia", ["o/a", 1, "n.png", Buffer.from(""), "image/png"]],
+  ["putPrArtifact", ["o/a", 1, { name: "Evidence", body: "b", commitSha: "abc" }]],
 ];
 const callOf = (github: GitHub, method: keyof GitHub, args: unknown[]) => (github[method] as (...a: unknown[]) => Promise<unknown>)(...args);
 
 describe("RoutedGitHub: each call goes to the repository's account", () => {
   it("lists every write of the port here, so a new one cannot miss the refusal below", () => {
-    const READS = ["viewer", "avatar", "selfLogins", "searchMyPrs", "listOpenPrs", "prFacts", "prDiff", "prFiles", "prComments", "prThreads", "fileAtRef", "prActivity", "prReviews", "reviewRule", "teamMembers", "prMerged", "threadResolved", "threadPr", "listReadyIssues", "issueAssociation", "defaultBranch", "repoPrivate", "branchHead", "prFilePatch", "findPr", "searchIssues", "mergedPrs", "ruleBypasses", "orgMembers", "outsideCollaborators", "orgInvitations", "repoCollaborators", "rulesetBypassActors", "adminsEnforced", "memberActivity", "dependabotAlerts", "codeScanningAlerts", "codeScanningStale", "prChecks", "failedRunLog", "listPrComments", "prHeadSha", "releaseAssets", "latestRelease", "recentReleases"];
+    const READS = ["viewer", "avatar", "selfLogins", "searchMyPrs", "listOpenPrs", "prFacts", "prDiff", "prFiles", "prComments", "prThreads", "fileAtRef", "prActivity", "prReviews", "reviewRule", "teamMembers", "prMerged", "threadResolved", "threadPr", "listReadyIssues", "issueAssociation", "defaultBranch", "repoPrivate", "branchHead", "prFilePatch", "findPr", "searchIssues", "mergedPrs", "ruleBypasses", "orgMembers", "outsideCollaborators", "orgInvitations", "repoCollaborators", "rulesetBypassActors", "adminsEnforced", "memberActivity", "dependabotAlerts", "codeScanningAlerts", "codeScanningStale", "prChecks", "failedRunLog", "listPrComments", "prHeadSha", "prArtifacts", "releaseAssets", "latestRelease", "recentReleases"];
     expect([...READS, ...WRITES.map(([m]) => m)].sort()).toEqual(Object.keys(noTokenGitHub()).sort());
     const { github } = world([account("a")], {});
     expect(Object.keys(github).sort()).toEqual(Object.keys(noTokenGitHub()).sort());

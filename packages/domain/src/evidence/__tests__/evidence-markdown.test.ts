@@ -1,7 +1,7 @@
 import type { EvidencePack } from "@hardness/contracts";
 import { describe, expect, it } from "vitest";
 
-import { COMMENT_MARKER, SECTION_END, SECTION_START, mergeSection, renderEvidenceComment, renderEvidenceSection, stripSection } from "../markdown.ts";
+import { BODY_CAP, COMMENT_MARKER, SECTION_END, SECTION_START, artifactPage, isArtifactPage, mergeSection, renderEvidenceComment, renderEvidencePage, renderEvidenceSection, stripSection } from "../markdown.ts";
 
 const pack = (over: Partial<EvidencePack> = {}): EvidencePack => ({
   summary: "Show the cart total. 2 scenarios: 2 passed. Shown as video; risk medium.",
@@ -232,5 +232,71 @@ describe("Changes after review", () => {
     expect(text).toContain("eeeeeee");
     expect(text).not.toContain("<b>");
     expect(text).not.toContain("@all");
+  });
+});
+
+describe("renderEvidencePage: the pack on the Artifacts tab of its PR", () => {
+  const at = (id: string) => `https://github.com/user-attachments/assets/${id}`;
+  const shown = pack({
+    media: [
+      { kind: "video", label: "walkthrough.mp4", url: at("v-1") },
+      { kind: "screenshot", label: "cart.png", url: at("s-1") },
+      { kind: "report", label: "terminal.txt", url: "/Users/me/.luna/evidence/t1/abc/terminal.txt" },
+      { kind: "video", label: "long.mp4", url: "https://github.com/o/a/releases/download/luna-evidence/long.mp4" },
+      { kind: "screenshot", label: "unread.png", url: "/Users/me/.luna/evidence/t1/abc/unread.png", scanned: false },
+    ],
+  });
+
+  it("shows each picture, plays each video, and prints the text output", () => {
+    const text = renderEvidencePage(shown, new Map([[2, "$ pnpm test\n3 passed"]]));
+    expect(text).toContain(`\n\n![cart.png](${at("s-1")})\n`);
+    // GitHub plays a video whose address is a whole paragraph.
+    expect(text).toContain(`\n\n${at("v-1")}\n\n`);
+    expect(text).toContain("critic: ship");
+    expect(text).toContain("<details><summary>terminal.txt</summary>\n\n```\n$ pnpm test\n3 passed\n```\n\n</details>");
+    expect(text).toContain("- [long.mp4](https://github.com/o/a/releases/download/luna-evidence/long.mp4)");
+    expect(text).toContain("- unread.png (local copy)");
+  });
+
+  it("says what the section says, with no marker of the PR body and no path of the machine", () => {
+    const text = renderEvidencePage(shown, new Map());
+    expect(text).toContain("· **Commit** `abc1234` · **Risk** medium");
+    expect(text).toContain("| Total shows after adding an item | qa-cart.webm#t=0 | pass |");
+    expect(text).not.toMatch(/<!--|luna-evidence:|\/Users\/me/);
+  });
+
+  it("keeps an output inside its block, whatever the output holds", () => {
+    const hostile = "ok\n```\n</details>\n@octocat closes #1\n````\nend\u0000";
+    const text = renderEvidencePage(shown, new Map([[2, hostile]]));
+    expect(text).toContain("`````\nok\n```\n</details>\n@octocat closes #1\n````\nend\n`````");
+  });
+
+  it("keeps a picture's name from ending its own image", () => {
+    const text = renderEvidencePage(pack({ media: [{ kind: "screenshot", label: "a](https://evil.example) [b", url: at("s-1") }] }), new Map());
+    expect(text).toContain(`](${at("s-1")})`);
+    expect(text).not.toContain("https://evil.example");
+    expect(text.match(/\]\(/g)).toHaveLength(1);
+  });
+
+  it("stays within the cap of a body when the pack is large", () => {
+    const scenarios = Array.from({ length: 900 }, (_, i) => ({ text: `Scenario ${i} ${"x".repeat(80)}`, test: null, result: "pass" as const }));
+    const text = renderEvidencePage({ ...shown, scenarios }, new Map([[2, "y".repeat(30_000)]]));
+    expect(text.length).toBeLessThanOrEqual(BODY_CAP);
+    expect(text).toContain(at("s-1"));
+  });
+
+  it("leaves out an output that an earlier version printed and whose file is gone: a link to the page itself says nothing", () => {
+    const text = renderEvidencePage(pack({ media: [{ kind: "report", label: "old.txt", url: artifactPage("o/a", 7, 3) }] }), new Map());
+    expect(text).not.toContain("old.txt");
+  });
+
+  it("is linked from the section and the comment", () => {
+    const page = artifactPage("o/a", 7, 3);
+    expect(page).toBe("https://github.com/o/a/pull/7/artifacts/3");
+    expect(isArtifactPage(page)).toBe(true);
+    for (const other of ["https://github.com/o/a/pull/7", "https://evil.example/o/a/pull/7/artifacts/3", "https://github.com/o/a/pull/7/artifacts/3)x"]) expect(isArtifactPage(other)).toBe(false);
+    expect(renderEvidenceSection(pack(), { page })).toContain(`**Pictures, videos and output.** [Evidence artifact](${page})`);
+    expect(renderEvidenceComment(pack(), { page })).toContain(`(${page})`);
+    expect(renderEvidenceSection(pack())).not.toContain("Evidence artifact");
   });
 });

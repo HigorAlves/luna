@@ -755,7 +755,7 @@ struct ProjectQaTab: View, ProjectTabParts {
                     MachineNumberField(label: "Video budget", value: s.number("evidence", "video_budget_s"), unit: "s", fallback: fallback("evidence", "video_budget_s")) { n in edit { $0.setInt(n.map { Int($0) }, "evidence", "video_budget_s") } }
                 }
                 ChatSettingsRow("Stored") {
-                    MachineChoice(label: "Evidence stored", value: s.string("evidence", "storage"), choices: [(fallback("evidence", "storage") ?? "Default", nil), ("On the release", "release_asset"), ("On the Harness", "local")]) { v in
+                    MachineChoice(label: "Evidence stored", value: s.string("evidence", "storage"), choices: [(fallback("evidence", "storage") ?? "Default", nil), ("On the pull request", "pr_artifact"), ("On the release", "release_asset"), ("On the Harness", "local")]) { v in
                         edit { $0.setString(v, "evidence", "storage") }
                     }
                 }

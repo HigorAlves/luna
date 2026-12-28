@@ -163,7 +163,8 @@ export const EvidenceConfigV22 = {
   video_budget_s: z.number().int().min(1).max(3600).optional(),
   regenerate: count(5).optional(),
   tts: z.object({ voice: z.string().max(80).nullable().optional(), language: z.string().max(20).nullable().optional() }).optional(),
-  storage: z.enum(["release_asset", "local"]).optional(),
+  /** `pr_artifact`: the Artifacts tab of the PR. `release_asset`: a draft pre-release that only people with push access open. `local`: nothing is uploaded. */
+  storage: z.enum(["pr_artifact", "release_asset", "local"]).optional(),
 };
 
 /** The designer agents' defaults (RFC 0013): a design budget per card, and WCAG 2.2 AA as a gate. */
@@ -201,7 +202,7 @@ export interface FactoryConfig {
   build: { max_iterations: number; max_tokens: number; max_minutes: number; backoff_minutes: [number, number]; regression_full_suite_minutes: number; no_progress_minutes: number; writers: number; parallel_min_steps: number };
   sandbox: { cpu: number; memory_gb: number; writing: { cpu: number | null; memory_gb: number | null }; keep_hours: number; egress: { allow: string[]; registries: "install" | "always" }; install: { run: "on" | "off"; scripts: "off" | "on" }; image: { base: string | null }; prepare: string[]; guard?: { trusted?: GuardMode; untrusted?: GuardMode; block_severity?: Severity } };
   verify: { coverage_drop_max: number; mutation: { command: string | null; min_score: number }; build_rounds: number; stall_rounds: number; silence_minutes: number; checks_ceiling_minutes: number; beside_tests: "off" | { cpu: number; memory: number }; e2e_rounds: number; ci_rounds: number; env_flake_retries: number; ci_flaky_reruns: number; auto_rebase: number; cache_env: string[]; e2e: { deploy: { command: string | null; url_pattern: string | null; health_check: string; timeout_minutes: number; secrets: string[] }; start: { command: string | null; port: number; ready: string; ready_timeout_s: number; secrets: string[] }; seed: { command: string | null; secrets: string[] } } };
-  evidence: { video_budget_s: number; regenerate: number; tts: { voice: string | null; language: string | null }; storage: "release_asset" | "local"; retention_days: number };
+  evidence: { video_budget_s: number; regenerate: number; tts: { voice: string | null; language: string | null }; storage: "pr_artifact" | "release_asset" | "local"; retention_days: number };
   economy: EconomyConfig;
   ship: { preview: "off" | "on"; auto_merge: "off" | "low" | "medium_when_review_required" | "medium"; merge: { method: "squash" | "merge" | "rebase"; queue: boolean; delete_branch: boolean; commit_template: string | null }; release_owners: string[]; stale_days: number; sla: { reminder_days: number; escalate_days: number }; poll_minutes: number; max_fix_rounds: number; max_reads: number; max_replies: number };
   review: { auto_rereview: "on" | "off"; quiet_minutes: number; shard_lines: number; max_shards: number; wait_for_ci: "on" | "off"; licenses: { allow: string[]; deny: string[] } };
@@ -223,7 +224,7 @@ export const FACTORY_DEFAULTS: FactoryConfig = {
   build: { max_iterations: 15, max_tokens: 2_000_000, max_minutes: 180, backoff_minutes: [1, 30], regression_full_suite_minutes: 10, no_progress_minutes: 45, writers: 2, parallel_min_steps: 8 },
   sandbox: { cpu: 2, memory_gb: 4, writing: { cpu: null, memory_gb: null }, keep_hours: 24, egress: { allow: [], registries: "always" }, install: { run: "on", scripts: "off" }, image: { base: null }, prepare: [] },
   verify: { coverage_drop_max: 0.5, mutation: { command: null, min_score: 0.6 }, build_rounds: 1, stall_rounds: 2, silence_minutes: 10, checks_ceiling_minutes: 180, beside_tests: { cpu: 0.5, memory: 0.5 }, e2e_rounds: 3, ci_rounds: 3, env_flake_retries: 1, ci_flaky_reruns: 2, auto_rebase: 1, cache_env: [], e2e: { deploy: { command: null, url_pattern: null, health_check: "/", timeout_minutes: 15, secrets: [] }, start: { command: null, port: 3000, ready: "/", ready_timeout_s: 120, secrets: [] }, seed: { command: null, secrets: [] } } },
-  evidence: { video_budget_s: 240, regenerate: 1, tts: { voice: null, language: null }, storage: "release_asset", retention_days: 180 },
+  evidence: { video_budget_s: 240, regenerate: 1, tts: { voice: null, language: null }, storage: "pr_artifact", retention_days: 180 },
   economy: { loop_guard: "on", facts: "on", tool_prune: "propose", propose_every: 3, promote_cards: 5, guard: { judge_confidence: 0.7, redirects: 1, backstop_mult: 2.5, envelope_min_samples: 5, repeat_stop: 5 }, prune: { runs: 10, min_cards: 2, cards: 5 } },
   ship: { preview: "off", auto_merge: "medium_when_review_required", merge: { method: "squash", queue: true, delete_branch: true, commit_template: null }, release_owners: [], stale_days: 14, sla: { reminder_days: 2, escalate_days: 5 }, poll_minutes: 5, max_fix_rounds: 3, max_reads: 60, max_replies: 20 },
   review: { auto_rereview: "on", quiet_minutes: 15, shard_lines: 4000, max_shards: 25, wait_for_ci: "on", licenses: { allow: [], deny: [] } },

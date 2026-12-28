@@ -68,7 +68,7 @@ describe("shipping with a monitor", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "ship-"));
     const github = fakeGitHub({ findPr: async () => pr(true), prHeadSha: async () => HEAD, markPrReady: async () => {}, prMerged: async () => ({ merged: false, mergedSha: null, state: "open", mergedAt: null }) });
     const publish = vi.fn(async () => ({ pack: completePack, comment: "created" as const, assets: 0 }));
-    const evidence = { load: async () => completePack, save: async () => {}, publish, store: { dirFor: () => "/e" } };
+    const evidence = { load: async () => completePack, save: async () => {}, publish, store: { taskDir: () => "/e" } };
     const monitor = over.monitor ?? vi.fn(async () => ({ outcome: "pass" as const, detail: { merged: { sha: "m1", at: null, by: "machine" }, prUrl: "https://x/pull/3", number: 3 } }));
     const context = { task: { id: "t1", title: "feat", description: "d", criteria: [], branch: "hardness/t1", worktreePath: "/wt", repoPath: "/repo", source: null } as unknown as TaskRow, stage: "awaiting_ship", attempt: 1, runId: "r1", approvals: [], signal: new AbortController().signal } as StageContext;
     const run = shipWatchRunner({ git: gitPort, exec: vi.fn(async () => ok()), github, slugOf: async () => "a/b", evidence, headCommit: async () => HEAD, monitor, stateDir });
@@ -174,7 +174,7 @@ describe("shipping with an Evidence Pack", () => {
       load: vi.fn(async () => loaded),
       save: vi.fn(async (id: string, p: EvidencePack) => void saved.push([id, p])),
       publish: vi.fn(async () => published),
-      store: { dirFor: (id: string, sha: string) => `/state/evidence/${id}/${sha}` },
+      store: { taskDir: (id: string) => `/state/evidence/${id}` },
       ...over,
     };
     const exec = vi.fn(async () => ok());
@@ -187,7 +187,7 @@ describe("shipping with an Evidence Pack", () => {
     const { run, context, evidence, saved, published } = withEvidence(pack(), github);
     const result = await run(context);
     expect(result).toMatchObject({ outcome: "pass", detail: { prUrl: "https://x/pull/3", readied: true, published: { comment: "created", assets: 1 } } });
-    expect(evidence.publish).toHaveBeenCalledWith({ github, slug: "a/b", number: 3, taskId: "t1", pack: pack(), repoPath: expect.anything(), approved: false, localDir: `/state/evidence/t1/${HEAD}` });
+    expect(evidence.publish).toHaveBeenCalledWith({ github, slug: "a/b", number: 3, taskId: "t1", pack: pack(), repoPath: expect.anything(), approved: false, localDir: "/state/evidence/t1" });
     // The saved pack is stamped as on the PR (the wave 12b fix): the board reads that, not the media links.
     expect(saved).toEqual([["t1", { ...published.pack, published: true }]]);
     expect(github.markPrReady).toHaveBeenCalledWith("a/b", 3);
@@ -299,7 +299,7 @@ describe("shipping with an Evidence Pack", () => {
     const { createPublishEvidence } = await import("@application/evidence/evidence-publish.ts");
     const { fsPort } = await import("@hardness/testing/adapters/fs");
     const { evidenceStoragePort } = await import("@hardness/testing/adapters/evidence-storage");
-    const publishEvidence = createPublishEvidence({ fs: fsPort, evidenceStorage: evidenceStoragePort });
+    const publishEvidence = createPublishEvidence({ fs: fsPort, evidenceStorage: evidenceStoragePort, uploaded: { get: async () => undefined, set: async () => {} } });
     const dir = mkdtempSync(join(tmpdir(), "watch-media-"));
     const file = join(dir, "a.png");
     writeFileSync(file, "png");
@@ -317,10 +317,10 @@ describe("shipping with an Evidence Pack", () => {
       uploadReleaseAsset: async (_s, _r, name) => (uploads.push(name), { url: `https://github.com/o/a/releases/download/luna-evidence/${name}` }),
     });
     const loaded = pack({ media: [{ kind: "screenshot", label: "a.png", url: file, scanned: false }] });
-    const w = withEvidence(loaded, github, { publish: publishEvidence, store: { dirFor: () => dir } });
+    const w = withEvidence(loaded, github, { publish: publishEvidence, store: { taskDir: () => dir } });
     await w.run(w.context);
     expect(uploads).toEqual([]);
-    const approved = withEvidence(loaded, github, { publish: publishEvidence, store: { dirFor: () => dir } });
+    const approved = withEvidence(loaded, github, { publish: publishEvidence, store: { taskDir: () => dir } });
     await approved.run({ ...approved.context, approvals: [{ kind: "awaiting_ship", decision: "approved" } as never] });
     expect(uploads).toHaveLength(1);
   });

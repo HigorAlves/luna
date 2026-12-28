@@ -97,7 +97,7 @@ import { checkpointPush } from "@hardness/application/pipeline";
 import { judgeRedCheck } from "@hardness/application/build";
 import { type SweepOutcome, runChecks, runSweep, sweepMemoriesOf } from "@hardness/application/verify";
 import { confirmOnBase, rebaseWhenBaseRed } from "@hardness/application/verify";
-import { baseAnswerStore } from "@hardness/adapters/fs";
+import { answerKeep, baseAnswerStore } from "@hardness/adapters/fs";
 import { ensurePrepared, withPrepare } from "@hardness/application/sandbox";
 import { noIdentityDetail } from "@hardness/application/verify";
 import { rmSync } from "node:fs";
@@ -454,7 +454,7 @@ export async function buildRealStages(
     const plan = { record: context.task.record ?? null, brief: "", criteria: context.task.criteria, assumptions: [], slices: [], repos: repos.map(({ slug, folders, kind }) => ({ slug, folders, ...(kind ? { kind } : {}) })) };
     return runAgent(deps, context, "triage", { plan });
   };
-  const publishByPolicy = publishChosen(async (repoPath) => (await policies.for(repoPath)).factory.evidence.storage, { fs: Container.get(FS), evidenceStorage: Container.get(EVIDENCE_STORAGE) });
+  const publishByPolicy = publishChosen(async (repoPath) => (await policies.for(repoPath)).factory.evidence.storage, { fs: Container.get(FS), evidenceStorage: Container.get(EVIDENCE_STORAGE), uploaded: answerKeep(config.stateDir, "pr_media") });
   const saveEvidence = (taskId: string, pack: EvidencePack) => evidenceDeps.save(taskId, { evidence: pack });
   const evidenceStore = new EvidenceStore(config.stateDir, Container.get(FS));
   /** The card's CI-reproduce checks (`reproduceChecksOf`): from the machine's stored ci_watch result, checked again against the repository's own commands, one `ci.reproduce_dropped` event for each that no longer validates. */

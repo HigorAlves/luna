@@ -1,4 +1,4 @@
-// Publishing an Evidence Pack: its media as release assets on one `luna-evidence` pre-release, a
+// Publishing an Evidence Pack: its media, a page of its own on the PR's Artifacts tab where the target has pages, a
 // section in the PR body, one upserted PR comment. It is what Evidence (and Ship, on the other paths) does once the pack is complete
 // and its commit is the PR head. Media go to the repository's storage target (a port). Only regular files under the pack's local dir are uploaded, a HAR
 // never (it can carry cookies and tokens), a text file only after `redact`, within its cap and with no finding (secret, personal data), an image or a video nobody checked only after a person approved, and what is written to the PR is flattened by
@@ -10,10 +10,11 @@ import { extname, join, sep } from "node:path";
 
 import { findingKinds } from "@hardness/domain/shared";
 import type { FsPort } from "@application/shared/ports/fs.ts";
+import type { AnswerKeep } from "@application/shared/ports/answer-keep.ts";
 import type { EvidenceStoragePort } from "@application/shared/ports/evidence-storage.ts";
 import { EVIDENCE_TAG as TAG } from "@hardness/domain/evidence";
 import { redact } from "@hardness/domain/shared";
-import { BODY_CAP, COMMENT_MARKER, mergeSection, renderEvidenceComment, renderEvidenceSection, sectionOf, stripSection } from "@hardness/domain/evidence";
+import { BODY_CAP, COMMENT_MARKER, isArtifactPage, mergeSection, renderEvidenceComment, renderEvidencePage, renderEvidenceSection, sectionOf, stripSection } from "@hardness/domain/evidence";
 import { type EvidenceStorage, localStorage } from "./evidence-storage.ts";
 import { truthName, writeTruthFile } from "@application/agents/ground-truth.ts";
 import { type TruthSink, e2eCompareTruth } from "@application/agents/decision-truth.ts";
@@ -51,7 +52,7 @@ export interface PublishInput {
   number: number;
   taskId: string;
   pack: EvidencePack;
-  /** The pack's local store dir: only files under it are uploaded. */
+  /** The task's evidence dir: only files under it are uploaded. */
   localDir: string;
   /** The repository's `evidence.storage`; absent, the draft pre-release of the repository through `github`. */
   storage?: EvidenceStorage;
@@ -79,6 +80,8 @@ export interface Published {
 const BODY_ROOM_MIN = 2000;
 /** A text media file is read whole to be redacted: over this it is not published. */
 const TEXT_MAX_BYTES = 2 * 1024 * 1024;
+/** How much output a pack's page prints, in characters: the rest of the page is for the pictures, the videos and what the pack says. */
+const PAGE_TEXT_MAX = 30_000;
 const TEXT_EXT = new Set([".txt", ".log", ".json", ".vtt", ".srt", ".md", ".csv", ".jsonl", ".ndjson"]);
 
 export type PublishEvidence = (input: PublishInput) => Promise<Published>;
@@ -140,17 +143,36 @@ export async function clearedMedia(fs: Pick<FsPort, "readRegularBytes">, media: 
 /** What a publisher reaches the disk and the storage targets through. */
 export interface PublishDeps {
   fs: Pick<FsPort, "hashRegularFile" | "readRegularBytes">;
-  evidenceStorage: Pick<EvidenceStoragePort, "releaseAssetStorage">;
+  evidenceStorage: Pick<EvidenceStoragePort, "prArtifactStorage" | "releaseAssetStorage">;
+  /** Where the address of each picture and video on a PR is kept. */
+  uploaded: AnswerKeep;
 }
 
 export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): PublishEvidence => async ({ github, slug, number, taskId, pack, localDir, storage: chosen, approved = false, commentId: knownId }) => {
   const storage = chosen ?? evidenceStorage.releaseAssetStorage(github);
-  const { files, notes } = await clearedMedia(fs, pack.media, localDir, approved);
+  // An output that an earlier page printed is read again: this commit's page is a new version of the whole page.
+  const media = storage.page ? pack.media.map((m) => (m.localPath !== undefined && isArtifactPage(m.url) ? { ...m, url: m.localPath } : m)) : pack.media;
+  const { files, notes } = await clearedMedia(fs, media, localDir, approved);
 
   // The first call to the target decides whether there is a token behind the port at all.
   let current: Awaited<ReturnType<GitHub["prFacts"]>> | undefined;
   const urls = new Map<number, string>();
-  const fresh = new Set<number>();
+  let assets = 0;
+  const store = async (i: number, file: { real: string; data?: Buffer }): Promise<void> => {
+    const digest = file.data ? createHash("sha256").update(file.data).digest("hex") : await fs.hashRegularFile(file.real, MAX_MEDIA_BYTES).catch(() => null);
+    if (!digest) return;
+    // From the task, the commit, the digest and an extension of letters and digits: nothing a container or a model wrote.
+    const name = `${taskId.slice(0, 8)}-${pack.commitSha.slice(0, 7)}-${digest.slice(0, 8)}${extensionOf(file.real)}`;
+    const put = await storage.put({ slug, name, path: file.real, contentType: contentType(file.real), ...(file.data ? { data: file.data } : {}) });
+    if (!put) return;
+    const useless = !safeUrl(put.url) ? "the target gave no usable link" : (await storage.has(slug, put.url)) ? null : "its link does not resolve";
+    if (useless) return void notes.push(`${pack.media[i]!.label} stays a local copy: ${useless}`);
+    urls.set(i, put.url);
+    if (!put.reused) assets++;
+  };
+  /** The output the page prints, by its index in the pack's media. */
+  const printed = new Map<number, string>();
+  let room = storage.page ? PAGE_TEXT_MAX : 0;
   let started = false;
   try {
     if (files.size === 0) current = await github.prFacts(slug, number);
@@ -158,44 +180,44 @@ export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): Pub
     else await storage.has(slug, "");
     started = true;
     for (const [i, file] of files) {
-      const digest = file.data ? createHash("sha256").update(file.data).digest("hex") : await fs.hashRegularFile(file.real, MAX_MEDIA_BYTES).catch(() => null);
-      if (!digest) continue;
-      // From the task, the commit, the digest and an extension of letters and digits: nothing a container or a model wrote.
-      const name = `${taskId.slice(0, 8)}-${pack.commitSha.slice(0, 7)}-${digest.slice(0, 8)}${extensionOf(file.real)}`;
-      const put = await storage.put({ slug, name, path: file.real, contentType: contentType(file.real), ...(file.data ? { data: file.data } : {}) });
-      if (!put) continue;
-      if (!safeUrl(put.url)) {
-        notes.push(`${pack.media[i]!.label} stays a local copy: the target gave no usable link`);
-        continue;
-      }
-      urls.set(i, put.url);
-      if (!put.reused) fresh.add(i);
-    }
-    for (const [i, url] of [...urls]) {
-      if (!(await storage.has(slug, url))) {
-        urls.delete(i);
-        notes.push(`${pack.media[i]!.label} stays a local copy: its link does not resolve`);
-      }
+      const text = file.data?.toString("utf8");
+      if (text !== undefined && text.length <= room) {
+        printed.set(i, text);
+        room -= text.length;
+      } else await store(i, file);
     }
   } catch (error) {
     if (error instanceof GitHubError && !started && !(error instanceof NoAccountError && !error.none) && !(error instanceof RepositoryMovedError)) return { pack, comment: "skipped", assets: 0, notes };
     throw error;
   }
-  const published: EvidencePack = { ...pack, media: pack.media.map((m, i) => (urls.has(i) ? { ...m, url: urls.get(i)! } : m)) };
+  const linked = (): EvidencePack => ({ ...pack, media: pack.media.map((m, i) => (urls.has(i) ? { ...m, url: urls.get(i)! } : m)) });
+  let page: string | undefined;
+  if (storage.page) {
+    const made = await storage.page({ slug, body: renderEvidencePage(linked(), printed), commitSha: pack.commitSha });
+    if (made && safeUrl(made.url)) {
+      page = made.url;
+      for (const i of printed.keys()) urls.set(i, page);
+    } else {
+      notes.push("the PR has no Evidence artifact: GitHub did not take it");
+      for (const i of printed.keys()) await store(i, files.get(i)!);
+    }
+  }
+  const published = linked();
 
   // The body: what the PR says now, minus our old section, plus the new one within what room is left; a body with no room is left alone.
   current ??= await github.prFacts(slug, number);
   const rest = stripSection(current?.body ?? "");
-  const room = BODY_CAP - rest.length - 2;
+  const bodyRoom = BODY_CAP - rest.length - 2;
+  const shown = page === undefined ? {} : { page };
   let body: Published["body"] = "skipped";
-  if (room >= BODY_ROOM_MIN) {
-    await github.updatePrBody(slug, number, mergeSection(rest, renderEvidenceSection(published, { maxChars: room })));
+  if (bodyRoom >= BODY_ROOM_MIN) {
+    await github.updatePrBody(slug, number, mergeSection(rest, renderEvidenceSection(published, { maxChars: bodyRoom, ...shown })));
     body = "written";
   }
 
   // The comment: ours is the one with the marker that this card wrote before (its id), or that one of the machine's own logins wrote; anyone else's marker is
   // just text. The repository may have changed account since, so the account it uses now comes first, then any other of ours.
-  const comment = renderEvidenceComment(published);
+  const comment = renderEvidenceComment(published, shown);
   const self = await readSelf(github);
   const marked = self || knownId !== undefined ? (await github.listPrComments(slug, number)).filter((c) => c.body.includes(COMMENT_MARKER)) : [];
   const account = self ? await github.viewer(slug).then((v) => selfOf([v.login]), () => null) : null;
@@ -213,12 +235,18 @@ export const createPublishEvidence = ({ fs, evidenceStorage }: PublishDeps): Pub
   }
   const updated = commentId !== undefined;
   if (!updated) commentId = Number((await github.commentOnIssue(slug, number, comment)).id) || undefined;
-  return { pack: published, comment: updated ? "updated" : "created", ...(commentId !== undefined ? { commentId } : {}), body, assets: [...fresh].filter((i) => urls.has(i)).length, notes };
+  return { pack: published, comment: updated ? "updated" : "created", ...(commentId !== undefined ? { commentId } : {}), body, assets, notes };
 };
 
-/** `publishEvidence` on the target the repository chose (`evidence.storage`: `release_asset`, the default, or `local`). */
-export const publishChosen = (kindOf: (repoPath: string | null) => Promise<"release_asset" | "local">, deps: PublishDeps): PublishEvidence => async (input) =>
-  createPublishEvidence(deps)({ ...input, storage: (await kindOf(input.repoPath ?? null).catch(() => "release_asset" as const)) === "local" ? localStorage() : deps.evidenceStorage.releaseAssetStorage(input.github) });
+/** `publishEvidence` on the target the repository chose (`evidence.storage`). */
+export const publishChosen =
+  (kindOf: (repoPath: string | null) => Promise<"pr_artifact" | "release_asset" | "local">, deps: PublishDeps): PublishEvidence =>
+  async (input) => {
+    // Everyone who can read the repository can open an attachment, and only its writers a draft release: a policy that cannot be read takes the release.
+    const kind = await kindOf(input.repoPath ?? null).catch(() => "release_asset" as const);
+    const storage = kind === "local" ? localStorage() : kind === "pr_artifact" ? deps.evidenceStorage.prArtifactStorage(input.github, input.number, deps.uploaded) : deps.evidenceStorage.releaseAssetStorage(input.github);
+    return createPublishEvidence(deps)({ ...input, storage });
+  };
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -229,8 +257,8 @@ export interface ReadyDeps {
   save: (taskId: string, pack: EvidencePack) => Promise<void>;
   /** Where the ship cursor lives; absent, no cursor is written. */
   stateDir?: string;
-  /** The pack's own local dir for a commit. */
-  localDir: (taskId: string, sha: string) => string;
+  /** The task's evidence dir, for any commit: a pack stamped with a later commit has its files in the folder of an earlier one. */
+  localDir: (taskId: string) => string;
   exists?: (path: string) => boolean;
   /** Where a fact about an earlier decision is taught (the evidence_valid compare); absent, nothing is taught. */
   truth?: TruthSink | null;
@@ -263,7 +291,7 @@ export async function publishAndReady(deps: ReadyDeps, input: { task: { id: stri
       edited = { sha, bytes: Math.min(current.length, 60_000) };
     }
   }
-  const done = await deps.publish({ github: deps.github, slug, number, taskId: task.id, pack, localDir: deps.localDir(task.id, pack.commitSha), repoPath: task.repoPath, approved, ...(before?.evidenceComment !== undefined ? { commentId: before.evidenceComment } : {}) });
+  const done = await deps.publish({ github: deps.github, slug, number, taskId: task.id, pack, localDir: deps.localDir(task.id), repoPath: task.repoPath, approved, ...(before?.evidenceComment !== undefined ? { commentId: before.evidenceComment } : {}) });
   // With no token behind the port nothing was published: no cursor, no ready.
   if (done.comment === "skipped") return { published: false, reason: "GitHub is not reachable with a token", pack };
   // The pack carries the fact that it is on the PR: the board reads it, not the media's links (a text-only pack has none).

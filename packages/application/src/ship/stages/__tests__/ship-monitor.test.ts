@@ -697,7 +697,7 @@ function loopWorld(over: { fresh?: boolean; heads?: string[]; choices?: Record<s
   });
   const saved: EvidencePack[] = [];
   const publish = vi.fn(async ({ pack: p }: { pack: EvidencePack }) => ({ pack: p, comment: "updated" as const, assets: 0 }));
-  const evidence = { save: async (_id: string, p: EvidencePack) => void saved.push(p), publish, store: { dirFor: (id: string, sha: string) => `/ev/${id}/${sha}` } };
+  const evidence = { save: async (_id: string, p: EvidencePack) => void saved.push(p), publish, store: { taskDir: (id: string) => `/ev/${id}` } };
   const freshCalls = { made: [] as string[][], removed: [] as string[], checkedIn: [] as Array<string | undefined> };
   const fresh = over.fresh
     ? { make: async (path: string, branch: string, runId: string) => (freshCalls.made.push([path, branch, runId]), { path: "/wt.stale", commit: HEAD }), bringBack: async () => ({ ok: true }), remove: async (path: string) => void freshCalls.removed.push(path) }
