@@ -9,7 +9,7 @@ export interface EvidencePackInput {
   /** The approved plan's rollback and the risk the plan stage graded (the approval's `requested.risk.level`). */
   plan: { rollback?: string | null; risk: Risk | null };
   /** The manifest's rows matched to the approved cases; `test` is the row's first evidence path or the verifying approach. */
-  scenarios: { text: string; criterion: string | null; result: EvidencePack["scenarios"][number]["result"]; test: string | null; /** The scenario's id and layer, from the approved plan: results are counted by layer and the Build Report's tests are found by id. */ id?: string; layer?: ScenarioLayer | null; /** Set when Verify's own verdict on the case gave the result (no browser row, no tagged test needed to count it). */ provenBy?: "verify" }[];
+  scenarios: { text: string; criterion: string | null; result: EvidencePack["scenarios"][number]["result"]; test: string | null; /** The spec healer repaired this scenario's spec (RFC 0020). */ healed?: boolean; /** The scenario's id and layer, from the approved plan: results are counted by layer and the Build Report's tests are found by id. */ id?: string; layer?: ScenarioLayer | null; /** Set when Verify's own verdict on the case gave the result (no browser row, no tagged test needed to count it). */ provenBy?: "verify" }[];
   findings: Finding[];
   outOfMap: { path: string; reason: string }[];
   media: EvidencePack["media"];
@@ -92,7 +92,7 @@ export function assembleEvidencePack(input: EvidencePackInput): EvidencePack {
     summary: summaryOf(input, risk),
     format: input.format,
     // The scenario's tagged test file when the Build Report names one, else the row's first artifact.
-    scenarios: input.scenarios.map((s) => ({ text: s.text, test: (s.id !== undefined ? built?.tests.find((t) => t.scenario === s.id)?.file : undefined) ?? s.test, result: s.result })),
+    scenarios: input.scenarios.map((s) => ({ text: s.text, test: (s.id !== undefined ? built?.tests.find((t) => t.scenario === s.id)?.file : undefined) ?? s.test, result: s.result, ...(s.healed ? { healed: true } : {}) })),
     findings: input.findings.map((f) => `${f.severity}: ${f.title} (${f.path}:${f.line})`),
     outOfMap: input.outOfMap.map((o) => `${o.path}: ${o.reason}`),
     risk,

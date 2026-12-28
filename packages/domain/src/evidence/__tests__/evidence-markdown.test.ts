@@ -25,6 +25,14 @@ const pack = (over: Partial<EvidencePack> = {}): EvidencePack => ({
   ...over,
 });
 
+describe("a scenario whose spec the healer repaired (RFC 0020)", () => {
+  it("says so beside its result, so a person looks at how the spec finds its elements", () => {
+    const text = renderEvidenceSection(pack({ scenarios: [{ text: "Total shows", test: "trace-1.zip", result: "pass", healed: true }, { text: "Empty cart", test: null, result: "pass" }] }));
+    expect(text).toContain("| Total shows | trace-1.zip | pass (spec repaired) |");
+    expect(text).toContain("| Empty cart | none | pass |");
+  });
+});
+
 describe("renderEvidenceSection", () => {
   it("sits between the markers and has every section", () => {
     const text = renderEvidenceSection(pack());

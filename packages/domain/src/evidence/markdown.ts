@@ -85,7 +85,7 @@ export function renderEvidenceSection(pack: EvidencePack, options: SectionOption
       ...(pack.results ? [resultsLine(pack.results)] : []),
       ...((pack.diffSummary ? changeLine(pack.diffSummary) : null) ? ["", changeLine(pack.diffSummary!)!] : []),
       ...(shown.length
-        ? ["", "| Scenario | Proof | Result |", "|---|---|---|", ...shown.map((sc) => `| ${safe(sc.text, true)} | ${sc.test ? safe(sc.test, true) : "none"} | ${sc.result === "not_run" ? "judged by Verify" : sc.result} |`), ...(hidden > 0 ? [`| … ${hidden} more | | |`] : [])]
+        ? ["", "| Scenario | Proof | Result |", "|---|---|---|", ...shown.map((sc) => `| ${safe(sc.text, true)} | ${sc.test ? safe(sc.test, true) : "none"} | ${sc.result === "not_run" ? "judged by Verify" : sc.result}${sc.healed ? " (spec repaired)" : ""} |`), ...(hidden > 0 ? [`| … ${hidden} more | | |`] : [])]
         : []),
       ...(pack.findings.length || pack.findingsDetail?.length ? ["", "**Findings**", ...findingLines(pack)] : []),
       ...(pack.fixes?.length ? ["", "**Changes after review**", ...pack.fixes.map((f) => `- \`${f.sha.slice(0, 7)}\` ${safe(f.summary)}`)] : []),

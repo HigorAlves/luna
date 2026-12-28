@@ -78,6 +78,13 @@ describe("assembleEvidencePack", () => {
     expect(pack.media.map((m) => m.kind)).toEqual(["video", "screenshot", "report"]);
   });
 
+  it("keeps the spec healer's mark on a scenario, and leaves the field out of the others (RFC 0020)", () => {
+    const pack = assembleEvidencePack({ ...full, scenarios: [{ ...full.scenarios[0]!, healed: true }, full.scenarios[1]!] });
+    expect(pack.scenarios[0]).toMatchObject({ result: "pass", healed: true });
+    expect(pack.scenarios[1]).not.toHaveProperty("healed");
+    expect(EvidencePack.safeParse(pack).success).toBe(true);
+  });
+
   it("renders each finding as severity: title (path:line)", () => {
     expect(assembleEvidencePack(full).findings).toEqual(["should_fix: total is not memoised (web/cart.tsx:42)", "bug: NaN on empty (web/total.ts:7)"]);
   });

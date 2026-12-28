@@ -214,6 +214,12 @@ describe("evidenceRunner: the proof comes from the card first, and the container
     expect(result.detail?.evidence).toMatchObject({ scenarios: [expect.objectContaining({ result: "pass" }), expect.objectContaining({ result: "partial" })] });
   });
 
+  it("carries the spec healer's mark from a row to its scenario, and to no other (RFC 0020)", async () => {
+    const e2e = { runId: "e2e-run", detail: { manifest: [{ ...cardRow("S1", scenarios[0]!.title, "pass"), healed: true }, { ...cardRow("S2", scenarios[1]!.title, "pass"), healed: "yes" }] } };
+    const shown = (await runner(e2e)(approved)).detail?.evidence as { scenarios: Array<{ healed?: boolean }> };
+    expect(shown.scenarios.map((s) => s.healed ?? false)).toEqual([true, false]);
+  });
+
   it("falls back to the latest e2e finish's manifest rows, then to qa-manifest.json by title", async () => {
     writeFileSync(join(qaDir(), "qa-manifest.json"), JSON.stringify({ verdict: "pass", acceptance: [{ text: scenarios[0]!.title, result: "fail", evidence: [] }, { text: scenarios[1]!.title, result: "pass", evidence: [] }] }));
     const e2e = { runId: "e2e-run", detail: { manifest: [cardRow("S1", scenarios[0]!.title, "pass"), cardRow("S2", scenarios[1]!.title, "not_run")] } };
