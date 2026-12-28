@@ -14,6 +14,14 @@ gates, so you stay in control. Luna, the macOS app in [`apple/`](../apple/),
 lives in your notch: it shows the tickets, the gates and the agents, and you
 answer from there. For stage-by-stage detail, read [docs/architecture.md](../docs/architecture.md). The roles, prompts and guardrails live in [`apps/factory/`](../apps/factory/).
 
+## See how it works
+
+One ticket, from Jira to a pull request, in four minutes. The screens use demo data.
+
+https://github.com/user-attachments/assets/b7423f8c-52fa-47a8-a5a0-57ce2ce95675
+
+The source of the film is in [`docs/design/video/`](../docs/design/video/).
+
 ## Install
 
 ### 1. Set up the machine
