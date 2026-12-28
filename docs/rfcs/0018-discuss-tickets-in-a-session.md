@@ -127,7 +127,7 @@ The first three change only the machine.
 
 ### 4. `feat/sessions-machine-mcp`
 
-- Luna gives every Claude Code and Codex session that it runs the machine's server, as `harness`, beside its own. The tools that both have leave Luna's list. An older machine changes nothing.
+- Luna gives every Claude Code and Codex session that it runs the machine's server, as `luna_harness`, beside its own. The tools that both have leave Luna's list. An older machine changes nothing. The name is Luna's own on purpose: Codex merges two servers of one name, and a server of the user's called `harness` stopped each thread.
 - **The card has a desk of its own** (`ChangeDesk`). The machine holds a change set, and `ProposalDesk` holds what Luna itself sends. Each desk has one way out, and each is called by its card's button alone.
 - **A session's token lives 72 hours.** Luna makes a new one when less than 24 hours are left, and revokes all of them when the session closes or Session tools go off.
 - **A session that closes dismisses its open sets.** One that is being applied stays until it is done, and what came of it is said.

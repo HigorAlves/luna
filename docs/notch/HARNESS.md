@@ -109,7 +109,7 @@ Labs: Session tools, both on, the direct build (`SessionToolList`, `SessionToolD
 
 ### The machine's own server
 
-A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its own, `POST /agent/mcp` (RFC 0018). Luna gives it to every Claude Code and Codex session that it runs, as a second server named `harness` (`HarnessTools`, `ChangeDesk.tools(for:)`).
+A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its own, `POST /agent/mcp` (RFC 0018). Luna gives it to every Claude Code and Codex session that it runs, as a second server named `luna_harness` (`HarnessTools`, `ChangeDesk.tools(for:)`).
 
 - The tools that the machine serves leave Luna's own list for that run: `luna_search`, `ticket_list`, `ticket_read`, `pr_list`, `pr_read`, `jira_search`, `jira_read`, `backlog_list`, `ticket_propose` and `jira_propose`. With an older machine, Luna's list stays as it was.
 - The machine adds `work_status`, `jira_options`, `changes_propose` and `changes_status`.

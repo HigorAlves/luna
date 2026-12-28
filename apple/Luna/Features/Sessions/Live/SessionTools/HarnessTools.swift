@@ -5,8 +5,9 @@ import Foundation
 /// session's limited token, which opens nothing else there. Its tools read, and propose sets of changes; what a set
 /// would do waits for the user's click (`ChangeDesk`). Nothing that prints it prints the token.
 struct HarnessTools: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    /// Its name in a run's MCP config.
-    nonisolated static let server = "harness"
+    /// Its name in a run's MCP config: one no server of the user's has. Codex merges two of one name key by key, so with
+    /// a stdio server of the user's called the same no thread starts at all (verified on 0.180.0).
+    nonisolated static let server = "luna_harness"
     nonisolated static let propose = "changes_propose"
     /// Every tool it serves, as this build knows them: these pass without a permission card, no other does.
     nonisolated static let names: Set<String> = [

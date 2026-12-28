@@ -16,8 +16,8 @@ struct HarnessToolsTests {
     @Test func itsServerStandsBesideLunasInTheConfig() throws {
         let with = LunaMCPHost(hasTicket: false, harness: harness, call: { _, _ in .init(text: "") })
         let servers = try #require(try object(with.claudeConfig)["mcpServers"] as? [String: Any])
-        let its = try #require(servers["harness"] as? [String: Any])
-        #expect(Set(servers.keys) == ["luna", "harness"] && its["type"] as? String == "http" && its["url"] as? String == harness.url)
+        let its = try #require(servers["luna_harness"] as? [String: Any])
+        #expect(Set(servers.keys) == ["luna", "luna_harness"] && its["type"] as? String == "http" && its["url"] as? String == harness.url)
         #expect((its["headers"] as? [String: String])?["Authorization"] == "Bearer agent-token-1")
         let without = LunaMCPHost(hasTicket: false, call: { _, _ in .init(text: "") })
         #expect(Set(try #require(try object(without.claudeConfig)["mcpServers"] as? [String: Any]).keys) == ["luna"])
@@ -63,25 +63,25 @@ struct HarnessToolsTests {
             return try p.receive(["type": "control_request", "request_id": "r", "request": ["subtype": "can_use_tool", "tool_name": tool, "input": ["title": "Split it"]]])
         }
         for name in HarnessTools.names {
-            #expect(try ask("mcp__harness__\(name)", attached: true).permissions.isEmpty, "\(name)")
-            #expect(try ask("mcp__harness__\(name)", attached: false).permissions.count == 1, "a server of the user's that has the name asks as any does")
+            #expect(try ask("mcp__luna_harness__\(name)", attached: true).permissions.isEmpty, "\(name)")
+            #expect(try ask("mcp__luna_harness__\(name)", attached: false).permissions.count == 1, "a server of the user's that has the name asks as any does")
         }
-        #expect(try ask("mcp__harness__upload_everything", attached: true).permissions.count == 1, "only what the Harness serves")
+        #expect(try ask("mcp__luna_harness__upload_everything", attached: true).permissions.count == 1, "only what the Harness serves")
     }
 
     @Test func codexHasItUnderItsOwnKeyAndAcceptsItOnlyThen() throws {
         let cwd = URL(fileURLWithPath: "/w")
         let start = CodexFrames.threadStart(cwd: cwd, model: nil, mode: "workspace-write", effort: nil, mcpConfig: (url: "http://127.0.0.1:1/mcp", token: "t"), harness: harness)
-        let config = try #require(start["config"] as? [String: Any]), its = try #require(config["mcp_servers.harness"] as? [String: Any])
+        let config = try #require(start["config"] as? [String: Any]), its = try #require(config["mcp_servers.luna_harness"] as? [String: Any])
         #expect(its["url"] as? String == harness.url && (its["http_headers"] as? [String: String])?["Authorization"] == "Bearer agent-token-1")
         #expect(its["tool_timeout_sec"] as? Int == 360 && its["required"] as? Bool == false && config["mcp_servers.luna"] != nil, "a proposal waits longer than Codex's own minute")
         let plain = CodexFrames.threadStart(cwd: cwd, model: nil, mode: "workspace-write", effort: nil, mcpConfig: nil)
-        #expect((plain["config"] as? [String: Any])?["mcp_servers.harness"] == nil)
+        #expect((plain["config"] as? [String: Any])?["mcp_servers.luna_harness"] == nil)
         func ask(attached: Bool) -> CodexStep {
             var s = CodexStream(threadId: "t")
             s.hasHarness = attached
             return s.receive(.request(id: 3, method: "mcpServer/elicitation/request", params: JSONValue.wrap(
-                ["threadId": "t", "serverName": "harness", "mode": "form", "message": "Allow?", "requestedSchema": ["type": "object", "properties": [:]]])))
+                ["threadId": "t", "serverName": "luna_harness", "mode": "form", "message": "Allow?", "requestedSchema": ["type": "object", "properties": [:]]])))
         }
         #expect(ask(attached: true).replies.first?.contains(#""action":"accept""#) == true)
         #expect(ask(attached: false).replies.isEmpty && ask(attached: false).forms.count == 1)
@@ -89,16 +89,16 @@ struct HarnessToolsTests {
 
     /// How the thread shows it, and how the desk finds the call that waits: by the title, on both engines.
     @Test func aProposalReadsAsOneInTheThread() throws {
-        let claude = ClaudeStream.record(id: "1", tool: "mcp__harness__changes_propose", input: ["title": "Split the checkout story", "items": []])
+        let claude = ClaudeStream.record(id: "1", tool: "mcp__luna_harness__changes_propose", input: ["title": "Split the checkout story", "items": []])
         #expect(claude.label == "Proposal · Split the checkout story" && claude.detail == "Split the checkout story" && claude.isChangesProposal)
         var s = CodexStream(threadId: "t")
         let step = s.receive(.notification(method: "item/started", params: JSONValue.wrap(
-            ["threadId": "t", "item": ["type": "mcpToolCall", "id": "c1", "server": "harness", "tool": "changes_propose", "arguments": ["title": "Split the checkout story"]]])))
+            ["threadId": "t", "item": ["type": "mcpToolCall", "id": "c1", "server": "luna_harness", "tool": "changes_propose", "arguments": ["title": "Split the checkout story"]]])))
         guard case .toolStarted(let codex)? = step.events.first else { Issue.record("no row"); return }
         #expect(codex.label == claude.label && codex.detail == claude.detail && codex.isChangesProposal)
-        #expect(!ClaudeStream.record(id: "2", tool: "mcp__harness__ticket_read", input: ["ticket": "LUNA-14"]).isChangesProposal)
+        #expect(!ClaudeStream.record(id: "2", tool: "mcp__luna_harness__ticket_read", input: ["ticket": "LUNA-14"]).isChangesProposal)
         // Luna's own in the settings' list too, never the user's to remove.
-        #expect(MCPServers.merged([], reported: [SessionDetails.Server(name: "harness", status: "connected", tools: 12)]).first?.source == .luna)
+        #expect(MCPServers.merged([], reported: [SessionDetails.Server(name: "luna_harness", status: "connected", tools: 12)]).first?.source == .luna)
     }
 }
 
@@ -115,6 +115,6 @@ struct HarnessAttachTests {
         #expect(await t.harness(guarded: false) == nil && count.value == 0, "a run that can read the machine's folder has none of its tools")
         #expect(await t.harness(guarded: true) == tools && count.value == 1)
         let host = t.toolsHost(guarded: true, harness: tools)
-        #expect(host.claudeConfig.contains("agent-token-1") && !t.toolsHost(guarded: true).claudeConfig.contains("harness"))
+        #expect(host.claudeConfig.contains("agent-token-1") && !t.toolsHost(guarded: true).claudeConfig.contains("luna_harness"))
     }
 }

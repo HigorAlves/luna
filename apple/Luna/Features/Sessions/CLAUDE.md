@@ -316,7 +316,7 @@ Moved from the root CLAUDE.md, which keeps a pointer.
   carries the machine's token; a Claude Code run launched with the tools on is denied `~/.config/hardness`, one launched without has none of
   them. A run's MCP token is in no argv (a 0600 file, gone once read) and its server answers only the process it was started for (`PeerProcess`). Off, the tools are exactly as before.
 - The machine's own MCP server (Labs `sessionTools`, direct build, RFC 0018; docs/notch/HARNESS.md §2a): with a machine that serves
-  `agentMcp`, each run gets it as a second server, `harness` (`HarnessTools`), and `SessionToolList.moved` leaves Luna's list. The session
+  `agentMcp`, each run gets it as a second server, `luna_harness` (`HarnessTools`), and `SessionToolList.moved` leaves Luna's list. The session
   gets a limited token that opens that server alone, never the machine's; it is revoked when the session closes or the flag goes off, is
   in no argv, log or tool answer, and is matched on a digest. There a session may propose a move, an archive or a gate's answer
   (answers, a send back, the plan's approval), and only the user's click applies them: `ChangeDesk.apply`, called by `ChangeCard`'s button
