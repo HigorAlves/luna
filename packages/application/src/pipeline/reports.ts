@@ -203,7 +203,7 @@ const manifestRowsOf = (value: unknown): NonNullable<VerifyReport["e2e"]["rows"]
   const rows = value.flatMap((v) => {
     const r = objectOf(v);
     return r && typeof r.scenario === "string" && typeof r.title === "string" && typeof r.result === "string" && typeof r.seen === "string" && Array.isArray(r.artifacts)
-      ? [{ scenario: r.scenario, title: r.title, criterion: typeof r.criterion === "string" ? r.criterion : null, result: r.result, seen: r.seen, artifacts: r.artifacts.filter((a): a is string => typeof a === "string") }]
+      ? [{ scenario: r.scenario, title: r.title, criterion: typeof r.criterion === "string" ? r.criterion : null, result: r.result, seen: r.seen, artifacts: r.artifacts.filter((a): a is string => typeof a === "string"), ...(r.healed === true ? { healed: true } : {}) }]
       : [];
   });
   return rows.length > 0 ? rows : null;

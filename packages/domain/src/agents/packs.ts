@@ -89,6 +89,8 @@ const RUNS_IN: Partial<Record<PackId, TaskState[]>> = {
   design_spec: [],
   // The accessibility auditor, a sub-run of the e2e stage and on demand (POST /design/audit); the e2e stage's own pack stays `e2e`.
   a11y_audit: [],
+  // The spec healer, a sub-run of the e2e stage after a browser run that failed because of a spec; never a stage of its own.
+  e2e_heal: [],
   // The parity reviewer, a sub-run of the e2e stage after a passing browser run; never a stage of its own.
   design_parity: [],
   // The implementer's writable helper, started and picked by the machine from the implementing stage (RFC 0013, phase 5); never a stage of its own.

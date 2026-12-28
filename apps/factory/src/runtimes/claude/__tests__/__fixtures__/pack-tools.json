@@ -601,6 +601,58 @@
       "Edit"
     ]
   },
+  "e2e_heal": {
+    "allowedTools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Write",
+      "Edit",
+      "Skill",
+      "mcp__luna__step",
+      "Bash(cat:*)",
+      "Bash(ls:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(pwd:*)",
+      "Bash(echo:*)",
+      "Bash(git branch --show-current:*)",
+      "Bash(git -C /work branch --show-current:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git -C /work rev-parse:*)",
+      "Bash(git status:*)",
+      "Bash(git -C /work status:*)",
+      "Bash(git show:*)",
+      "Bash(git -C /work show:*)",
+      "Bash(git log:*)",
+      "Bash(git -C /work log:*)",
+      "Bash(git diff:*)",
+      "Bash(git -C /work diff:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git -C /work ls-files:*)",
+      "Bash(graphify query:*)",
+      "Bash(graphify explain:*)",
+      "Bash(graphify path:*)",
+      "Bash(graphify affected:*)",
+      "Bash(graphify god-nodes:*)",
+      "Bash(curl:*)",
+      "Bash(node:*)",
+      "Bash(npx:*)",
+      "Bash(command -v:*)",
+      "Bash(qa-fill:*)"
+    ],
+    "tools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Write",
+      "Edit",
+      "Skill",
+      "mcp__luna__step",
+      "Bash"
+    ]
+  },
   "a11y_audit": {
     "allowedTools": [
       "Read",

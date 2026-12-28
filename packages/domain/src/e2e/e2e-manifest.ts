@@ -14,6 +14,8 @@ export interface ManifestRow {
   seen: string;
   /** Artifact names (a screenshot, a clip, the console and network logs), not yet checked against the folder. */
   artifacts: string[];
+  /** The spec healer repaired the spec of this scenario, within the guard's rule (RFC 0020): a person should look at how it finds its elements. */
+  healed?: boolean;
 }
 
 const SEEN_CAP = 400;

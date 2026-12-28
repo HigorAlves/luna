@@ -261,7 +261,15 @@ describe("the e2e app, its seed and its preview", () => {
       deploy: { command: null, url_pattern: null, health_check: "/", timeout_minutes: 15, secrets: [] },
       start: { command: null, port: 3000, ready: "/", ready_timeout_s: 120, secrets: [] },
       seed: { command: null, secrets: [] },
+      heal_rounds: 2,
     });
+  });
+
+  it("takes 0 to 5 repair rounds for the spec healer, 0 for none, and keeps 2 when the repository says nothing", () => {
+    for (const rounds of [0, 1, 5]) expect(ok({ verify: { e2e: { heal_rounds: rounds } } }).success, String(rounds)).toBe(true);
+    for (const rounds of [-1, 6, 1.5, "2"]) expect(ok({ verify: { e2e: { heal_rounds: rounds } } }).success, String(rounds)).toBe(false);
+    expect(factoryConfigOf({ verify: { e2e: { heal_rounds: 0 } } }).verify.e2e.heal_rounds).toBe(0);
+    expect(factoryConfigOf({ verify: { e2e: { start: { command: "npm start" } } } }).verify.e2e.heal_rounds).toBe(2);
   });
 
   it("merge a repository's start over the defaults, and a bare `start:` keeps them", () => {
