@@ -746,6 +746,16 @@ struct ProjectQaTab: View, ProjectTabParts {
                 Button("Add a target") { edit { $0.qaTargets = $0.qaTargets + [ProjectQaTarget(name: "", url: "")] } }
                     .buttonStyle(InspectorButtonStyle(tone: .grey)).padding(.horizontal, 14).padding(.vertical, 8)
             }
+            SettingsSectionHeader(title: "Browser check", symbol: "play.rectangle").padding(.top, 6)
+            SettingsCard {
+                ChatSettingsRow("Swagger page", hint: "Its path on the started app") {
+                    MachineField(label: "Swagger page", placeholder: "/docs", value: s.string("verify", "e2e", "api", "docs") ?? "", mono: true, width: 180) { v in edit { $0.setString(v, "verify", "e2e", "api", "docs") } }
+                }
+                ChatSettingsRow("Spec repair", hint: "0 never repairs a test") {
+                    MachineNumberField(label: "Spec repair rounds", value: s.number("verify", "e2e", "heal_rounds"), unit: "rounds", fallback: fallback("verify", "e2e", "heal_rounds")) { n in edit { $0.setInt(n.map { Int($0) }, "verify", "e2e", "heal_rounds") } }
+                }
+            }
+            SettingsFootnote(text: "With a Swagger page, an API change gets a browser check and a video. These two are also in Advanced's JSON, under verify.e2e.")
             SettingsSectionHeader(title: "Evidence", symbol: "film").padding(.top, 6)
             SettingsCard {
                 ChatSettingsRow("Kept for", hint: "0 never sweeps it") {

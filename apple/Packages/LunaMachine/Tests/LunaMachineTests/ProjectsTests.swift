@@ -204,6 +204,17 @@ private func apply(_ patch: [String: WireValue], to target: [String: WireValue])
         #expect(t.values.isEmpty)
     }
 
+    @Test func theQaTabsTwoKeysOfVerifyKeepTheRestOfVerifyAndLeaveNothingWhenCleared() {
+        var s = ProjectSettings(values: ["verify": ["ci_rounds": 2]])
+        s.setString(" /docs ", "verify", "e2e", "api", "docs")
+        s.setInt(0, "verify", "e2e", "heal_rounds")
+        #expect(s.values["verify"] == ["ci_rounds": 2, "e2e": ["api": ["docs": "/docs"], "heal_rounds": 0]])
+        #expect(s.string("verify", "e2e", "api", "docs") == "/docs" && s.number("verify", "e2e", "heal_rounds") == 0)
+        s.setString("", "verify", "e2e", "api", "docs")
+        s.setInt(nil, "verify", "e2e", "heal_rounds")
+        #expect(s.values["verify"] == ["ci_rounds": 2])
+    }
+
     @Test func advancedIsEverySectionNoTabOwnsAndTheTabsKeysAreRefusedThere() throws {
         let s = try settings().values
         #expect(Set(s.advanced.keys) == ["triage", "verify", "x_newer"])

@@ -326,7 +326,7 @@ public enum ProjectChoices {
     /// packs. The machine answers for which engines a pack allows, in its issues on Save.
     public static let packs = [
                                "setup", "triage", "test_design", "plan", "code_map", "council_security", "council_second", "design_spec", "question_council",
-                               "plan_fast", "test_design_fast", "implementing", "ui_design", "build_tests", "verifying", "e2e", "a11y_audit", "design_parity",
+                               "plan_fast", "test_design_fast", "implementing", "ui_design", "build_tests", "verifying", "e2e", "e2e_heal", "a11y_audit", "design_parity",
                                "evidence", "video_script", "recording", "video_qa", "video_fix", "ci_watch", "reviewing_memory", "pr_reply", "ticket_reply",
                                "loop_redirect", "fact_propose", "decompose", "reviewing", "review_security", "review_migration", "review_iac",
                                "review_second", "review_supply", "review_privacy", "review_patterns", "compliance_review", "docs_drift", "addressing",
