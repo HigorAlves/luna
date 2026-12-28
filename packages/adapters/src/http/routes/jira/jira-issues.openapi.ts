@@ -10,6 +10,7 @@ import {
   type JiraActivityPage,
   JiraActivityTone,
   JiraCommentInput,
+  JiraEditInput,
   type JiraCommentView,
   JiraImportInput,
   type JiraFieldView,
@@ -17,6 +18,7 @@ import {
   type JiraIssueDetail,
   type JiraIssuePage,
   type JiraIssueRow,
+  type JiraIssueText,
   JiraIssueView,
   JiraNewIssueInput,
   JiraProblemCode,
@@ -190,6 +192,43 @@ export const readIssueRoute = createRoute({
   responses: { 200: jsonContent(JiraIssueDetailSchema, "The issue"), ...errorResponses(400, 404, 409, 422, 429, 502) },
 });
 
+const IssueTextSchema = z
+  .object({
+    site: z.string(),
+    key: z.string(),
+    summary: z.string(),
+    description: z.string().openapi({ description: "Markdown, the description field alone. A picture or a file stands in it as `(attachment)`" }),
+    labels: z.array(z.string()),
+    priority: z.string().nullable(),
+    version: z.string().openapi({ description: "Names this text: an edit gives it back. A comment does not change it" }),
+    media: z.number().int().openapi({ description: "How many pictures and files the description holds" }),
+    loses: z.array(z.string()).openapi({ description: "The kinds of block that an edit of the description turns into plain words, such as `panel`" }),
+  })
+  .openapi("JiraIssueText");
+expectSame<Same<z.infer<typeof IssueTextSchema>, JiraIssueText>>();
+
+export const readIssueTextRoute = createRoute({
+  operationId: "readJiraIssueText",
+  method: "get",
+  path: "/jira/issues/{site}/{key}/text",
+  tags: TAGS,
+  summary: "The text of an issue, to edit it",
+  description: "`GET /jira/issues/{site}/{key}` adds the project's rich-text fields to the description; this is the description field alone.",
+  request: { params: IssueParams },
+  responses: { 200: jsonContent(IssueTextSchema, "The text and its version"), ...errorResponses(400, 404, 409, 422, 429, 502) },
+});
+
+export const editIssueRoute = createRoute({
+  operationId: "editJiraIssue",
+  method: "patch",
+  path: "/jira/issues/{site}/{key}",
+  tags: TAGS,
+  summary: "Edit an issue's text",
+  description: `Writes only what is given. \`description\` is markdown: a line that says \`(attachment)\` keeps the picture or file that stood there, and one left out goes to the end. 409 \`jira_changed\`: the text is not \`version\`'s any more, and nothing was sent. ${SENT}`,
+  request: { params: IssueParams, headers: SendHeaders, ...jsonBody(JiraEditInput) },
+  responses: { 200: jsonContent(JiraIssueDetailSchema, "The issue after the edit"), ...errorResponses(400, 404, 409, 422, 428, 429, 502) },
+});
+
 export const commentIssueRoute = createRoute({
   operationId: "commentJiraIssue",
   method: "post",
@@ -229,7 +268,7 @@ export const createIssueRoute = createRoute({
   path: "/jira/issues",
   tags: TAGS,
   summary: "Create an issue with no ticket",
-  description: `\`description\` is markdown. An issue from a ticket is \`POST /tasks/{id}/jira/create\`. ${SENT}`,
+  description: `\`description\` is markdown. \`parent\` is an epic's key, or a story's for a sub-task. \`fields\` are the project's own by field id, held to its create form: 422 \`fields_required\` (nothing was sent), with the words of each. An issue from a ticket is \`POST /tasks/{id}/jira/create\`. ${SENT}`,
   request: { headers: SendHeaders, ...jsonBody(JiraNewIssueInput) },
   responses: { 201: jsonContent(JiraIssueRowSchema, "The issue"), ...errorResponses(400, 404, 409, 422, 428, 429, 502) },
 });

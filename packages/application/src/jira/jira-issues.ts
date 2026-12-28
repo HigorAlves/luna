@@ -3,13 +3,16 @@
 // mapping in force. Each call goes to the site it names. A list asks every site at once, and one that fails keeps the rows it
 // last read. Nothing here runs by itself: every write is a person's request.
 import {
+  type CanonicalTicket,
   type JiraActivityItem,
+  type JiraEditInput,
   type JiraFieldView,
   type JiraImportInput,
   type JiraImportRow,
   type JiraIssueDetail,
   type JiraIssuePage,
   type JiraIssueRow,
+  type JiraIssueText,
   type JiraIssueView,
   type JiraItemAction,
   type JiraLink,
@@ -24,7 +27,7 @@ import {
   isTerminal,
 } from "@hardness/contracts";
 
-import { commentFactsOf, historyOf, screenFields } from "@hardness/domain/jira";
+import { commentFactsOf, historyOf, screenFields, splitLinkType, textVersion } from "@hardness/domain/jira";
 import { canonicalTicketOf, cardText, screenedIssue } from "@hardness/domain/tickets";
 import { jiraOf } from "@hardness/domain/jira";
 import { issueId, siteOfLink } from "@hardness/domain/shared";
@@ -47,7 +50,15 @@ export class NoTransitionError extends Error {
   }
 }
 
-/** A transition's fields cannot be sent as they are: 422 `fields_required`, with the words of each. */
+/** The issue's text is not the one an edit was written against: 409 `jira_changed`, and nothing is sent. */
+export class StaleTextError extends Error {
+  constructor(key: string) {
+    super(`the text of ${key} changed in Jira since it was read: read it again`);
+    this.name = "StaleTextError";
+  }
+}
+
+/** A transition's or a new issue's fields cannot be sent as they are: 422 `fields_required`, with the words of each. */
 export class FieldsRequiredError extends Error {
   constructor(readonly fields: Record<string, string>) {
     super(Object.values(fields).join("; "));
@@ -126,6 +137,8 @@ export interface JiraIssuesOptions {
   locks: KeyedLock;
   /** The ticket machine's safety screen. An import reads an issue through it: a held issue makes no card. Without it, nothing is screened here. */
   tickets?: Pick<TicketIntake, "screenAndHold"> | null;
+  /** Tells the ticket's watch that an edit is the machine's own: its next read finds nothing new in these fields. */
+  ownEdit?(ticket: CanonicalTicket, fields: readonly JiraEditedField[]): Promise<void>;
   /** A site's items changed (`jira.changed`). */
   publishChanged?(site: string): void;
   /** Publishes a ticket whose link was written. */
@@ -141,6 +154,12 @@ export interface JiraIssuesOptions {
   intakeOf?(repoPath: string): { lastPolledAt: string; error: string | null } | null;
   now?: () => Date;
 }
+
+/** What an edit can write. */
+export type JiraEditedField = Exclude<keyof JiraEditInput, "version">;
+
+/** What a create form lists that the request says in its own words. */
+const SAID = new Set(["project", "issuetype", "summary", "description", "parent", "labels", "priority"]);
 
 const VIEWS: Record<Exclude<JiraIssueView, "intake">, string> = {
   mine: "assignee = currentUser() AND statusCategory != Done",
@@ -276,12 +295,69 @@ export class JiraIssues {
     return { ...this.view(on, after, await this.open()), activity: await this.activityOf(site, key) };
   }
 
+  /** The parts of an issue that an edit can write, with the version an edit gives back. */
+  async text(site: string, key: string): Promise<JiraIssueText> {
+    const on = this.options.sites.resolve(site);
+    const { media, ...text } = await on.jira.text(key).catch(noIssue(key));
+    return { site: on.site, key, ...text, version: textVersion({ media, ...text }), media: media.length };
+  }
+
+  /** Writes what the edit names, when the text is still the one it was written against; answers the issue as it is after. */
+  async edit(site: string, key: string, input: JiraEditInput): Promise<JiraIssueDetail> {
+    const on = this.options.sites.resolve(site);
+    const { version, ...change } = input;
+    const [text, before] = await Promise.all([on.jira.text(key).catch(noIssue(key)), this.issue(on, key)]);
+    if (textVersion(text) !== version) throw new StaleTextError(key);
+    const { summary, description, labels, priority } = change;
+    await sent(
+      on.jira.editFields(key, {
+        ...(summary !== undefined ? { summary } : {}),
+        ...(description !== undefined ? { description: { markdown: description, media: text.media } } : {}),
+        ...(labels !== undefined ? { labels } : {}),
+        ...(priority !== undefined ? { priority: priority === null ? null : { name: priority } } : {}),
+      }),
+    ).catch(noIssue(key));
+    // The edit is made: what follows only shows it, and its failure must not read as the edit's.
+    const after = await this.issue(on, key).catch((): JiraIssue => ({ ...before, summary: summary ?? before.summary, description: description ?? before.description, labels: labels ?? before.labels, priority: priority === undefined ? before.priority : priority }));
+    const fields = (Object.keys(change) as JiraEditedField[]).filter((field) => change[field] !== undefined);
+    await this.onTicket(on, key, async (task, link) => {
+      const updated = await this.options.pipeline.setJira(task.id, { ...link, priority: after.priority, syncedAt: this.now().toISOString() });
+      if (Number(updated.seq) !== Number(task.seq)) this.options.publish?.(updated);
+      await this.options.pipeline.record(task.id, "jira.edited", { key, site: on.site, fields, by: "person" });
+    });
+    await this.options.ownEdit?.(canonicalTicketOf({ tool: "jira", issue: after }), fields).catch((error: unknown) => console.warn(`jira: ${key} on ${on.site} was edited, its watch was not told: ${jiraWhy(error)}`));
+    this.options.publishChanged?.(on.site);
+    return { ...this.view(on, after, await this.open()), activity: await this.activityOf(site, key) };
+  }
+
+  /** Links an issue to the one it was split into; answers the link's name, or null when the site has none that says it. */
+  async linkSplit(site: string, from: string, to: string): Promise<string | null> {
+    const on = this.options.sites.resolve(site);
+    const type = splitLinkType(await on.jira.linkTypes());
+    if (!type) return null;
+    await sent(on.jira.linkIssues(type.name, from, to));
+    return type.name;
+  }
+
+  /** The project's own fields of a new issue, held to its create form. */
+  private async formFields(on: JiraSite, input: JiraNewIssueInput, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const type = (await on.jira.issueTypes(input.project)).find((t) => t.name.toLowerCase() === input.issueType.toLowerCase());
+    if (!type) throw new FieldsRequiredError({ issuetype: `${input.project} has no issue type ${input.issueType}` });
+    const form = (await on.jira.createFields(input.project, type.id)).filter((f) => !SAID.has(f.id));
+    const { values, problems } = screenFields(form, fields);
+    if (Object.keys(problems).length > 0) throw new FieldsRequiredError(problems);
+    return values;
+  }
+
   async create(input: JiraNewIssueInput): Promise<JiraIssueRow> {
     const on = this.options.sites.resolve(input.site);
-    const made = await sent(on.jira.createIssue(input.project, input.issueType, input.summary, input.description));
+    const { parent, labels, priority } = input;
+    const fields = input.fields ? await this.formFields(on, input, input.fields) : null;
+    const more = { ...(parent ? { parent } : {}), ...(labels ? { labels } : {}), ...(priority ? { priority } : {}), ...(fields && Object.keys(fields).length > 0 ? { fields } : {}) };
+    const made = await sent(on.jira.createIssue(input.project, input.issueType, input.summary, input.description, ...(Object.keys(more).length > 0 ? [more] : [])));
     this.options.publishChanged?.(on.site);
     // Made: a read of it that fails still answers what was made.
-    const issue = await this.issue(on, made.key).catch((): JiraIssue => ({ key: made.key, url: made.url, summary: input.summary, description: input.description, status: null, statusCategory: null, issueType: input.issueType, priority: null, dueAt: null, labels: [], updated: null, comments: [] }));
+    const issue = await this.issue(on, made.key).catch((): JiraIssue => ({ key: made.key, url: made.url, summary: input.summary, description: input.description, status: null, statusCategory: null, issueType: input.issueType, priority: priority ?? null, dueAt: null, labels: labels ?? [], updated: null, comments: [] }));
     return this.row(on, issue, await this.open());
   }
 

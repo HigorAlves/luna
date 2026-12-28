@@ -6,8 +6,8 @@
 
 import { isFenced } from "@application/ops/fence.ts";
 
-import type { JiraComment, JiraIssue, JiraField } from "@hardness/domain/jira";
-export type { JiraComment, JiraIssue, JiraField } from "@hardness/domain/jira";
+import type { JiraComment, JiraIssue, JiraField, JiraLinkType, JiraText } from "@hardness/domain/jira";
+export type { JiraComment, JiraIssue, JiraField, JiraLinkType, JiraText } from "@hardness/domain/jira";
 
 export class JiraError extends Error {
   constructor(
@@ -158,25 +158,42 @@ export interface JiraStatusName {
   categoryKey: string | null;
 }
 
+/** What a new issue may have besides its title and its text. */
+export interface JiraNewIssueMore {
+  /** The epic it goes under, or the story of a sub-task. */
+  parent?: string;
+  labels?: string[];
+  /** By name. */
+  priority?: string;
+  /** The project's own fields, by field id, in the shape Jira takes. */
+  fields?: Record<string, unknown>;
+}
+
 export interface Jira {
   /** Who the token belongs to. */
   me(): Promise<JiraMe>;
   /** The issue with its description and comments as markdown. */
   issue(key: string): Promise<JiraIssue>;
+  /** The parts of an issue that an edit can write, its description field alone. */
+  text(key: string): Promise<JiraText>;
   /** The transitions available from the issue's current status. */
   transitions(key: string, options?: { fields?: boolean }): Promise<JiraTransition[]>;
   /** Performs one transition, setting `fields` on the way when given. */
   transition(key: string, id: string, fields?: Record<string, unknown>): Promise<void>;
   /** Posts a comment; `text` is markdown. Answers the comment's id when Jira gave one. */
   comment(key: string, text: string): Promise<JiraPosted | void>;
-  /** Sets fields on the issue, e.g. `{ customfield_10045: "https://…" }`. */
+  /** Sets fields on the issue, e.g. `{ customfield_10045: "https://…" }`. A rich text is `{ markdown }`, with the `media` it keeps (`JiraText.media`). */
   editFields(key: string, fields: Record<string, unknown>): Promise<void>;
   /** One page of a JQL search, newest-updated first as the JQL orders it. */
   search(jql: string, options?: { maxResults?: number; nextPageToken?: string | null }): Promise<JiraSearchPage>;
   /** About how many issues a JQL matches. */
   count(jql: string): Promise<number>;
   /** Creates an issue; the description is markdown. */
-  createIssue(project: string, issueType: string, summary: string, descriptionMarkdown: string): Promise<{ key: string; url: string }>;
+  createIssue(project: string, issueType: string, summary: string, descriptionMarkdown: string, more?: JiraNewIssueMore): Promise<{ key: string; url: string }>;
+  /** The kinds of link the site knows. */
+  linkTypes(): Promise<JiraLinkType[]>;
+  /** Links two issues: `from` has the type's outward words on `to` ("PLAT-1 split to PLAT-2"). */
+  linkIssues(type: string, from: string, to: string): Promise<void>;
   /** Every status name the project's workflows use. */
   statuses(projectKey: string): Promise<JiraStatusName[]>;
   /** The projects the token can see. */
@@ -223,6 +240,7 @@ export function noTokenJira(): Jira {
   return {
     me: refuse,
     issue: refuse,
+    text: refuse,
     transitions: refuse,
     transition: refuse,
     comment: refuse,
@@ -230,6 +248,8 @@ export function noTokenJira(): Jira {
     search: refuse,
     count: refuse,
     createIssue: refuse,
+    linkTypes: refuse,
+    linkIssues: refuse,
     statuses: refuse,
     projects: refuse,
     issueTypes: refuse,

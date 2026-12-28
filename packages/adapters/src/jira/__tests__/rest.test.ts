@@ -168,6 +168,56 @@ describe("createJira", () => {
     expect(calls[1]).toMatchObject({ method: "PUT", url: "https://acme.atlassian.net/rest/api/3/issue/PLAT-123", body: { fields: { customfield_1: "x" } } });
   });
 
+  it("reads an issue's own text: the description alone, with what an edit keeps and what it loses", async () => {
+    const picture = { type: "mediaSingle", attrs: { layout: "center" }, content: [{ type: "media", attrs: { type: "file", id: "m1", collection: "" } }] };
+    const description = {
+      type: "doc",
+      version: 1,
+      content: [
+        { type: "paragraph", content: [text("Ask "), { type: "mention", attrs: { id: "A1", text: "@Ana" } }] },
+        picture,
+        { type: "panel", attrs: { panelType: "info" }, content: [{ type: "paragraph", content: [text("Note.")] }] },
+        { type: "panel", attrs: { panelType: "info" }, content: [{ type: "paragraph", content: [text("Again.")] }] },
+      ],
+    };
+    const report = { type: "doc", version: 1, content: [{ type: "paragraph", content: [text("Expected: zero.")] }] };
+    const { jira, calls } = wire({ json: { ...issueJson, fields: { ...issueJson.fields, description, customfield_10500: report } } });
+    expect(await jira.text("PLAT-123")).toEqual({
+      summary: "Login page",
+      description: "Ask @Ana\n\n(attachment)\n\nNote.\n\nAgain.",
+      labels: ["luna"],
+      priority: "High",
+      media: [picture],
+      loses: ["mention", "panel"],
+    });
+    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/issue/PLAT-123?fields=summary%2Cdescription%2Clabels%2Cpriority");
+  });
+
+  it("writes a description from markdown with its pictures: each in its place, and any left out at the end", async () => {
+    const picture = (id: string) => ({ type: "mediaSingle", attrs: { layout: "center" }, content: [{ type: "media", attrs: { type: "file", id, collection: "" } }] });
+    const { jira, calls } = wire([{ status: 204 }, { status: 204 }]);
+    await jira.editFields("PLAT-123", { summary: "Sign in", description: { markdown: "Before.\n\n(attachment)\n\nAfter.", media: [picture("m1"), picture("m2")] } });
+    const said = (value: string) => ({ type: "paragraph", content: [text(value)] });
+    expect(calls[0]).toMatchObject({ method: "PUT", body: { fields: { summary: "Sign in", description: { type: "doc", version: 1, content: [said("Before."), picture("m1"), said("After."), picture("m2")] } } } });
+    await jira.editFields("PLAT-123", { description: { markdown: "", media: [picture("m1")] } });
+    expect((calls[1]!.body as { fields: { description: { content: unknown[] } } }).fields.description.content.at(-1)).toEqual(picture("m1"));
+  });
+
+  it("creates an issue under a parent, with labels, a priority and the fields its project asks for", async () => {
+    const { jira, calls } = wire({ status: 201, json: { key: "PLAT-201" } });
+    await jira.createIssue("PLAT", "Story", "Login page", "Why.", { parent: "PLAT-9", labels: ["web"], priority: "High", fields: { customfield_1: { id: "7" }, customfield_2: { markdown: "Steps." } } });
+    expect(calls[0]!.body).toMatchObject({
+      fields: { project: { key: "PLAT" }, summary: "Login page", parent: { key: "PLAT-9" }, labels: ["web"], priority: { name: "High" }, customfield_1: { id: "7" }, customfield_2: { type: "doc", version: 1 } },
+    });
+  });
+
+  it("lists the site's link types and links one issue to another", async () => {
+    const { jira, calls } = wire([{ json: { issueLinkTypes: [{ id: "1", name: "Issue split", inward: "split from", outward: "split to", self: "x" }] } }, { status: 201 }]);
+    expect(await jira.linkTypes()).toEqual([{ id: "1", name: "Issue split", inward: "split from", outward: "split to" }]);
+    await jira.linkIssues("Issue split", "PLAT-1", "PLAT-2");
+    expect(calls[1]).toMatchObject({ method: "POST", url: "https://acme.atlassian.net/rest/api/3/issueLink", body: { type: { name: "Issue split" }, inwardIssue: { key: "PLAT-1" }, outwardIssue: { key: "PLAT-2" } } });
+  });
+
   it("searches with POST /search/jql, paging by nextPageToken, and creates an issue from markdown", async () => {
     const { jira, calls } = wire([{ json: { issues: [issueJson], nextPageToken: "abc", isLast: false } }, { json: { issues: [], isLast: true } }, { status: 201, json: { id: "9", key: "PLAT-200", self: "x" } }]);
     const first = await jira.search('project = PLAT AND labels = luna ORDER BY updated DESC', { maxResults: 15 });

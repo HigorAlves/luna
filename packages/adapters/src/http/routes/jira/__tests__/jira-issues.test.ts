@@ -61,7 +61,8 @@ function wire(options = two(), withActivity = false) {
   };
   const get = (path: string) => json(app.request(path));
   const post = (path: string, body: unknown, key: string | null = "k1") => json(app.request(path, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body) }));
-  return { ...set, app, get, post, rows, store };
+  const patch = (path: string, body: unknown, key: string | null = "k1") => json(app.request(path, { method: "PATCH", headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, body: JSON.stringify(body) }));
+  return { ...set, app, get, post, patch, rows, store };
 }
 
 describe("reading Jira over HTTP", () => {
@@ -250,5 +251,26 @@ describe("a person's photo over HTTP", () => {
     expect((await get(`/jira/sites/${ACME}/people/${"a".repeat(129)}/avatar`)).status).toBe(400);
     expect((await get(`/jira/sites/${ACME}/people/a%20b/avatar`)).status).toBe(400);
     expect(violations).toEqual([]);
+  });
+});
+
+describe("editing an issue over HTTP", () => {
+  it("reads its text with a version and writes under it, once per key", async () => {
+    const { get, patch, fakes } = wire({ [ACME]: { issues: [{ key: "PLAT-1", summary: "Login", description: "Old." }] } });
+    const read = await get(`/jira/issues/${ACME}/PLAT-1/text`);
+    expect(read).toMatchObject({ status: 200, body: { summary: "Login", description: "Old.", media: 0, loses: [] } });
+    const body = { version: read.body.version, description: "New." };
+    expect(await patch(`/jira/issues/${ACME}/PLAT-1`, body, null)).toMatchObject({ status: 428 });
+    expect(await patch(`/jira/issues/${ACME}/PLAT-1`, body)).toMatchObject({ status: 200, body: { key: "PLAT-1", description: "New." } });
+    expect(await patch(`/jira/issues/${ACME}/PLAT-1`, body)).toMatchObject({ status: 200, body: { description: "New." } });
+    expect(fakes[ACME]!.writes).toHaveLength(1);
+    // Another request under the text as it was: it changed since.
+    expect(await patch(`/jira/issues/${ACME}/PLAT-1`, { ...body, description: "Newer." }, "k2")).toMatchObject({ status: 409, body: { error: "jira_changed" } });
+    expect(fakes[ACME]!.writes).toHaveLength(1);
+  });
+
+  it("refuses an edit that names nothing to change", async () => {
+    const { patch } = wire();
+    expect(await patch(`/jira/issues/${ACME}/PLAT-1`, { version: "v" })).toMatchObject({ status: 400 });
   });
 });

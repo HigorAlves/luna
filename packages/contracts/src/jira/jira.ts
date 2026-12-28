@@ -217,7 +217,40 @@ export const JiraTransitionInput = z
   .refine((input) => (input.id === undefined) !== (input.to === undefined), "give either id or to");
 export type JiraTransitionInput = z.infer<typeof JiraTransitionInput>;
 
-/** `POST /jira/issues`: an issue with no ticket. */
+/** `GET /jira/issues/{site}/{key}/text`: the parts of an issue that an edit can write. */
+export interface JiraIssueText {
+  site: string;
+  key: string;
+  summary: string;
+  /** Markdown, the description field alone. A picture or a file stands in it as "(attachment)". */
+  description: string;
+  labels: string[];
+  priority: string | null;
+  /** Names this text: an edit gives it back, and is refused when the text changed since. A comment does not change it. */
+  version: string;
+  /** How many pictures and files the description holds. An edit keeps them: each where "(attachment)" stands on its own line, any other at the end. */
+  media: number;
+  /** The kinds of block that an edit of the description turns into plain words (`panel`, `mention`). */
+  loses: string[];
+}
+
+/** A label as Jira takes it: no spaces. */
+const JiraLabel = z.string().regex(/^\S+$/, "a label has no spaces").max(255);
+
+/** `PATCH /jira/issues/{site}/{key}`: only what is given is written. `priority` null clears it. */
+export const JiraEditInput = z
+  .object({
+    version: z.string().min(1).max(100),
+    summary: z.string().trim().min(1).max(255).optional(),
+    description: z.string().max(JIRA_TEXT_MAX).optional(),
+    labels: z.array(JiraLabel).max(50).optional(),
+    priority: z.string().min(1).max(100).nullable().optional(),
+  })
+  .strict()
+  .refine(({ version: _version, ...fields }) => Object.values(fields).some((value) => value !== undefined), "give at least one field to change");
+export type JiraEditInput = z.infer<typeof JiraEditInput>;
+
+/** `POST /jira/issues`: an issue with no ticket. `parent` is an epic's key, or a story's for a sub-task; `fields` are the project's own, by field id, held to its create form. */
 export const JiraNewIssueInput = z
   .object({
     site: z.string().min(1).max(255),
@@ -225,6 +258,10 @@ export const JiraNewIssueInput = z
     issueType: z.string().min(1).max(100).default("Task"),
     summary: z.string().trim().min(1).max(255),
     description: z.string().max(JIRA_TEXT_MAX).default(""),
+    parent: JiraLinkInput.shape.key.optional(),
+    labels: z.array(JiraLabel).max(50).optional(),
+    priority: z.string().min(1).max(100).optional(),
+    fields: z.record(z.string().min(1).max(100), z.unknown()).optional(),
   })
   .strict();
 export type JiraNewIssueInput = z.infer<typeof JiraNewIssueInput>;
@@ -264,7 +301,7 @@ export type JiraActivityBy = z.infer<typeof JiraActivityBy>;
 
 /** What happened, one word each. */
 export const JiraActivityKind = z.enum([
-  "moved", "move_refused", "reached", "commented", "linked", "unlinked", "imported",
+  "moved", "move_refused", "reached", "commented", "edited", "linked", "unlinked", "imported",
   "intake_took", "intake_brief", "intake_declined", "intake_held", "intake_compliance", "intake_drafted",
   "site_failed", "site_back",
 ]);

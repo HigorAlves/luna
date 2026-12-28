@@ -3,7 +3,7 @@ import type { Context } from "hono";
 
 import { isFenced } from "@hardness/application/ops";
 import { JiraError, JiraFieldsError } from "@hardness/application/jira";
-import { BadCursorError, FieldsRequiredError, JiraOutcomeUnknownError, NoTransitionError, jiraErrorCode } from "@hardness/application/jira";
+import { BadCursorError, FieldsRequiredError, JiraOutcomeUnknownError, NoTransitionError, StaleTextError, jiraErrorCode } from "@hardness/application/jira";
 import { SendConflictError, SendPendingError } from "@hardness/application/jira";
 import { NoIssueError } from "@hardness/application/jira";
 import { BadRequest, fail } from "../kit.ts";
@@ -14,6 +14,7 @@ export function jiraFailure(c: Context, error: unknown): Response | null {
   if (error instanceof SendConflictError) return fail(c, 409, "idempotency_conflict", error.message);
   if (error instanceof SendPendingError) return fail(c, 409, "idempotency_pending", error.message);
   if (error instanceof NoTransitionError) return fail(c, 409, "no_transition", error.message);
+  if (error instanceof StaleTextError) return fail(c, 409, "jira_changed", error.message);
   if (error instanceof FieldsRequiredError) return fail(c, 422, "fields_required", error.message, { fields: error.fields });
   if (error instanceof JiraFieldsError) return fail(c, 422, "jira_refused", error.message, { fields: error.fields });
   if (error instanceof BadCursorError) throw new BadRequest(error.message);
@@ -38,7 +39,7 @@ export function jiraFailure(c: Context, error: unknown): Response | null {
 /** Whether an error says that nothing was sent: Jira refused the call, or the machine did before it. Any other leaves the outcome unknown. */
 export function jiraRefused(error: unknown): boolean {
   if (error instanceof JiraOutcomeUnknownError) return false;
-  return isFenced(error) || error instanceof JiraError || error instanceof NoTransitionError || error instanceof FieldsRequiredError || error instanceof NoIssueError;
+  return isFenced(error) || error instanceof JiraError || error instanceof NoTransitionError || error instanceof StaleTextError || error instanceof FieldsRequiredError || error instanceof NoIssueError;
 }
 
 /** For a router's `onError`: a Jira error's answer, anything else for the app's own. */

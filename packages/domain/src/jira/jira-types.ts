@@ -49,6 +49,27 @@ export interface JiraIssue {
   changes?: JiraChange[];
 }
 
+/** The parts of an issue that an edit can write. `description` is the description field alone: `JiraIssue.description` also holds the rich-text custom fields. */
+export interface JiraText {
+  summary: string;
+  /** Markdown. A picture or a file stands in it as "(attachment)". */
+  description: string;
+  labels: string[];
+  priority: string | null;
+  /** The description's pictures and files in Jira's own form: an edit puts them back. */
+  media: readonly unknown[];
+  /** The kinds of block the description holds that markdown cannot (`panel`, `mention`): an edit keeps their words and loses their form. */
+  loses: string[];
+}
+
+/** A kind of link between two issues, with its words in each direction. */
+export interface JiraLinkType {
+  id: string;
+  name: string;
+  inward: string;
+  outward: string;
+}
+
 /** A field of a transition's screen, of an issue type's create form, or of the site. */
 export interface JiraField {
   id: string;

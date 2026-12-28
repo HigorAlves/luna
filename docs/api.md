@@ -271,8 +271,10 @@ A call uses the account of its repository. If no account is right, the answer is
 | Method | Path | Does |
 |---|---|---|
 | GET | `/jira/issues` | Issues of all sites. `view` selects them. |
-| POST | `/jira/issues` | Creates an issue without a ticket. |
+| POST | `/jira/issues` | Creates an issue without a ticket. `parent`, `labels`, `priority` and `fields` are optional. `fields` that the project's create form refuses are 422 `fields_required`. |
 | GET | `/jira/issues/{site}/{key}` | One issue with its comments. |
+| GET | `/jira/issues/{site}/{key}/text` | The title, the description field alone, the labels and the priority, with the `version` that an edit gives back. |
+| PATCH | `/jira/issues/{site}/{key}` | Edits an issue's text. Writes only what the body names, and keeps the description's pictures. 409 `jira_changed` when the text is not `version`'s any more; a new comment does not change it. |
 | POST | `/jira/issues/{site}/{key}/comments` | Comments on an issue. |
 | GET | `/jira/issues/{site}/{key}/transitions` | The transitions that the issue can take now. |
 | POST | `/jira/issues/{site}/{key}/transitions` | Moves an issue. Missing fields are 422 `fields_required`. |

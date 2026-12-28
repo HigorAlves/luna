@@ -61,7 +61,7 @@ export interface JiraAreaDeps {
   activity?: JiraActivityStore;
   intake: Pick<JiraIntakeOptions, "triager" | "classifier" | "tickets" | "questionnaires">;
   /** The Ticket Machine's events on each linked issue. */
-  ticketEvents?: JiraWatchOptions["tickets"];
+  ticketEvents?: NonNullable<JiraWatchOptions["tickets"]> & { ownEdit: NonNullable<JiraIssuesOptions["ownEdit"]> };
   boardUrl?: string | null;
   /** The files of a ticket's published evidence, which its Jira issue gets. */
   evidenceOf?: JiraSyncOptions["evidenceOf"];
@@ -153,6 +153,7 @@ export function jiraArea(deps: JiraAreaDeps): JiraArea {
     repoOf: deps.repos.repoOf,
     locks,
     ...(deps.intake.tickets ? { tickets: deps.intake.tickets } : {}),
+    ...(deps.ticketEvents ? { ownEdit: (ticket, fields) => deps.ticketEvents!.ownEdit(ticket, fields) } : {}),
     publishChanged: deps.publish.changed,
     publish: deps.publish.task,
     ...(activity ? { activity, intakeOf: (repoPath: string) => intake.polled(repoPath) } : {}),

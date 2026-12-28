@@ -122,7 +122,7 @@ function block(node: AdfNode): string[] {
       return [cardLink(String(node.attrs?.url ?? ""))];
     case "mediaSingle":
     case "mediaGroup":
-      return ["(attachment)"];
+      return [MEDIA_WORD];
     case "table":
       return tableLines(content);
     default:
@@ -147,6 +147,32 @@ function listItem(item: AdfNode, marker: string): string[] {
   const [head = "", ...more] = first ? block(first) : [];
   const tight = new Set(["bulletList", "orderedList", "taskList", "codeBlock"]);
   return [`${marker}${head}`, ...indented(more, pad), ...rest.flatMap((child) => [...(tight.has(child.type) ? [] : [""]), ...indented(block(child), pad)])];
+}
+
+/** The blocks that stand for a picture or a file, and the word each is read as. */
+const MEDIA = new Set(["mediaSingle", "mediaGroup"]);
+const MEDIA_WORD = "(attachment)";
+/** What `Writer` can make again from the markdown that `block` gives for it. */
+const WRITABLE = new Set(["doc", "paragraph", "heading", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "codeBlock", "blockquote", "rule", "table", "tableRow", "tableCell", "tableHeader", "text", "hardBreak", "inlineCard", "blockCard", "embedCard"]);
+
+/** What an edit through markdown does to a document: the pictures and files to put back, and the kinds of node that come back as plain words. */
+export function editFacts(doc: unknown): { media: AdfNode[]; loses: string[] } {
+  const media: AdfNode[] = [];
+  const loses = new Set<string>();
+  const walk = (node: AdfNode): void => {
+    if (MEDIA.has(node.type)) return void media.push(node);
+    if (!WRITABLE.has(node.type)) loses.add(node.type);
+    for (const child of node.content ?? []) walk(child);
+  };
+  if (typeof doc === "object" && doc !== null) walk(doc as AdfNode);
+  return { media, loses: [...loses].sort() };
+}
+
+/** The document with its pictures and files put back: each at a line that says "(attachment)", in order, and the rest at the end. Only the top level takes one everywhere in Jira. */
+export function withMedia(doc: AdfDoc, media: readonly unknown[]): AdfDoc {
+  const left = [...(media as readonly AdfNode[])];
+  const content = doc.content.flatMap((node) => (node.type === "paragraph" && words(node).trim() === MEDIA_WORD && left.length > 0 ? [left.shift()!] : [node]));
+  return { ...doc, content: [...content, ...left] };
 }
 
 /** The markdown a document means. A string (an old wiki-markup field, or a test) is returned as is. */
