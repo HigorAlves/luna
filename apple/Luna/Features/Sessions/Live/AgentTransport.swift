@@ -54,6 +54,9 @@ protocol AgentTransport: AnyObject, Sendable {
     /// The session's secrets (Labs: Session tools, `SessionSecrets`), read at each spawn into that
     /// child's environment alone: never argv, a file or a spare's match key.
     func setSecrets(_ lookup: @escaping @Sendable () async -> [String: String])
+    /// The Harness's own MCP server for the session (Labs: Session tools, `HarnessTools`), asked at each spawn: its
+    /// token goes where Luna's own server's goes, never argv, a log or a spare's match key.
+    func setHarness(_ lookup: @escaping @Sendable () async -> HarnessTools?)
     /// Each run asks what fills its context as it starts (Labs: Session tools; Claude only).
     func setAsksContext(_ on: Bool)
     /// Asks a live run what fills its context now (Claude only); nothing between turns.
@@ -73,5 +76,6 @@ extension AgentTransport {
     func stopProcess(_ id: String) async -> Bool { false }
     func setAsksContext(_ on: Bool) {}
     func setSecrets(_ lookup: @escaping @Sendable () async -> [String: String]) {}
+    func setHarness(_ lookup: @escaping @Sendable () async -> HarnessTools?) {}
     func askContext() async {}
 }

@@ -360,6 +360,20 @@ struct InboxDeckTests {
         hooks.releaseAllHeldReplies()
     }
 
+    /// A session's set of changes is in the queue as its other proposals are, as soon as the machine says it.
+    @Test func aSetOfChangesComesIntoTheQueue() async {
+        let source = FakeChanges(), session = AgentSession(id: UUID(), kind: .claudeCode, cwd: URL(fileURLWithPath: "/w"), title: "Checkout"), set = UUID().uuidString.lowercased()
+        var c = InboxDeck.Collaborators()
+        c.changes = ChangeDesk(isOn: { true }, session: { $0 == session.id ? session : nil })
+        c.changes.take(source)
+        let deck = InboxDeck(held: HookServer.HeldRequests(), collaborators: c, sleep: { _ in })
+        func shown() -> [String] { deck.entries().compactMap(\.proposal?.title) }
+        #expect(!shown().contains("Split the checkout story"))
+        source.sets = [ChangeJSON.read(ChangeJSON.set(set, session: session.id)), ChangeJSON.read(ChangeJSON.set(UUID().uuidString, title: "A terminal's"))]
+        await eventually("the queue reads it") { shown().contains("Split the checkout story") }
+        #expect(!shown().contains("A terminal's"), "that one is the machine's own item")
+    }
+
     @Test func aTerminalAskerNamesItsAgent() {
         let c = InboxDeck.Collaborators()
         #expect(InboxDeck.asker("deck-no-such-session", state: c.state, c).agent == .claudeCode)

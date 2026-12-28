@@ -68,6 +68,9 @@ final class FakeTransport: AgentTransport, @unchecked Sendable {
     /// The session's secrets, as each spawn would read them.
     var secrets: (@Sendable () async -> [String: String])?
     func setSecrets(_ lookup: @escaping @Sendable () async -> [String: String]) { secrets = lookup }
+    /// The machine's MCP server, as each spawn would ask for it.
+    var harness: (@Sendable () async -> HarnessTools?)?
+    func setHarness(_ lookup: @escaping @Sendable () async -> HarnessTools?) { harness = lookup }
 }
 
 /// The store: every session Luna runs, as the window reads it.
@@ -89,6 +92,21 @@ struct AgentSessionStoreTests {
             await Task.yield()
             if round % 25 == 24 { beat.fire() }
         }
+    }
+
+    /// Its own token, whether it was just opened or its agent is started again.
+    @Test func eachSpawnAsksForTheMachinesToolsOfItsOwnSession() async throws {
+        let first = FakeTransport(), again = FakeTransport()
+        var made = [first, again]
+        let source = FakeChanges(), desk = ChangeDesk(isOn: { true }, session: { AgentSession(id: $0, kind: .claudeCode, cwd: URL(fileURLWithPath: "/tmp")) })
+        desk.take(source)
+        let store = AgentSessionStore(makeTransport: { _, _, _, _, _ in made.removeFirst() }, changes: desk)
+        let id = try await store.open(kind: .claudeCode, cwd: URL(fileURLWithPath: "/tmp"))
+        #expect(await first.harness?()?.token == "t")
+        let fork = try #require(store.fork(id))
+        _ = try await store.agent(for: fork)
+        #expect(await again.harness?()?.token == "t")
+        #expect(source.asked.map(\.0) == [id, fork])
     }
 
     /// `--include-partial-messages` hands over a reply a few characters at a

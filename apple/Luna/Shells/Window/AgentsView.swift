@@ -328,7 +328,7 @@ struct AgentsView: View {
             // afresh, on the board: what was asked is read here, not only on change.
             mode = Self.openingMode(mode, board: nav.openTask != nil || nav.ritual != nil || nav.band != .board, git: nav.takeGit(),
                                     jira: nav.takeJira(), machine: nav.takeMachine(), inbox: nav.takeInbox())
-            if let view = nav.takeInboxView() { inboxStore.show(view) }
+            if let view = nav.takeInboxView() { inboxStore.show(view, pick: nav.takeInboxPick()) }
             if mode == .jira { jiraWindow.open() }
             if let s = nav.takeSession() { mode = .sessions; selected = s }
             takeCompose()
@@ -352,7 +352,7 @@ struct AgentsView: View {
         .onChange(of: nav.machineAsks) { _, _ in if nav.takeMachine() { mode = .machine } }
         .onChange(of: nav.inboxAsks) { _, _ in
             if nav.takeInbox() { mode = .inbox }
-            if let view = nav.takeInboxView() { inboxStore.show(view) }
+            if let view = nav.takeInboxView() { inboxStore.show(view, pick: nav.takeInboxPick()) }
         }
         // The Inbox's panel opens on what was picked there, as Git's does.
         .onChange(of: mode) { _, m in if m == .inbox { inspector = inboxStore.selected != nil } }

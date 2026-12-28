@@ -17,6 +17,10 @@ enum SessionToolList {
         "ticket_propose", "ticket_handoff", "jira_propose", "github_propose", "ticket_start_work",
     ]
     nonisolated static var names: Set<String> { reads.union(own).union(proposals).union(["plan_write", "proposal_status"]) }
+    /// What the Harness's own server serves too, in its own words (`HarnessTools`): not listed in a run that has it.
+    nonisolated static let moved: Set<String> = [
+        "luna_search", "ticket_list", "ticket_read", "pr_list", "pr_read", "jira_search", "jira_read", "backlog_list", "ticket_propose", "jira_propose",
+    ]
     /// What the machine's tickets add: the four ticket tools and `notify` are listed as they always were.
     nonisolated static var added: Set<String> { names.subtracting(["task_read", "task_comment", "task_status", "task_check"]) }
 

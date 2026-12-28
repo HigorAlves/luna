@@ -86,6 +86,39 @@ struct InboxActsTests {
         #expect(acts.run(.answer, item) == nil)
     }
 
+    // MARK: - A set of changes
+
+    private func changes(_ source: FakeChanges, _ session: AgentSession? = nil) -> ChangeDesk {
+        let desk = ChangeDesk(isOn: { true }, session: { $0 == session?.id ? session : nil }, turn: { _ in nil }, tell: { _, _ in }, say: { _ in })
+        desk.take(source)
+        return desk
+    }
+
+    @Test func aTerminalsSetIsReadOnItsCardAndIgnoredWithAY() async throws {
+        let source = FakeChanges(), nav = BoardNavigator()
+        source.sets = [ChangeJSON.read(ChangeJSON.set("c1"))]
+        let acts = InboxActs(verbs: nil, keys: KeyDesk(), nav: nav, changes: changes(source))
+        let it = item(InboxQueue.machineEntry(.init(item: InboxJSON.read(InboxJSON.item("changes:c1", kind: "changes", split: "review", task: nil, gate: nil))), git: false, ready: []))
+        #expect(acts.run(.readProposal, it) == nil && nav.takeInboxPick() == "changes:c1")
+        let prompt = try #require(acts.prompt(.ignoreProposal, it))
+        #expect(prompt.accepts == .yOnly && prompt.question == "Ignore Split the checkout story?" && source.dismissed.isEmpty)
+        #expect(prompt.send(.yes) == nil)
+        await eventually("it is put away") { source.dismissed == ["c1"] }
+        #expect(acts.prompt(.ignoreProposal, it) == nil && acts.run(.ignoreProposal, it) == "That proposal is gone.")
+    }
+
+    @Test func aSessionsSetIsIgnoredTheSameWay() async throws {
+        let source = FakeChanges(), id = UUID(), session = AgentSession(id: UUID(), kind: .codex, cwd: URL(fileURLWithPath: "/w"), title: "Checkout")
+        source.sets = [ChangeJSON.read(ChangeJSON.set(id.uuidString.lowercased(), session: session.id))]
+        let desk = changes(source, session)
+        let proposal = try #require(InboxDeck.proposal(desk.waiting[0]))
+        #expect(proposal.id == id && proposal.session == session.id && proposal.destination == "2 changes to look at" && proposal.who == "Claude Code in Checkout")
+        let it = item(InboxQueue.entries({ var s = InboxQueue.Sources(now: Date()); s.proposals = [proposal]; return s }())[0])
+        let prompt = try #require(InboxActs(verbs: nil, keys: KeyDesk(), changes: desk).prompt(.ignoreProposal, it))
+        #expect(prompt.send(.yes) == nil)
+        await eventually("it is put away") { source.dismissed == [id.uuidString.lowercased()] }
+    }
+
     // MARK: - A pull request
 
     #if !APPSTORE

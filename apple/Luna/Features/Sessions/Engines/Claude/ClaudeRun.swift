@@ -43,6 +43,12 @@ final class ClaudeRun: @unchecked Sendable {
         set { lock.withLock { proto.asksContext = newValue } }
     }
 
+    /// The run has the Harness's own MCP server (`ClaudeProtocol.hasHarness`).
+    var hasHarness: Bool {
+        get { lock.withLock { proto.hasHarness } }
+        set { lock.withLock { proto.hasHarness = newValue } }
+    }
+
     convenience init(_ launch: Launch, prompt: String?, sessionId: String?, images: [URL] = [], startupDeadline: Duration = .seconds(90)) {
         self.init(process: LineProcess(executable: launch.executable, arguments: launch.arguments,
                                        cwd: launch.cwd, environment: launch.environment),

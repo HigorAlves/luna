@@ -82,6 +82,8 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 - `TokenSaver.swift`
 
 ### Live/SessionTools/
+- `ChangeDesk.swift` — what sessions propose on the machine's own server: a session's cards, a terminal's, `apply` the one way out
+- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address and the session's limited token
 - `OutsideTools.swift` — the mod's: a capability a session
 - `ProposalDesk.swift` — cards held, accept the one way out
 - `ProposalPort.swift` — every write there is
@@ -102,6 +104,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 - `AutoClose.swift` — close when it finishes, close empty sessions: both to Previous
 - `AwaySummary.swift`
 - `Boosts.swift` — + Boost, BoostStore: one click adds an ask to the next message; four built in and yours, per Mac
+- `ChangeWords.swift` — a change set in words, pure: each row's line, its result, the button, why it is off, what the session is told
 - `ColdCache.swift` — compact first when the cache went cold
 - `CompareRun.swift` — + CompareRunner
 - `DocBlocks.swift` — a doc as blocks: a comment's anchor, what moved between versions, a comment's state
@@ -168,6 +171,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 - `AwaySummaryCard.swift`
 - `BindChip.swift`
 - `BranchMenu.swift`
+- `ChangeCards.swift` — a change set's card: ticked rows, the text before and after, one Apply; in the thread, a coordinator's chat and the Inbox
 - `CommandPalette.swift`
 - `CompareColumns.swift`
 - `ContextMeter.swift`
@@ -304,13 +308,21 @@ Moved from the root CLAUDE.md, which keeps a pointer.
   Luna's tools unasked, so consent is Luna's executor: a proposal only shows a card (`ProposalDesk`), and only `accept`, the card's click,
   sends, once, exactly the snapshot drawn, whole text and destination shown (no scalar nobody sees, `OutgoingText`; a hand-off's ticket as it
   goes, what the session changed marked, refused if its seq moved), under keys the card keeps (Retry is the same request; one that may have
-  gone is never sent again; one accepted is never replaced until the user puts it away). A proposal can never be a decision, a merge, a close, an archive, a delete, an
+  gone is never sent again; one accepted is never replaced until the user puts it away). A proposal of Luna's own list can never be a decision, a merge, a close, an archive, a delete, an
   abort, a move or a review; `ProposalPort` holds every write there is and `SessionToolsScanTests` pins both. No key accepts one; the
   notch's entry only opens the card; a card dies with its session and with the flags. A ticket is bound with no card only by the user's
   own words starting exactly it, for the turn that answers them (`AgentSessionStore.send(naming:)`, `StartWork`; "Binds LUNA-14", removable); one session a
   ticket; a session never sends `force`. Every field someone wrote is marked untrusted in a tool's answer (`SessionToolText.isPersons`: the user's own text alone isn't), and a tool never
   carries the machine's token; a Claude Code run launched with the tools on is denied `~/.config/hardness`, one launched without has none of
   them. A run's MCP token is in no argv (a 0600 file, gone once read) and its server answers only the process it was started for (`PeerProcess`). Off, the tools are exactly as before.
+- The machine's own MCP server (Labs `sessionTools`, direct build, RFC 0018; docs/notch/HARNESS.md §2a): with a machine that serves
+  `agentMcp`, each run gets it as a second server, `harness` (`HarnessTools`), and `SessionToolList.moved` leaves Luna's list. The session
+  gets a limited token that opens that server alone, never the machine's; it is revoked when the session closes or the flag goes off, is
+  in no argv, log or tool answer, and is matched on a digest. There a session may propose a move, an archive or a gate's answer
+  (answers, a send back, the plan's approval), and only the user's click applies them: `ChangeDesk.apply`, called by `ChangeCard`'s button
+  alone (`SessionToolsScanTests` pins it), sends the ticked rows and the hash of what was shown. Merge, close, delete, abort and review have
+  no row. No key applies a set; a card takes no click in its first second; text with unseen characters blocks it. A session's sets are
+  dismissed as it closes. A terminal's wait in the window's Inbox. A side question does not get the server.
 - What an agent asks of you on Luna's MCP (Labs `sessionTools`, `LunaMCPHost.askTools`, listed only while on, for Claude and
   Codex sessions Luna runs): `needs_you {title, why}` puts a step only you can do in Needs you and the notch's Inbox (`SessionAskDesk`,
   three a session at most, gone when the session closes); its call waits for Done or Not now up to 5 minutes and replies which, and a

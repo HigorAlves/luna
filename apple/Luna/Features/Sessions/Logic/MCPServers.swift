@@ -92,7 +92,7 @@ enum MCPServers {
                 out[i].status = status(r)
                 continue
             }
-            let source: Source = r.name == "luna" ? .luna
+            let source: Source = ["luna", HarnessTools.server].contains(r.name) ? .luna
                 : r.name.hasPrefix("plugin:") ? .plugin(r.name.split(separator: ":").dropFirst().first.map(String.init) ?? r.name)
                 : .projectFile
             var s = Server(name: r.name, engine: .claudeCode, source: source)

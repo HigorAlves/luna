@@ -410,7 +410,11 @@ final class InboxStore {
         if !InboxStory.tabs(pick).contains(tab) { self.tab = nil }
     }
 
-    func show(_ view: InboxView) { self.view = view }
+    /// `pick`: the machine's item to show in the side panel, by key.
+    func show(_ view: InboxView, pick: String? = nil) {
+        self.view = view
+        if let id = pick.flatMap(item(forKey:))?.id { selected = id }
+    }
 
     // MARK: - Marks
 

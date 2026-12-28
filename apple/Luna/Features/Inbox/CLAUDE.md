@@ -53,6 +53,7 @@ The Inbox: the queue, NeedsYou, the visit, the deck, the notch's Inbox views, an
 - Every verb goes through a path Luna already has (`InboxActs`). A ticket's asks go first through `TicketVerbs`.
 - A command's second answer is "Always allow" (`HookServer`'s `.always`). It applies the agent's own permission suggestions, which can outlast the session. For Codex it allows once.
 - A proposal is Read or Ignored here. Its tickets are made only on its own card.
+- A terminal's change set (`InboxDeck.proposal`) shows its own `ChangeCard` in the side panel, in place of the decision box. Apply is that card's button. Ignore asks first, by y alone, then dismisses the set. With Session tools off, it is not listed.
 - An MCP login from the Inbox is off (`hint_off`), because the MCP callback accepts only logins its own routes started. The verb opens Harness mode.
 - Filter is F. f opens the session. Wake now is `x n`. The Done view lists every item still marked done.
 - The side panel is `InspectorColumn` with no `.id`. It takes each pick in place, keeps its tab, and resets one pick's state in `.task(id:)`.

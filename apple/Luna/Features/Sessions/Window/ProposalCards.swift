@@ -200,7 +200,7 @@ struct ProposalCard: View {
         .opacity(on ? 1 : 0.55)
     }
 
-    private struct CriterionStyle: LabelStyle {
+    struct CriterionStyle: LabelStyle {
         func makeBody(configuration: Configuration) -> some View {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 configuration.icon.font(.system(size: 8)).foregroundStyle(.tertiary)

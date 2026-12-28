@@ -104,6 +104,8 @@ struct CodexAsk: Equatable, @unchecked Sendable {
 struct CodexStream {
     private(set) var threadId: String?
     private(set) var turnId: String?
+    /// Luna gave the run the Harness's own MCP server: its tools are accepted, on this run alone.
+    var hasHarness = false
     /// Every id the turn goes by: a review's `turn/started` names one turn
     /// while its items and its end carry the id `review/start` answered with
     /// (0.164.0, 2026-10-30).
@@ -267,6 +269,9 @@ struct CodexStream {
         case "commandExecution": return CodexStep(events: [.toolStarted(Self.command(item))])
         case "fileChange": return CodexStep(events: [.toolStarted(Self.fileChange(item))])
         case "mcpToolCall":
+            if item["server"]?.string == HarnessTools.server, item["tool"]?.string == HarnessTools.propose {
+                return CodexStep(events: [.toolStarted(.changesProposal(id: id, title: item["arguments"]?["title"]?.string ?? ""))])
+            }
             let label = [item["server"]?.string, item["tool"]?.string].compactMap { $0 }.joined(separator: " · ")
             // Luna's own plan is one of the session's Docs.
             let plan = item["server"]?.string == "luna" && item["tool"]?.string == "plan_write" ? item["arguments"]?["markdown"]?.string : nil
@@ -431,7 +436,7 @@ struct CodexStream {
             // Codex asks before an MCP tool runs. Luna's own tools report
             // and propose (docs/notch/HARNESS.md; what goes outside waits for the card's click): accepted, as PandaCode passes its safe tools.
             // Any other server's request is the user's: a form.
-            if p["serverName"]?.string == "luna" {
+            if p["serverName"]?.string == "luna" || (hasHarness && p["serverName"]?.string == HarnessTools.server) {
                 return CodexStep(replies: [JSONRPC.reply(id: id, result: ["action": "accept", "content": [:] as [String: Any]])])
             }
             guard let form = McpForm.codex(requestId: id, p) else {

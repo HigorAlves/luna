@@ -97,6 +97,7 @@ extension View {
             .environment(PomodoroEngine.shared)
             .environment(ProjectFolders.shared)
             .environment(ProposalDesk.shared)
+            .environment(ChangeDesk.shared)
             .environment(ReadAloud.shared)
             .environment(ReviewTray.shared)
             .environment(RunController.shared)

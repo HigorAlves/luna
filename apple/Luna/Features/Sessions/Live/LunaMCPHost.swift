@@ -29,6 +29,8 @@ final class LunaMCPHost: @unchecked Sendable {
     /// Whether the machine keeps the tickets (Labs: both flags), read the same way: on, the list is the
     /// same for every session, bound to a ticket or not (`SessionToolList`).
     private let machineTools: @Sendable () async -> Bool
+    /// The Harness's own server, when this run has it beside this one.
+    private let harness: HarnessTools?
     private let call: Call
     private let bound: Bool
     private let lock = NSLock()
@@ -71,7 +73,7 @@ final class LunaMCPHost: @unchecked Sendable {
 
     /// `bound`: only the process it is started for is answered (`bind(child:)`), whoever has the token.
     init(hasTicket: Bool, role: Role = .none, bound: Bool = false, sessionTools: @escaping @Sendable () async -> Bool = LunaMCPHost.liveSessionTools,
-         machineTools: @escaping @Sendable () async -> Bool = LunaMCPHost.liveMachineTools, call: @escaping Call) {
+         machineTools: @escaping @Sendable () async -> Bool = LunaMCPHost.liveMachineTools, harness: HarnessTools? = nil, call: @escaping Call) {
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         token = Data(bytes).base64EncodedString()
@@ -81,6 +83,7 @@ final class LunaMCPHost: @unchecked Sendable {
         self.bound = bound
         self.sessionTools = sessionTools
         self.machineTools = machineTools
+        self.harness = harness
         self.call = call
     }
 
@@ -89,8 +92,13 @@ final class LunaMCPHost: @unchecked Sendable {
 
     /// What that file says.
     var claudeConfig: String {
-        ModBridge.json(["mcpServers": ["luna": ["type": "http", "url": "http://127.0.0.1:\(port)/mcp",
-                                                "headers": ["Authorization": "Bearer \(token)"]]]])
+        var servers = ["luna": Self.server("http://127.0.0.1:\(port)/mcp", token)]
+        if let harness { servers[HarnessTools.server] = Self.server(harness.url, harness.token) }
+        return ModBridge.json(["mcpServers": servers])
+    }
+
+    private static func server(_ url: String, _ token: String) -> [String: Any] {
+        ["type": "http", "url": url, "headers": ["Authorization": "Bearer \(token)"]]
     }
 
     // MARK: - Its process
@@ -321,7 +329,7 @@ final class LunaMCPHost: @unchecked Sendable {
     }
 
     private func listed() async -> [[String: Any]] {
-        Self.tools(ticket: hasTicket, sessionTools: await sessionTools(), machineTools: await machineTools(), role: role)
+        Self.tools(ticket: hasTicket, sessionTools: await sessionTools(), machineTools: await machineTools(), role: role, harness: harness != nil)
     }
 
     private static func reply(_ id: Any, result: [String: Any]) -> String {
@@ -343,8 +351,9 @@ final class LunaMCPHost: @unchecked Sendable {
 
     /// What a run lists: the ticket tools for a ticket's run, `notify`, and
     /// with the session tools (Labs) what an agent may ask of you, and with
-    /// the machine's tickets what it may read, report and propose.
-    static func tools(ticket: Bool, sessionTools: Bool = false, machineTools: Bool = false, role: Role = .none) -> [[String: Any]] {
+    /// the machine's tickets what it may read, report and propose. `harness`: less what
+    /// the Harness's own server, in the same run, has.
+    static func tools(ticket: Bool, sessionTools: Bool = false, machineTools: Bool = false, role: Role = .none, harness: Bool = false) -> [[String: Any]] {
         var tools: [[String: Any]] = []
         // With the machine's tickets any session may come to hold one, so its tools are always there.
         if ticket || machineTools {
@@ -377,7 +386,7 @@ final class LunaMCPHost: @unchecked Sendable {
                       "inputSchema": ["type": "object", "required": ["message"],
                                       "properties": ["message": ["type": "string", "description": "What the user should read in the notch."]]]])
         if sessionTools { tools += askTools + LivePages.tools }
-        if machineTools { tools += SessionToolList.tools }
+        if machineTools { tools += SessionToolList.tools.filter { !harness || !SessionToolList.moved.contains($0["name"] as? String ?? "") } }
         // A coordinator's tools, or a thread's (`CoordinatorTools`): by its role, only with the session tools.
         if sessionTools, role == .coordinator { tools += CoordinatorTools.coordinatorTools }
         if sessionTools, role == .thread { tools += CoordinatorTools.threadTools }

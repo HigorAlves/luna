@@ -16,6 +16,7 @@ struct InboxInspector: View {
     @Environment(BoardNavigator.self) private var nav
     @Environment(RunController.self) private var runs
     @Environment(ProposalDesk.self) private var proposals
+    @Environment(ChangeDesk.self) private var changes
     #if !APPSTORE
     @Environment(GitPullDetails.self) private var details
     #endif
@@ -161,6 +162,15 @@ struct InboxInspector: View {
     // MARK: Decision
 
     @ViewBuilder private func decision(_ facts: InboxVerbFacts) -> some View {
+        // What a terminal's agent proposes has no thread here: its card is the decision.
+        if let set = item.machine.flatMap({ changes.set(inbox: $0.key) }) {
+            ChangeCard(set: set, desk: changes).id(set.id)
+        } else {
+            box(facts)
+        }
+    }
+
+    @ViewBuilder private func box(_ facts: InboxVerbFacts) -> some View {
         let box = InboxStory.box(item, store.storyFacts(now: now))
         let lines = InboxVerbs.lines(item, facts)
         let picks = item.entry.map { deck.picks($0) } ?? []
@@ -180,7 +190,7 @@ struct InboxInspector: View {
     #endif
 
     private var acts: InboxActs {
-        InboxActs(verbs: store.verbs, keys: store.keys, deck: deck, board: board, nav: nav, proposals: proposals, runs: runs)
+        InboxActs(verbs: store.verbs, keys: store.keys, deck: deck, board: board, nav: nav, proposals: proposals, changes: changes, runs: runs)
     }
 
     /// The marks are the store's; every other verb goes through the acts, and a refusal is said.

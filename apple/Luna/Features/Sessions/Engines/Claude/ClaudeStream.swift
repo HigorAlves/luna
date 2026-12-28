@@ -65,6 +65,8 @@ enum ClaudeStream {
                               write: (input["plan"] as? String).map(DocWrite.plan))
         case "mcp__luna__plan_write":
             return ToolRecord(id: id, kind: .other, label: "Plan", detail: "", write: (input["markdown"] as? String).map(DocWrite.plan))
+        case "mcp__\(HarnessTools.server)__\(HarnessTools.propose)":
+            return .changesProposal(id: id, title: input["title"] as? String ?? "")
         case "TodoWrite":
             let todos = input["todos"] as? [[String: Any]] ?? []
             let list = todos.map { "- [\($0["status"] as? String == "completed" ? "x" : " ")] \($0["content"] as? String ?? "")\n" }.joined()

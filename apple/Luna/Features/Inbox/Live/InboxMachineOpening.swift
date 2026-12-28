@@ -12,7 +12,7 @@ extension InboxMachine {
     @MainActor static let liveReads: @MainActor () -> Reads = { reads() }
 
     @MainActor static func reads(store: BoardStore = .shared) -> Reads {
-        Reads(tickets: store.board.machine != nil, github: GitStore.hasMachine)
+        Reads(tickets: store.board.machine != nil, github: GitStore.hasMachine, changes: SessionToolDesk.isOn())
     }
 }
 
@@ -26,6 +26,7 @@ extension InboxMachine {
         case .pull(let url): nav.open(pullRequest: url)
         case .machine(let view): nav.showMachine(view)
         case .machineSettings: island.openSettings(at: .machine)
+        case .proposal(let key): nav.showInbox(view: .needsYou, pick: key)
         case .nowhere: nav.showInbox(view: .needsYou)
         }
         seen(item, inbox: inbox)

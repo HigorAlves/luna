@@ -134,6 +134,12 @@ struct InboxVerbsTests {
     @Test func aProposalIsReadOrIgnored() {
         let lines = InboxVerbs.lines(local(.proposal), InboxVerbFacts(proposalCount: 3))
         #expect(lines.map(\.title) == ["Read", "Ignore…"])
+        // An agent's in a terminal: the Harness holds it, so putting it away needs the Harness.
+        var down = InboxVerbFacts()
+        down.offline = "The Harness can't be reached."
+        let its = InboxVerbs.lines(machine("changes:c1", kind: "changes", split: "review"), down)
+        #expect(its.map(\.title) == ["Read", "Ignore…"] && its.map(\.off) == [nil, "The Harness can't be reached."])
+        #expect(InboxVerbs.lines(local(.proposal), down).allSatisfy { $0.off == nil })
     }
 
     @Test func aPullRequestsAgentsShowOnlyWhenNothingStandsInTheWay() {

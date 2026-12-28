@@ -165,6 +165,9 @@ struct InboxStoryTests {
         var p = entry(.proposal)
         p.proposal = InboxQueue.Proposal(id: UUID(), session: UUID(), title: "Create tickets", destination: "board", who: "Claude Code", since: ago(60))
         #expect(line(item(.proposal, p)).text == "Claude Code sent a proposal · from a session")
+        let c = machine("changes:c1", kind: "changes", split: "review", why: "6 changes to look at", extra: ["ref": ["label": "Codex on this Mac"]])
+        #expect(line(item(.proposal, entry(.proposal, machine: c))).text == "Codex on this Mac sent a proposal · 6 changes to look at")
+        #expect(InboxStory.story(item(.proposal, entry(.proposal, machine: c)), facts).label == "Proposal")
         let d = machine("d:1", kind: "ticket_draft", split: "machine", why: "a draft of 3 tickets")
         #expect(line(item(.draft, entry(.machine, machine: d))).text == "A draft of 3 tickets · nothing leaves before you approve")
     }

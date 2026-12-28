@@ -69,7 +69,7 @@ struct InboxItemsTests {
         let table: [(String, String, InboxKind, InboxGroup)] = [
             ("pr", "pr", .pr, .pulls), ("ticket_draft", "machine", .draft, .review), ("compliance_draft", "machine", .draft, .review),
             ("base", "machine", .base, .setup), ("mcp", "machine", .mcp, .setup), ("budget", "machine", .budget, .setup),
-            ("jira", "machine", .jira, .setup), ("later", "unknown", .other, .setup)]
+            ("jira", "machine", .jira, .setup), ("changes", "review", .proposal, .review), ("later", "unknown", .other, .setup)]
         for (kind, split, expected, group) in table {
             let m = machine("k:\(kind)", kind: kind, split: split)
             #expect(InboxKind.of(m, state: nil) == expected && expected.group == group, "\(kind)")

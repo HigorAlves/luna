@@ -36,6 +36,7 @@ extension InboxQueue {
             case .ciFailed: return .checks
             default: return .pull
             }
+        case .changes: return .proposal
         case .ticketDraft, .complianceDraft, .base, .budget, .jira, .mcp, .unknown: return .machine
         }
     }
@@ -59,7 +60,7 @@ extension InboxQueue {
         case .mcp: "SIGN IN"
         case .ticket where kind == .plan: "APPROVE"
         case .ticket where kind == .waiting: "YOUR ANSWER"
-        case .ticket, .pr, .unknown: kind.label
+        case .ticket, .pr, .changes, .unknown: kind.label
         }
         return item.overdue ? word + " · OVERDUE" : word
     }
@@ -88,6 +89,7 @@ extension InboxQueue {
         case .ticketDraft, .complianceDraft: "Open the draft"
         case .base: "Open Repos"
         case .mcp: "Open Settings"
+        case .changes: "Read the card"
         case .unknown: "Open"
         }
     }
