@@ -51,10 +51,12 @@ The Evidence video reaches the Artifacts tab of the PR with a person's token.
 The `playwright-qa` skill changes from one Node script to Playwright Test.
 
 - The agent writes `/out/files/qa/pw/<n>-<slug>.spec.ts`, one file and one `test()` for each approved scenario. The test title is the scenario title, copied without a change.
-- It writes `/out/files/qa/pw/playwright.config.ts`: `video: "on"`, `trace: "on"`, the proxy from `HTTPS_PROXY`, the browser `/usr/local/bin/chromium-qa`, one worker, no retry.
-- It runs `npx playwright test`. The `e2e` pack gets `npx playwright` on its command list, as `recording` has.
-- The packet keeps its names: `qa-recording.webm`, `scenario-<n>-<slug>.png`, `trace-<n>.zip`, `console-<n>.log`, `network.har`, `steps.md`, `steps.jsonl` and `qa-manifest.json`. Evidence reads the same files.
-- `agent-browser` stays the fallback driver.
+- The QA image owns the config, `/usr/local/lib/qa-playwright.config.mjs`: video, trace and screenshot on, the proxy from `HTTPS_PROXY`, the browser `/usr/local/bin/chromium-qa`, one worker, no retry and no `.only`.
+- The agent runs `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. The command list of the `e2e` pack already allows it.
+- The QA image owns a reporter, `/usr/local/lib/qa-reporter.mjs`. It copies each scenario's trace and screenshot under the names of the packet, joins the videos into `qa-recording.webm`, and writes `pw/results.json`: each scenario's status, its error and the second where it starts in the recording.
+- The agent writes `steps.md`, `steps.jsonl` and `qa-manifest.json` from `results.json`. It runs no `ffmpeg` line and measures no video.
+- The packet keeps the names that Evidence reads: `qa-recording.webm`, `scenario-<n>-<slug>.png` and `trace-<n>.zip`. This driver writes no HAR and no console log: each test has a browser context of its own, and the trace holds the console and the network.
+- `agent-browser` stays the fallback driver. An image with no config makes the skill return `fallback`.
 
 ### Kept specs
 
@@ -79,9 +81,12 @@ A new agent pack, `e2e_heal`, with the role `spec-healer` and the prompt `e2e_he
 
 The machine checks each heal with a pure rule, `healGuard(before, after)`:
 
-- The `expect` statements of the spec are the same, in the same order.
+- Each `expect` keeps its matcher and its expected value, and the assertions keep their order. The subject of an assertion, a locator, may change.
+- No assertion is added or removed.
 - The test titles are the same.
-- The spec has no `test.skip`, `test.fixme`, `test.fail` or `.only` that it did not have.
+- The spec has no `.skip`, `.fixme`, `.fail`, `.only`, `try` or `.catch(` that it did not have.
+
+The rule reads the two texts. It does not build a syntax tree.
 
 A heal that breaks the rule is refused. The scenario stays `fail`, and the reason names the rule.
 
@@ -146,14 +151,14 @@ One PR for this RFC, then one or more for each part. Each PR passes the checks a
 |---|---|---|
 | 0 | The record | This RFC |
 | 1 | Posting | `uploadPrMedia` uploads directly with a person's token |
-| 2 | Specs and the healer | The skill, `context.qaSpecs`, `e2e_heal`, the guard, `verify.e2e.heal_rounds` and its API tests |
+| 2 | Specs and the healer | The config and the reporter of the QA image, the skill, the guard, `context.qaSpecs`, `e2e_heal`, `verify.e2e.heal_rounds` and its API tests |
 | 3 | The Swagger run | `verify.e2e.api.docs` and its API tests, the stage's rule, the designer's prompt, the `apiDocs` fact, the new measure |
 | 4 | The film | The app session of the replay, the kept spec as the source of the steps |
 | 5 | Luna | The two fields of the QA tab |
 
 ## Risks
 
-- **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. The healer's prompt forbids a helper, and the spec has one `test()` in one file, but the rule itself does not see inside a function.
+- **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. An assertion that moves into an `if` passes it too. The skill forbids a helper, and the spec has one `test()` in one file, but the rule itself does not see inside a function or a branch.
 - **A healed spec can find the wrong element.** The assertions are the same, so the scenario still proves its `then`. The mark on the row tells a person to look.
 - **A token on the film.** The Authorize dialog of a Swagger page shows a field for a token. `qa-fill` types the value and prints nothing, and the frames go through the pattern check and `frame_privacy`. One run on this repository must confirm it before the part merges.
 - **The upload address is not a documented API.** GitHub's own `gh-pr-artifact` extension uses it the same way. A change on GitHub's side makes the upload fall back to the release target, as it does today.
