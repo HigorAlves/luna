@@ -107,6 +107,7 @@ final class InboxDeck {
         var needs: InboxNeeds = .shared
         var asks: SessionAskDesk = .shared
         var proposals: ProposalDesk = .shared
+        var changes: ChangeDesk = .shared
         var sessions: AgentSessionStore = .shared
         var drafts: IslandDrafts = .shared
         var hooks: HookServer = .shared
@@ -190,6 +191,7 @@ final class InboxDeck {
             _ = c.needs.generation
             _ = c.asks.steps
             _ = c.proposals.book
+            _ = c.changes.source?.sets
             _ = c.sessions.quiet
         } onChange: { [weak self] in
             // Observation calls this as the change begins, on the main actor where every source changes.
@@ -767,7 +769,7 @@ final class InboxDeck {
             s.quiet = Array(c.sessions.quiet.values)
         }
         // What sessions propose: nothing while their tools are off.
-        s.proposals = c.proposals.waiting.map(Self.proposal)
+        s.proposals = c.proposals.waiting.map(Self.proposal) + c.changes.waiting.compactMap(Self.proposal)
         return s
     }
 
@@ -814,6 +816,13 @@ final class InboxDeck {
     /// A proposal as the queue shows it.
     static func proposal(_ card: ProposalBook.Card) -> InboxQueue.Proposal {
         InboxQueue.Proposal(id: card.id, session: card.session, title: card.content.heading, destination: card.content.destination, who: card.who, since: card.since)
+    }
+
+    /// A session's set of changes, the same: its card is in the thread too.
+    static func proposal(_ set: ChangeSet) -> InboxQueue.Proposal? {
+        guard let id = UUID(uuidString: set.id), let session = ChangeDesk.owner(set) else { return nil }
+        return InboxQueue.Proposal(id: id, session: session, title: set.title, destination: ChangeWords.waits(set), who: set.from.label,
+                                   since: MachineDate.read(set.createdAt) ?? .distantPast)
     }
 
     /// What the card needs of a ticket.

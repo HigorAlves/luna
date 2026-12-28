@@ -140,6 +140,8 @@ final class AgentSessionStore {
     @ObservationIgnored let autoCloses = KeyedTasks()
     /// The secrets the user gave sessions, each its own Keychain item.
     @ObservationIgnored let secrets: SessionSecrets
+    /// The machine's MCP server for a session's next run (`tools`).
+    @ObservationIgnored let changes: ChangeDesk
 
     init(makeTransport: @escaping Factory = AgentSessionStore.defaultFactory,
          archive: SessionArchive? = HookServer.isTestHost ? nil : .shared,
@@ -150,6 +152,7 @@ final class AgentSessionStore {
          closesEmpty: @escaping @MainActor () -> Bool = { SessionsSettings.closesEmptySessions() },
          autoCloseDelay: Duration = .seconds(AutoClose.delay),
          secrets: SessionSecrets = .shared,
+         changes: ChangeDesk = .shared,
          stallAfter: TimeInterval = StallWatch.quietAfter,
          armedSends: Bool = !HookServer.isTestHost,
          armedNow: @escaping () -> Date = Date.init,
@@ -174,6 +177,7 @@ final class AgentSessionStore {
         self.closesEmpty = closesEmpty
         self.autoCloseDelay = autoCloseDelay
         self.secrets = secrets
+        self.changes = changes
         self.stalls = StallTimers(after: stallAfter, now: stallNow, sleep: stallSleep)
         self.armedWaits = ArmedSends(enabled: armedSends, now: armedNow, sleep: armedSleep)
         self.streamer = SessionStreamer(sleep: streamSleep)
@@ -306,6 +310,7 @@ final class AgentSessionStore {
         let environment = environment.merging(ThreadReports.roleEnvironment(leads: leads, coordinator: coordinator)) { $1 }
         if !environment.isEmpty { transport.setEnvironment(environment) }
         transport.setSecrets(secretLookup(id))
+        transport.setHarness(harnessLookup(id))
         guard transport.deny(denied) else { transport.stop(); throw CannotDeny() }
         transport.setAsksContext(flags.isOn(.sessionsPro))
         try await transport.start()
@@ -347,7 +352,10 @@ final class AgentSessionStore {
             guard transport.deny(s.denied) else { transport.stop(); throw CannotDeny() }
             let role = ThreadReports.roleEnvironment(leads: s.leads, coordinator: s.coordinator)
             if !role.isEmpty { transport.setEnvironment(role) }
-            if let lookup = self?.secretLookup(id) { transport.setSecrets(lookup) }
+            if let self {
+                transport.setSecrets(self.secretLookup(id))
+                transport.setHarness(self.harnessLookup(id))
+            }
             transport.setAsksContext(self?.flags.isOn(.sessionsPro) ?? false)
             // An agent with no transcript of its own picks the conversation up from here.
             transport.carry(s.messages)

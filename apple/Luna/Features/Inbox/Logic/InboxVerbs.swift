@@ -255,9 +255,9 @@ enum InboxVerbs {
     private nonisolated static func reachesHarness(_ verb: InboxVerb, _ item: InboxItem) -> Bool {
         switch verb {
         case .answer, .allowOnce, .alwaysAllow, .deny, .openSession, .reply, .stepDone, .notNow, .askWhere, .stopTurn, .keepWaiting,
-             .readProposal, .ignoreProposal, .openRun, .openTicket, .reviewInGit, .open:
+             .readProposal, .openRun, .openTicket, .reviewInGit, .open:
             false
-        case .snooze, .done, .wake, .undo:
+        case .snooze, .done, .wake, .undo, .ignoreProposal:
             item.machine != nil
         default:
             true
@@ -308,7 +308,7 @@ enum InboxVerbs {
         case .handToHarness: return "it reviews; you read its review first"
         case .fixCI: return "the Harness repairs the red run"
         case .readProposal: return "the card, written whole"
-        case .ignoreProposal: return "the session is told no"
+        case .ignoreProposal: return item.machine == nil ? "the session is told no" : "the agent is told no"
         case .readDraft: return "the draft, in Harness mode"
         case .approveDraft: return "it is posted where it goes"
         case .ignoreDraft: return "it is kept and never posted"

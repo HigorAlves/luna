@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session Changes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* What a session proposes for your tickets: one card, ticked rows, one Apply. The study's page uses the Plan study's type;
+   the card uses the system font, as the app does. Colours: StateInk, InspectorInk, WindowChrome. */
+:root {
+  --bg: #F3F3F1; --fg: #1A1B1E; --muted: #6A6C72; --line: #DCDCD8; --sheet: #FFFFFF; --chip: #ECECE8; --pick: #1A1B1E; --onpick: #FFFFFF;
+  --display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --s-approval: #D69715;
+  --w-page: #F6F6F5; --w-raised: #FFFFFF; --w-tile: rgba(0,0,0,0.035); --w-hair: rgba(0,0,0,0.07); --w-ring: rgba(0,0,0,0.10);
+  --w-fg: #1D1D1F; --w-2: rgba(29,29,31,0.62); --w-3: rgba(29,29,31,0.40); --w-hover: rgba(0,0,0,0.04);
+  --accent: #6E6AE8; --onaccent: #FFFFFF;
+  --i-added: #0E7A4E; --i-removed: #A8322E; --i-approval: #9A6A00;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141517; --fg: #ECECEE; --muted: #96989E; --line: #2A2C30; --sheet: #1B1C1F; --chip: #25272B; --pick: #ECECEE; --onpick: #141517;
+  --w-page: #1E1F23; --w-raised: rgba(255,255,255,0.06); --w-tile: rgba(255,255,255,0.05); --w-hair: rgba(255,255,255,0.08); --w-ring: rgba(255,255,255,0.12);
+  --w-fg: #ECECEE; --w-2: rgba(236,236,238,0.62); --w-3: rgba(236,236,238,0.38); --w-hover: rgba(255,255,255,0.05);
+  --accent: #8E8CF5; --i-added: #5BD69C; --i-removed: #FF9C97; --i-approval: #F0BE52; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141517; --fg: #ECECEE; --muted: #96989E; --line: #2A2C30; --sheet: #1B1C1F; --chip: #25272B; --pick: #ECECEE; --onpick: #141517;
+  --w-page: #1E1F23; --w-raised: rgba(255,255,255,0.06); --w-tile: rgba(255,255,255,0.05); --w-hair: rgba(255,255,255,0.08); --w-ring: rgba(255,255,255,0.12);
+  --w-fg: #ECECEE; --w-2: rgba(236,236,238,0.62); --w-3: rgba(236,236,238,0.38); --w-hover: rgba(255,255,255,0.05);
+  --accent: #8E8CF5; --i-added: #5BD69C; --i-removed: #FF9C97; --i-approval: #F0BE52; color-scheme: dark }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.55; padding: 40px 16px 80px; }
+main { max-width: 1080px; margin: 0 auto; display: grid; gap: 44px; }
+section { min-width: 0; }
+h1 { font-family: var(--display); font-size: clamp(30px, 5vw, 46px); line-height: 1.05; margin: 0; letter-spacing: -0.015em; font-weight: 700; text-wrap: balance; }
+h2 { font-family: var(--display); font-size: 24px; line-height: 1.15; margin: 0 0 12px; font-weight: 700; }
+p { margin: 0 0 12px; max-width: 72ch; }
+ul { padding-left: 20px; margin: 0 0 12px; } li { margin-bottom: 6px; max-width: 76ch; }
+.eyebrow { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+.lede { font-size: 18px; color: var(--muted); max-width: 68ch; margin-top: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+.tablewrap { overflow-x: auto; } .tablewrap table { min-width: 720px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 16px; }
+.controls label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-right: 6px; }
+.seg { display: inline-flex; background: var(--chip); border-radius: 18px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--fg); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--pick); color: var(--onpick); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.caption { font-size: 14px; color: var(--muted); margin-top: 14px; max-width: 92ch; } .caption b { color: var(--fg); }
+
+/* The thread the card sits in */
+.frame { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 24px 16px; overflow-x: auto; }
+.thread { width: 680px; margin: 0 auto; background: var(--w-page); border: 1px solid var(--line); border-radius: 11px; padding: 22px 20px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; color: var(--w-fg); font-size: 13px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
+.you { margin: 0 0 14px auto; width: fit-content; max-width: 78%; background: var(--w-raised); border: 1px solid var(--w-hair); border-radius: 12px; padding: 8px 12px; }
+.said { margin: 0 0 14px; color: var(--w-fg); }
+
+/* The card */
+.card { background: var(--w-raised); border: 1px solid var(--w-ring); border-radius: 10px; padding: 12px 14px; display: grid; gap: 9px; }
+.card.waits { border-color: color-mix(in srgb, var(--s-approval) 50%, transparent); }
+.top { display: flex; align-items: baseline; gap: 8px; } .top b { font-size: 13px; font-weight: 600; } .top svg { align-self: center; flex: none; } .top .sp { flex: 1; }
+.tag { font-size: 10px; font-weight: 700; color: var(--w-2); background: var(--w-tile); border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
+.why { font-size: 11.5px; color: var(--w-2); margin: 0; max-width: none; }
+.row { display: grid; grid-template-columns: 14px 16px minmax(0, 1fr); column-gap: 8px; align-items: start; padding-top: 9px; border-top: 1px solid var(--w-hair); }
+.row.off { opacity: 0.55; }
+.box { width: 13px; height: 13px; border-radius: 3.5px; border: 1px solid var(--w-3); margin-top: 3px; display: grid; place-items: center; }
+.box.on { background: var(--accent); border-color: transparent; color: var(--onaccent); }
+.box.dim { opacity: 0.4; }
+.g { color: var(--w-2); margin-top: 2px; }
+.h { font-size: 12.5px; font-weight: 500; } .h .was { color: var(--w-2); font-weight: 400; }
+.m { font-size: 11px; color: var(--w-2); margin-top: 1px; }
+.tile { background: var(--w-tile); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+.tile .f { display: block; font-size: 10.5px; font-weight: 600; color: var(--w-2); margin-bottom: 2px; }
+.tile .crit { display: block; } .tile .crit::before { content: "○ "; color: var(--w-3); font-size: 9px; }
+.fold { font-size: 11px; color: var(--accent); margin-top: 4px; }
+.warn { font-size: 11px; color: var(--i-approval); margin-top: 4px; font-weight: 600; }
+.ok { font-size: 11.5px; color: var(--i-added); font-weight: 500; margin-top: 4px; }
+.bad { font-size: 11px; color: var(--i-removed); margin-top: 4px; }
+.dimmed { font-size: 11px; color: var(--w-3); margin-top: 4px; }
+.foot { display: flex; align-items: center; gap: 6px; padding-top: 3px; flex-wrap: wrap; }
+.foot span { font-size: 11px; color: var(--w-2); margin-left: 4px; }
+.b { height: 26px; padding: 0 11px; border-radius: 7px; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; background: var(--w-tile); color: var(--w-fg); }
+.b.primary { background: var(--accent); color: var(--onaccent); } .b.no { opacity: 0.45; }
+</style></head><body><main>
+
+<header>
+  <div class="eyebrow">Luna · Sessions, and the Inbox</div>
+  <h1>One card for what you agreed on</h1>
+  <p class="lede">You talk about a ticket with a session. When you agree, the session proposes the changes on one card. You untick what you do not want, and one click applies the rest to Jira and to the board.</p>
+</header>
+
+<section>
+  <div class="controls"><span><label>State</label><span class="seg" id="states"></span></span><span><label>Look</label><span class="seg" id="looks"></span></span></div>
+  <div class="frame"><div class="thread" id="thread"></div></div>
+  <p class="caption" id="caption"></p>
+</section>
+
+<section>
+  <h2>Rules</h2>
+  <ul>
+    <li>The card shows each text whole, as it goes out. A long text is not cut. What was there before is one click away.</li>
+    <li>Each row says what it changes, and where: the ticket, the issue, the status.</li>
+    <li>The button names its effect. If a row approves a plan, the button says so, because that starts work.</li>
+    <li>Only a click on the button applies a card. No key does, and the notch only opens it.</li>
+    <li>A revised card is a new card in the same place. It takes no click in its first second.</li>
+    <li>The machine looks at every ticked row again first. If one is out of date, nothing is sent and the row says why.</li>
+    <li>A row keeps its result. Retry sends only what did not go through. A row that may have been sent is never sent again.</li>
+    <li>A row that Luna cannot read stops the whole card: "Update Luna to apply this."</li>
+  </ul>
+</section>
+
+<section>
+  <h2>The rows</h2>
+  <div class="tablewrap"><table>
+    <tr><th>Row</th><th>Its line</th><th>Under it</th></tr>
+    <tr><td>Edit</td><td>Update LUNA-14 · PLAT-12</td><td>Each field: the new text whole, "Show what it was". What Jira's description loses, and that its pictures stay.</td></tr>
+    <tr><td>New ticket</td><td>New Story: its title</td><td>Its project, epic, link, order, labels, priority and fields; its description and criteria.</td></tr>
+    <tr><td>Comment</td><td>Comment on PLAT-12</td><td>The words. "Then the list of the new tickets", when the machine adds it.</td></tr>
+    <tr><td>Move</td><td>Move PLAT-12: To Do → Closed</td><td>The fields that the move asks for.</td></tr>
+    <tr><td>Archive</td><td>Archive LUNA-14 on the board</td><td>Split into the new tickets, or Not needed.</td></tr>
+    <tr><td>Answer</td><td>Answer triage on LUNA-15</td><td>Each question with its answer.</td></tr>
+    <tr><td>Send back</td><td>Send LUNA-15 back</td><td>The note.</td></tr>
+    <tr><td>Approve</td><td>Approve the plan of LUNA-16</td><td>What the plan does, its steps and its risk; "The build starts".</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2>Where it shows</h2>
+  <ul>
+    <li>In the thread of the session that proposed it, over the composer, as a proposal does now. A coordinator's chat also shows its threads' cards.</li>
+    <li>In the Inbox. A card of a session is a line that opens its thread. A card of a terminal has no thread in Luna, so the Inbox's side panel holds the card itself.</li>
+    <li>In the notch: one line, "Claude Code proposes: Split the checkout story", and Read it.</li>
+  </ul>
+</section>
+</main>
+<script>
+const svg = (d) => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const G = { edit: svg('<path d="M3 13l.8-3L10.5 3.3l2.2 2.2L6 12.2z"/>'), create: svg('<rect x="2.5" y="4.5" width="9" height="9" rx="2"/><path d="M7 7v4M5 9h4M5 2.5h6.5a2 2 0 012 2V11"/>'),
+  comment: svg('<path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.500H3a1 1 0 01-1-1v-6a1 1 0 011-1z"/>'), move: svg('<path d="M3 8h9M9 5l3 3-3 3"/>'),
+  archive: svg('<rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6.500a1 1 0 001 1h8a1 1 0 001-1V6M6.500 9h3"/>'), answer: svg('<path d="M3 3.500h10v7H8l-3 2.500v-2.500H3z"/><path d="M5.500 6h5M5.500 8h3"/>'),
+  back: svg('<path d="M6 4L3 7l3 3M3 7h6.500a3 3 0 010 6H7"/>'), plan: svg('<path d="M8 1.800l1.700 1.300 2.100-.1.500 2 1.700 1.300-.8 1.900.4 2.100-2 .7-1.200 1.700L8 12l-2.400.7-1.200-1.700-2-.7.4-2.100L2 6.300 3.700 5l.5-2 2.100.1z"/><path d="M6 7.200l1.500 1.500L10.300 6"/>'), ticket: svg('<path d="M2 5h12v2a1.200 1.200 0 000 2.200V11H2V9.200A1.200 1.200 0 002 7z"/>') };
+const check = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.200l2 2 4-4.400"/></svg>';
+const split = (state = {}) => [
+  { g: "create", h: "New Story: Pay by card", m: "PLAT · under PLAT-9 · linked to PLAT-12", tile: "A customer pays with a card at the end of the checkout.<br><span class=crit>Pays with Visa and Mastercard</span><span class=crit>Shows a receipt</span>", ...state.a },
+  { g: "create", h: "New Story: Pay by wallet", m: "PLAT · under PLAT-9 · linked to PLAT-12 · after Pay by card", tile: "Apple Pay first. Google Pay when Apple Pay works.<br><span class=crit>Pays with Apple Pay</span>", ...state.b },
+  { g: "create", h: "New Story: Refund a payment", m: "PLAT · under PLAT-9 · linked to PLAT-12 · after Pay by card", tile: "Support refunds a payment from the order page.", ...state.c },
+  { g: "comment", h: "Comment on PLAT-12", m: "acme.atlassian.net · To Do", tile: "This story holds three things that can ship on their own, so we split it.", x: "<div class=m>Then the list of the new tickets</div>", ...state.d },
+  { g: "move", h: 'Move PLAT-12 <span class="was">To Do →</span> Closed', m: "acme.atlassian.net", ...state.e },
+  { g: "archive", h: "Archive LUNA-14 on the board", m: "Split into the new tickets", ...state.f },
+];
+const ok = (t) => ({ over: true, x: `<div class=ok>✓ ${t}</div>` });
+const S = {
+  split: { label: "Break it down", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.",
+    title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.", rows: split(), button: "Apply 6 changes", foot: "Nothing is written until you press it",
+    caption: "<b>Break it down.</b> New stories go under the same epic and are linked to the original. The original gets a comment, a closed status and an archive. Each row can be unticked. The archive as split needs one new ticket." },
+  edit: { label: "Better text", you: "That reads better. Update it.", said: "I proposed the new text.",
+    title: "Say what the export holds", why: "The description did not say which columns the file has, and nobody could test it.",
+    rows: [{ g: "edit", h: "Update LUNA-31 · PLAT-40", m: "acme.atlassian.net · To Do", tile: "<span class=f>Title</span>Export the audit log as CSV",
+      x: '<div class="m">was: Export audit log</div><div class="tile"><span class="f">Description</span>An admin exports the audit log of one workspace.\n\nThe file has a line for each event: time, person, action, target.</div><div class="fold">Show what it was</div><div class="tile"><span class="f">Criteria</span><span class="crit">The file opens in Numbers and in Excel</span><span class="crit">100,000 events take less than a minute</span></div><div class="fold">Show what it was</div><div class="warn">The table in Jira\'s description becomes plain words. Its 2 pictures stay at the end.</div>' }],
+    button: "Apply 1 change", foot: "Nothing is written until you press it",
+    caption: "<b>Better text.</b> The board and Jira get the same text. Criteria are the board's: in Jira they are a part of the description. The card says what Jira's description cannot keep." },
+  triage: { label: "After triage", you: "Good. The product index, and go with that plan for the export.", said: "Two answers from what you said.",
+    title: "Answer triage, approve the export", why: "Search waits for the index. The export plan covers what we discussed.",
+    rows: [{ g: "answer", h: "Answer triage on LUNA-15", m: "Search the catalog · Triage", tile: "<span class=f>Which index does search read?</span>The product index. The order index comes later." },
+      { g: "plan", h: "Approve the plan of LUNA-16", m: "Export the audit log · Plan · 4 steps · low risk", tile: "Writes the CSV in a job, and mails a link when it is ready.", x: '<div class="warn">The build starts</div>' }],
+    button: "Send 1 answer and approve the plan", foot: "Nothing is written until you press it",
+    caption: "<b>After triage.</b> A card can answer questions, send work back with a note, or approve a plan. It never does two of these to one gate, and it never approves a plan of a ticket whose text it changes." },
+  drop: { label: "Not needed", you: "Right, the new gateway does that. We don't need it.", said: "I proposed to close it.",
+    title: "Close the retry ticket", why: "The new gateway retries by itself, so this work has no effect.",
+    rows: [{ g: "comment", h: "Comment on PLAT-77", m: "acme.atlassian.net · In Progress", tile: "The new payment gateway retries failed calls by itself. This is not needed any more." },
+      { g: "move", h: 'Move PLAT-77 <span class="was">In Progress →</span> Won\'t do', m: "acme.atlassian.net", x: '<div class="m">Resolution: Won\'t Do</div>' }, { g: "archive", h: "Archive LUNA-52 on the board", m: "Not needed" }],
+    button: "Apply 3 changes", foot: "Nothing is written until you press it",
+    caption: "<b>Not needed.</b> A comment with the reason, a move in Jira, an archive on the board. The statuses are the ones Jira offers for this issue now." },
+  applying: { label: "Applying", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.", over: true,
+    title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.",
+    rows: split({ a: ok("PLAT-101, a draft on the board"), b: { over: true, x: "<div class=m>… Sending</div>" }, c: { over: true }, d: { over: true }, e: { over: true }, f: { over: true } }), button: "Apply 6 changes", dead: true, foot: "1 of 6 done",
+    caption: "<b>Applying.</b> The rows run in order: texts, new tickets, comments, moves, archives, then the gate. The machine says each result as it comes." },
+  partly: { label: "Partly done", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.",
+    title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.",
+    rows: split({ a: ok("PLAT-101, a draft on the board"), b: ok("PLAT-102, a draft on the board"), c: { off: true, over: true, x: "<div class=dimmed>Left out</div>" }, d: ok("Done"), e: { x: '<div class="bad">⚠ Jira wants a Resolution for Closed</div>' }, f: { x: '<div class="m">Not done: an earlier row failed</div>' } }), button: "Retry 2", grey: "Leave it there", foot: "Only what did not go through is sent again",
+    caption: "<b>Partly done.</b> A row that fails stops the rows after it. Retry sends only what is left. Leave it there puts the card away and keeps what was done." },
+  stale: { label: "Out of date", you: "That reads better. Update it.", said: "I proposed the new text.",
+    title: "Say what the export holds", why: "The description did not say which columns the file has, and nobody could test it.",
+    rows: [{ g: "edit", h: "Update LUNA-31 · PLAT-40", m: "acme.atlassian.net · To Do", tile: "<span class=f>Title</span>Export the audit log as CSV", x: '<div class="bad">⚠ The title changed in Jira after this was written</div>' }],
+    button: "Apply 1 change", foot: "Nothing was sent. The session was told, and can revise it.",
+    caption: "<b>Out of date.</b> Somebody changed the issue meanwhile. Nothing is sent. The session hears it, reads the ticket again and revises the card." },
+  done: { label: "Done", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.", over: true, away: true,
+    title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.",
+    rows: split({ a: ok("PLAT-101, a draft on the board"), b: ok("PLAT-102, a draft on the board"), c: ok("PLAT-103, a draft on the board"), d: ok("Done"), e: ok("Done"), f: ok("Done") }),
+    caption: "<b>Done.</b> The keys are links. The card stays until you put it away." },
+  terminal: { label: "From a terminal", inbox: true, title: "Close the retry ticket", why: "The new gateway retries by itself, so this work has no effect.", from: "Terminal · Claude Code on this Mac",
+    rows: [{ g: "comment", h: "Comment on PLAT-77", m: "acme.atlassian.net · In Progress", tile: "The new payment gateway retries failed calls by itself. This is not needed any more." }, { g: "archive", h: "Archive LUNA-52 on the board", m: "Not needed" }],
+    button: "Apply 2 changes", foot: "Nothing is written until you press it",
+    caption: "<b>From a terminal.</b> The Inbox's side panel holds the card, because Luna has no thread for it. The tag says which token proposed it." },
+};
+let state = "split", look = "auto";
+function row(r) {
+  const box = r.off ? "" : "on", dim = r.over ? "dim" : "";
+  return `<div class="row ${r.off ? "off" : ""}"><span class="box ${box} ${dim}">${r.off ? "" : check}</span><span class="g">${G[r.g]}</span><div><div class="h">${r.h}</div><div class="m">${r.m}</div>${r.tile ? `<div class="tile">${r.tile}</div>` : ""}${r.x || ""}</div></div>`;
+}
+function render() {
+  const s = S[state];
+  const foot = s.button ? `<div class="foot"><div class="b primary ${s.dead ? "no" : ""}">${s.button}</div><div class="b ${s.dead ? "no" : ""}">${s.grey || "Not now"}</div><span>${s.foot}</span></div>` : "";
+  document.getElementById("thread").innerHTML = (s.inbox ? "" : `<div class="you">${s.you}</div><p class="said">${s.said}</p>`) +
+    `<div class="card ${s.over ? "" : "waits"}"><div class="top">${G.ticket}<b>${s.title}</b>${s.from ? `<span class="tag">${s.from}</span>` : ""}${state === "edit" ? '<span class="tag">Revised</span>' : ""}<span class="sp"></span>${s.away ? '<span class="tag">Put it away</span>' : ""}</div><p class="why">${s.why}</p>${s.rows.map(row).join("")}${foot}</div>`;
+  document.getElementById("caption").innerHTML = s.caption;
+}
+function seg(el, items, get, set) {
+  el.innerHTML = items.map(([k, label]) => `<button type="button" data-k="${k}" aria-pressed="${String(get() === k)}">${label}</button>`).join("");
+  el.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.k); [...el.children].forEach(x => x.setAttribute("aria-pressed", String(x.dataset.k === b.dataset.k))); };
+}
+const h = new URLSearchParams(location.hash.slice(1));
+if (S[h.get("state")]) state = h.get("state");
+if (["light", "dark"].includes(h.get("look"))) { look = h.get("look"); document.documentElement.setAttribute("data-theme", look); }
+seg(document.getElementById("states"), Object.keys(S).map(k => [k, S[k].label]), () => state, k => { state = k; render(); });
+seg(document.getElementById("looks"), [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], () => look, k => {
+  look = k; if (k === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", k);
+});
+render();
+</script>
+</body></html>

@@ -89,6 +89,8 @@ struct ClaudeProtocol {
     private var nextRequest = 1
     /// Ask what fills the context as the run starts (Labs: Session tools).
     var asksContext = false
+    /// Luna gave the run the Harness's own MCP server: its tools pass without a card, on this run alone.
+    var hasHarness = false
     /// `get_context_usage` requests waiting for their answer.
     private var contextAsks: Set<String> = []
 
@@ -175,10 +177,10 @@ struct ClaudeProtocol {
             return ClaudeStep(writes: [ClaudeFrames.unsupported(requestId: id)])
         }
         // Luna's own tools report and propose (docs/notch/HARNESS.md): no permission card for them
-        // (what goes outside waits for the proposal's own click, `ProposalDesk`),
+        // (what goes outside waits for the proposal's own click, `ProposalDesk`, `ChangeDesk`),
         // as PandaCode passes its own safe tools.
         // Exactly the tools Luna serves: another server named `luna` gets no free pass.
-        if Self.lunaTools.contains(tool) {
+        if Self.lunaTools.contains(tool) || (hasHarness && HarnessTools.claudeNames.contains(tool)) {
             return ClaudeStep(writes: [ClaudeFrames.permission(requestId: id, body: [
                 "behavior": "allow", "updatedInput": request["input"] as? [String: Any] ?? [:]])])
         }

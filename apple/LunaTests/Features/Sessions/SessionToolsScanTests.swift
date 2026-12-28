@@ -63,6 +63,11 @@ struct SessionToolsScanTests {
                 #expect(found == ["editSubtask"], "\(found)")
                 #expect(Set(LunaSources.enclosing(".editSubtask(", in: file).map(\.function)) == ["check"] && Set(LunaSources.enclosing("source.send(", in: file).map(\.function)) == ["update"])
                 #expect(file.code.filter { $0.contains("source.send(") || $0.contains(".editSubtask(") }.allSatisfy { $0.contains("session:") }, "always marked")
+            case "ChangeDesk.swift":
+                // What the machine keeps is applied and put away by it, each from the person's click.
+                #expect(found == ["applyChanges", "dismissChanges"], "\(found)")
+                #expect(Set(LunaSources.enclosing("source.applyChanges(", in: file).map(\.function)) == ["apply"])
+                #expect(Set(LunaSources.enclosing("source.dismissChanges(", in: file).map(\.function)) == ["dismiss", "drop"])
             default: #expect(found.isEmpty, "\(file.name): \(found)")
             }
             for word in ["/decision", ".decide(", ".merge(", ".abort(", ".archive(", ".deleteTicket(", ".release(", ".move(", ".answerQuestion(", ".close("] { #expect(!file.contains(word), "\(file.name) \(word)") }
@@ -99,6 +104,9 @@ struct SessionToolsScanTests {
     /// Exactly these, file by file: another method, another singleton, one kept under another name, fails.
     @Test func eachFileReachesExactlyThis() throws {
         let allowed: [String: Set<String>] = [
+            "ChangeDesk.swift": ["ChangeWords.blocked", "ChangeWords.isStale", "ChangeWords.said", "ChangeWords.told", "ProposalDesk.say", "ProposalDesk.send", "ProposalDesk.turn", "SessionToolDesk.isOn", "isOn()", "now()", "watch()", ".send",
+                                 "store().sessions.first", "store().watch", "now().timeIntervalSince"],
+            "HarnessTools.swift": ["SHA256.hash"],
             "OutsideTools.swift": ["HookServer.taskId", "LunaMCPHost.same", "ModBridge.json", "PeerProcess.folder", "forgetAll()", "prune()", "take()", "AgentSessionStore.shared.sessions.contains", "BoardNavigator.shared.show", "desk().call"],
             "ProposalDesk.swift": ["HookServer.isTestHost", "HookServer.taskId", "ProposalDesk.isWorking", "ProposalDesk.say", "ProposalDesk.send", "ProposalDesk.ticketName", "ProposalDesk.turn", "SessionToolDesk.isOn", "SessionToolDesk.off", "isOn()", "now()", "port()", "watchClosing()", ".act", ".dismiss", ".send", ".start", "AgentSessionStore.shared.send", "AgentSessionStore.shared.sessions.first", "AgentSessionStore.shared.turn", "AgentSessionStore.shared.watch", "IslandState.shared.tasks.first",
                                    "BoardStore.shared.refuse", "BoardStore.shared.tickets?.planner.projects.visible", "FeatureFlags.shared.onChange", "HookServer.shared.send", "OutsideTools.shared.agentSession", "PlanSay.shared.say",
@@ -157,6 +165,16 @@ struct SessionToolsScanTests {
         // Its signature is its own: another type's `accept(` takes no `shown`.
         let accepts = try LunaSources.all().filter { $0.name != "ProposalDesk.swift" && $0.code.contains { $0.contains(".accept(") && $0.contains("shown:") } }
         #expect(accepts.map(\.name) == ["ProposalCards.swift"])
+    }
+
+    /// A set of changes is applied by a click on its card and by nothing else: the desk alone asks the domain, the domain
+    /// alone asks the machine, and only the card's view has the desk's `apply`.
+    @Test func aSetIsAppliedFromItsCardAlone() throws {
+        #expect(Set(try LunaSources.files(containing: ".applyChanges(").map(\.name)) == ["ChangeDesk.swift", "MachineChangesDomain.swift"])
+        let clicks = try LunaSources.all().filter { $0.name != "ChangeDesk.swift" && $0.code.contains { $0.contains(".apply(") && $0.contains("shown:") } }
+        #expect(clicks.map(\.name) == ["ChangeCards.swift"])
+        let card = clicks[0].code.joined(separator: "\n")
+        #expect(card.matches(of: /desk\.apply\(/).count == 1 && !card.contains("keyboardShortcut") && !card.contains("onKeyPress") && !card.contains("onSubmit"), "no key applies one")
     }
 
     /// What a running session is launched with is `ClaudeCodeTransportTests.theRuleIsEachLaunchsOwn`; its process and

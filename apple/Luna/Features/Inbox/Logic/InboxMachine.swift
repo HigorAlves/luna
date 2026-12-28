@@ -68,11 +68,14 @@ final class InboxMachine {
     /// What the machine reads in place of this Mac.
     struct Reads: Equatable, Sendable {
         var tickets = false, github = false
+        /// What agents propose in a terminal: drawn by the session tools, so only with them on.
+        var changes = false
 
         func has(_ kind: MachineInbox.Kind) -> Bool {
             switch kind {
             case .ticket, .budget, .jira: tickets
             case .pr: github
+            case .changes: changes
             case .ticketDraft, .complianceDraft, .base, .mcp, .unknown: true
             }
         }
@@ -266,6 +269,8 @@ extension InboxMachine {
         case pull(URL)
         case machine(MachineView)
         case machineSettings
+        /// The Inbox's own side panel on that item: it holds the card.
+        case proposal(String)
         case nowhere
     }
 
@@ -279,6 +284,7 @@ extension InboxMachine {
         case .complianceDraft: return .machine(.compliance)
         case .base: return .machine(.repos)
         case .mcp: return .machineSettings
+        case .changes: return .proposal(item.key)
         case .ticket, .budget, .jira, .unknown: return item.taskId.flatMap(UUID.init(uuidString:)).map(Place.ticket) ?? .nowhere
         }
     }

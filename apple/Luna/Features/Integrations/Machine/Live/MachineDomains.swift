@@ -11,18 +11,20 @@ struct MachineDomains {
     let github: MachineGitHubDomain
     let tickets: MachineTicketsDomain
     let inbox: MachineInboxDomain
+    let changes: MachineChangesDomain
     let jira: MachineJiraDomain
     let ops: MachineOpsDomain
     /// Settings' Machine group's ear on the stream.
     let settings: MachineSettingsDomain
 
     /// In the order they are read and told.
-    var all: [any MachineDomain] { [github, tickets, inbox, jira, ops, settings] }
+    var all: [any MachineDomain] { [github, tickets, inbox, changes, jira, ops, settings] }
 
     init(link: MachineLink, host: MachineHost) {
         github = MachineGitHubDomain(link: link, host: host)
         tickets = MachineTicketsDomain(link: link)
         inbox = MachineInboxDomain(link: link)
+        changes = MachineChangesDomain(link: link)
         jira = MachineJiraDomain(link: link)
         let ops = MachineOpsDomain(link: link)
         self.ops = ops

@@ -274,6 +274,7 @@ enum InboxStory {
             let n = t?.questions ?? 0
             return bold(n > 0 ? "\(plural(n, "question")) before the plan" : "Questions before the plan", ["the planner asks"])
         case .proposal:
+            if let m { return bold("\(m.ref?.label.nilIfEmpty ?? "An agent in a terminal") sent a proposal", [why]) }
             return bold("\(e?.proposal?.who ?? "A session") sent a proposal", ["from a session"])
         case .draft:
             return bold(sentence(why) ?? "A draft waits for you", ["nothing leaves before you approve"])

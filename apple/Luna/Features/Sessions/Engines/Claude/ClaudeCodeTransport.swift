@@ -44,6 +44,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
     /// The session's secrets: the lookup, and what it said for the spawn about to happen.
     private var secretsLookup: (@Sendable () async -> [String: String])?
     private var sessionSecrets: [String: String] = [:]
+    private var harnessLookup: (@Sendable () async -> HarnessTools?)?
 
     /// Puts a permission request in front of the user: `HookServer`'s queue,
     /// the notch's card and the window's. Returns the hold, for a withdrawal.
@@ -101,6 +102,17 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
         lock.withLock { secretsLookup = lookup }
     }
 
+    func setHarness(_ lookup: @escaping @Sendable () async -> HarnessTools?) {
+        lock.withLock { harnessLookup = lookup }
+    }
+
+    /// The Harness's server for the run about to start. One launched without the rule that keeps it from the
+    /// machine's folder has none, as it has none of the machine's tools of Luna's.
+    func harness(guarded: Bool) async -> HarnessTools? {
+        guard guarded else { return nil }
+        return await lock.withLock({ harnessLookup })?()
+    }
+
     func deny(_ rules: [String]) -> Bool {
         lock.withLock { denied = rules }
         return true
@@ -140,7 +152,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
 
     /// What the next run is launched with, and the key a spare must match:
     /// everything but the MCP server's address, which is the spare's own.
-    private func nextLaunch(host: LunaMCPHost, secret: String?, guarded: Bool, configured: Bool = true) throws -> (launch: ClaudeRun.Launch, key: String, resume: String?) {
+    private func nextLaunch(host: LunaMCPHost, secret: String?, guarded: Bool, harness: HarnessTools?, configured: Bool = true) throws -> (launch: ClaudeRun.Launch, key: String, resume: String?) {
         // The key alone needs no file, and a probe's server never starts.
         let config = configured ? try host.configFile().path : ""
         return try lock.withLock {
@@ -149,7 +161,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
                                               denied: SessionToolList.denied(denied + MCPServers.disallowed(MCPServersOff.read(.claudeCode)), kind: .claudeCode, on: guarded))
             let (launch, key) = Self.launch(executable: executable.url, path: executable.path, arguments: args, mcpConfig: config,
                                             cwd: cwd, extra: extraEnvironment, billing: billing, secret: secret,
-                                            secrets: sessionSecrets)
+                                            secrets: sessionSecrets, harness: harness)
             return (launch, key, sessionId)
         }
     }
@@ -157,21 +169,23 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
     /// A run's command line, environment and the key a warm spare must
     /// match (`ClaudeWarmPool`). The secret is in the environment alone:
     /// never the arguments, and the match key carries the billing and a
-    /// digest (`HarnessCredentials.fingerprint`), never the key.
+    /// digest (`HarnessCredentials.fingerprint`), never the key. The Harness's
+    /// token is in the MCP config alone, and the key carries its digest.
     nonisolated static func launch(executable: URL, path: String?, arguments: [String], mcpConfig: String, cwd: URL,
                                    extra: [String: String], billing: AgentBilling, secret: String?,
-                                   secrets: [String: String] = [:]) -> (ClaudeRun.Launch, key: String) {
+                                   secrets: [String: String] = [:], harness: HarnessTools? = nil) -> (ClaudeRun.Launch, key: String) {
         // A session's secrets first: Luna's own variables, and who pays, come after and win.
         let env = childEnvironment(path: path, extra: secrets.merging(extra) { $1 }, billing: billing, secret: secret)
         // Sorted: a dictionary's order differs between two equal ones, and a spare must match on content.
         let object: [String: Any] = ["exe": executable.path, "args": arguments, "cwd": cwd.path,
-                                     "env": HarnessCredentials.redacted(env, digesting: Set(secrets.keys)), "billing": HarnessCredentials.fingerprint(billing, key: secret)]
+                                     "env": HarnessCredentials.redacted(env, digesting: Set(secrets.keys)), "billing": HarnessCredentials.fingerprint(billing, key: secret),
+                                     "harness": harness?.fingerprint ?? ""]
         let key = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return (ClaudeRun.Launch(executable: executable, arguments: arguments + ["--mcp-config", mcpConfig], cwd: cwd, environment: env), key)
     }
 
     /// Luna's tools for a run, on a server that lives as long as it.
-    func toolsHost(guarded: Bool, machineTools: @escaping @Sendable () async -> Bool = LunaMCPHost.liveMachineTools) -> LunaMCPHost {
+    func toolsHost(guarded: Bool, harness: HarnessTools? = nil, machineTools: @escaping @Sendable () async -> Bool = LunaMCPHost.liveMachineTools) -> LunaMCPHost {
         let ticket = lock.withLock { () -> (id: String, token: String)? in
             guard let id = extraEnvironment["LUNA_TASK"], let token = extraEnvironment["LUNA_TASK_TOKEN"],
                   !id.isEmpty, !token.isEmpty else { return nil }
@@ -179,16 +193,17 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
         }
         let session: @Sendable () -> String? = { [weak self] in self?.lock.withLock { self?.sessionId } ?? nil }
         let role = lock.withLock { LunaMCPHost.Role(environment: extraEnvironment) }
-        return LunaMCPHost(hasTicket: ticket != nil, role: role, bound: true, machineTools: { if guarded { await machineTools() } else { false } }, call: Self.lunaTools(ticket: ticket, session: session, cwd: cwd.path))
+        return LunaMCPHost(hasTicket: ticket != nil, role: role, bound: true, machineTools: { if guarded { await machineTools() } else { false } }, harness: harness, call: Self.lunaTools(ticket: ticket, session: session, cwd: cwd.path))
     }
 
     private func begin(prompt: String, images: [URL] = []) async throws {
         let epoch = lock.withLock { () -> Int in launches += 1; turnComing = false; return launches }
         let run: ClaudeRun, host: LunaMCPHost
         let guarded = guards()
-        let probe = toolsHost(guarded: guarded)
+        let harness = await harness(guarded: guarded)
+        let probe = toolsHost(guarded: guarded, harness: harness)
         let credential = try await secret()
-        let key = try nextLaunch(host: probe, secret: credential, guarded: guarded, configured: false).key
+        let key = try nextLaunch(host: probe, secret: credential, guarded: guarded, harness: harness, configured: false).key
         if let spare = warm?.take(owner: ObjectIdentifier(self), key: key, epoch: epoch - 1), let warmHost = spare.host {
             host = warmHost
             run = ClaudeRun(process: spare.process, prompt: prompt, sessionId: lock.withLock { sessionId }, images: images,
@@ -197,7 +212,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
             host = probe
             try await host.start()
             let next: (launch: ClaudeRun.Launch, key: String, resume: String?)
-            do { next = try nextLaunch(host: host, secret: credential, guarded: guarded) } catch { host.stop(); throw error }
+            do { next = try nextLaunch(host: host, secret: credential, guarded: guarded, harness: harness) } catch { host.stop(); throw error }
             run = ClaudeRun(next.launch, prompt: prompt, sessionId: next.resume, images: images, startupDeadline: startupDeadline)
         }
         run.onPermission = { [weak self, weak run] ask in
@@ -206,6 +221,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
         }
         run.onWithdrawn = { [weak self] id in self?.withdraw(id) }
         run.asksContext = lock.withLock { asksContext }
+        run.hasHarness = harness != nil
         lock.withLock { self.run = run }
         do { try run.start() } catch { host.stop(); throw error }
         host.bind(child: run.pid)
@@ -299,8 +315,9 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
         let credential: String?
         do { credential = try await secret() } catch { return }
         let guarded = guards()
-        let host = toolsHost(guarded: guarded)
-        guard (try? await host.start()) != nil, let next = try? nextLaunch(host: host, secret: credential, guarded: guarded) else { host.stop(); return }
+        let harness = await harness(guarded: guarded)
+        let host = toolsHost(guarded: guarded, harness: harness)
+        guard (try? await host.start()) != nil, let next = try? nextLaunch(host: host, secret: credential, guarded: guarded, harness: harness) else { host.stop(); return }
         let process = LineProcess(executable: next.launch.executable, arguments: next.launch.arguments,
                                   cwd: next.launch.cwd, environment: next.launch.environment)
         guard (try? process.run()) != nil else { host.stop(); return }

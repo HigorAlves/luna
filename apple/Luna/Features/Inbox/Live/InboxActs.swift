@@ -5,7 +5,7 @@ import LunaMachine
 import BuddyEngine
 
 /// What a verb does, each through the path Luna already has: a request of this Mac through `InboxDeck`, a ticket's gate through
-/// `TicketVerbs` (asked first), a pull request in Git, a proposal through `ProposalDesk`, the machine's hints through `POST /inbox/{key}/act`,
+/// `TicketVerbs` (asked first), a pull request in Git, a proposal through `ProposalDesk` or `ChangeDesk`, the machine's hints through `POST /inbox/{key}/act`,
 /// an opening through `BoardNavigator`. Marks are `InboxStore`'s.
 ///
 /// A refusal that comes after the verb left (the machine's, Git's, a proposal's) is said through the board's `refuse`, as `TicketVerbs` says its own.
@@ -20,6 +20,7 @@ struct InboxActs {
     var git: GitStore = .shared
     var gitActions: GitActions = .shared
     var proposals: ProposalDesk = .shared
+    var changes: ChangeDesk = .shared
     var runs: RunController = .shared
     /// Opens a page of the web. Nil: the navigator's, which opens nothing in the test host.
     var browse: (@MainActor (URL) -> Void)? = nil
@@ -77,6 +78,11 @@ struct InboxActs {
         case .handToHarness: return agent(.review, item)
         case .fixCI: return agent(.fixCI, item)
         case .readProposal:
+            // A terminal's: the side panel holds its card.
+            if let m = item.machine {
+                InboxMachine.open(m, inbox: machine, nav: nav)
+                return nil
+            }
             guard item.entry?.proposal != nil else { return "That proposal is gone." }
             return request(.openProposal, item)
         case .ignoreProposal: return "That proposal is gone."
@@ -227,6 +233,7 @@ struct InboxActs {
 
     /// Ignore asks y first. A proposal's tickets are made only from its own card (a click there), so the Inbox reads it.
     private func ignorePrompt(_ item: InboxItem) -> KeyPrompt? {
+        if let set = changeSet(item) { return ignorePrompt(set, item) }
         guard let p = item.entry?.proposal, let card = proposals.book.card(p.id), card.isOpen else { return nil }
         let proposals = proposals
         let still: @MainActor (Subject) -> Bool = { _ in proposals.book.card(card.id)?.isOpen == true }
@@ -234,6 +241,25 @@ struct InboxActs {
         let facts = [KeyPrompt.Fact(label: "From", value: p.who), KeyPrompt.Fact(label: "Where", value: p.destination)]
         return KeyPrompt(subject, question: "Ignore \(p.title)?", facts: facts + does(.ignoreProposal, item), verb: "Ignore", accepts: .yOnly, stillValid: still) { _, _ in
             proposals.refuse(card.id)
+        }
+    }
+
+    /// The set of changes an item is about: a terminal's by the machine's item, a session's by its card.
+    private func changeSet(_ item: InboxItem) -> ChangeSet? {
+        if let m = item.machine { return changes.set(inbox: m.key) }
+        return item.entry?.proposal.flatMap { p in changes.waiting.first { UUID(uuidString: $0.id) == p.id } }
+    }
+
+    private func ignorePrompt(_ set: ChangeSet, _ item: InboxItem) -> KeyPrompt {
+        let changes = changes, board = board
+        let still: @MainActor (Subject) -> Bool = { _ in changeSet(item).map { $0.hash == set.hash && !changes.isApplying($0) } == true }
+        let facts = [KeyPrompt.Fact(label: "From", value: set.from.label), KeyPrompt.Fact(label: "What", value: ChangeWords.waits(set))]
+        return KeyPrompt(Subject(id: set.id, name: set.title, rev: 0), question: "Ignore \(set.title)?", facts: facts + does(.ignoreProposal, item), verb: "Ignore",
+                         accepts: .yOnly, stillValid: still) { _, _ in
+            Task {
+                await changes.dismiss(set.id)
+                if let why = changes.refusals[set.id] { board.refuse(why) }
+            }
         }
     }
 

@@ -514,6 +514,7 @@ struct AgentThreadView: View {
                     if sessionTools { SessionAskCards(session: session) }
                     if sessionTools { CoordinatorCards(session: session) }
                     if sessionTools { ProposalCards(session: session) }
+                    if sessionTools { ChangeCards(session: session) }
                     if sessionTools { LivePageCards(session: session) }
                     if case .failed(let why) = session.status {
                         if sessionTools {

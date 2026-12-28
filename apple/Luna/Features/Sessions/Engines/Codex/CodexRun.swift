@@ -19,6 +19,8 @@ final class CodexRun: @unchecked Sendable {
         var name: String? = nil
         /// A run that only names the thread: no turn, ended once Codex answers.
         var nameOnly = false
+        /// Luna gave the run the Harness's own MCP server.
+        var hasHarness = false
     }
 
     let events: AsyncStream<AgentEvent>
@@ -51,6 +53,7 @@ final class CodexRun: @unchecked Sendable {
         self.plan = plan
         self.startupDeadline = startupDeadline
         stream = CodexStream(threadId: plan.resume)
+        stream.hasHarness = plan.hasHarness
     }
 
     var isLive: Bool { lock.withLock { !done && !stopped } }

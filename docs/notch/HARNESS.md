@@ -105,7 +105,28 @@ Labs: Session tools, both on, the direct build (`SessionToolList`, `SessionToolD
 
 **Consent is the card's.** Claude Code and Codex pass Luna's own tools without asking you, so a permission prompt is no gate here: Luna's executor is (`ProposalDesk.accept`, called by the card's button alone; `SessionToolsScanTests` pins it). The card shows where it goes and all the text that goes, uncut: text too long is refused, by scalars and bytes, and every scalar nobody sees is taken out before it is shown (`OutgoingText`). A hand-off shows the ticket's title, description and criteria as the pipeline gets them, and marks what a session changed, beside what was there where this Mac knows it; a ticket whose `seq` moved is read again first, and one that holds what can't be shown is refused until it is cleaned. Your click executes the snapshot it drew and no other; a card that changed sends nothing, a double click runs once, a row you unticked is left out, and a row that depends on one you left out can't go. A part that failed stays with Retry, the same request under its own key; one that may have gone (`idempotency_pending`) is never sent again. A revised card keeps its place, says Revised and takes no click for a second. Three proposals open a session, 20 tickets a proposal; a revised one (`replaces`, or the same reply, comment or hand-off again) takes the old one's place, never one you accepted: what failed or may have gone is yours to retry or put away, nothing more is shown there meanwhile, and the next one there says it. A card is its session's and goes with it, and with the flags off they all go; one on its way stays until it lands, and what came of it is said. A thread's card shows in its coordinator's chat too, the same card, the same click. A side question proposes nothing. The notch's Inbox has one entry that only opens the card: no island key accepts. Hand-off sends the session's own id, never `force`: the binding ends there, then the pipeline starts.
 
-**None of them** decides a gate, merges, closes, archives, deletes, aborts, moves a ticket or reviews. There is no such proposal, and the scan test keeps it so.
+**None of these** decides a gate, merges, closes, archives, deletes, aborts, moves a ticket or reviews. There is no such proposal in Luna's own list, and the scan test keeps it so. A move, an archive or a gate's answer can be proposed on the machine's server only (below).
+
+### The machine's own server
+
+A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its own, `POST /agent/mcp` (RFC 0018). Luna gives it to every Claude Code and Codex session that it runs, as a second server named `luna_harness` (`HarnessTools`, `ChangeDesk.tools(for:)`).
+
+- The tools that the machine serves leave Luna's own list for that run: `luna_search`, `ticket_list`, `ticket_read`, `pr_list`, `pr_read`, `jira_search`, `jira_read`, `backlog_list`, `ticket_propose` and `jira_propose`. With an older machine, Luna's list stays as it was.
+- The machine adds `work_status`, `jira_options`, `changes_propose` and `changes_status`.
+- Each session has a limited token of its own. It opens `/agent/mcp` and nothing else. Luna asks for it at the first run, makes a new one before it ends, and revokes it when the session closes or Session tools go off. The machine's own token never reaches a session.
+- A side question does not get this server.
+
+**A change set** is what a session proposes for tickets: edits, new tickets, comments, moves, an archive, and an answer to a gate. The machine keeps it, and Luna draws it as one card with a row for each change (`ChangeCard`, `docs/design/plan/session-changes.html`).
+
+- **Nothing is applied until your click on Apply** (`ChangeDesk.apply`, called by the card's button alone; `SessionToolsScanTests` pins it). No tool of the server applies a set. The button names what it does, such as "Apply 4 and approve the plan".
+- Your click sends the ticked rows and the hash of what the card showed. If the set changed, the machine sends nothing and the card is drawn again.
+- A row that you leave out is left out for good. An archive as split needs at least one of the new tickets.
+- A row that failed holds the rows after it, and Retry sends them again. A comment or a new issue that may have gone is never sent again.
+- A card takes no click in its first second. A ticked row whose text has characters that nobody sees blocks Apply.
+- A set of a session goes with the session. The session is told how many rows were applied, failed or left out, and the set's id.
+- A set that a terminal proposes waits in the window's Inbox, with the same card.
+
+Merge, close, delete, abort and review have no row. A session cannot propose them for the machine's tickets.
 
 A Claude Code run launched while the tools are on is also denied `~/.config/hardness` (Read, Edit and Bash rules), a session already open included from its next turn; a run launched without the rule has none of these tools. Its MCP server's token is in a file only this user reads, gone once it was read, never in an argv, and the server answers the one process it was started for. Codex has no such rules: a Codex session with a shell can read any file of yours, that one too.
 

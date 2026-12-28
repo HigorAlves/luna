@@ -45,6 +45,26 @@ struct InboxMachineTests {
         #expect(InboxMachine(reads: { .init(tickets: true) }).items == nil, "off, it has no say")
     }
 
+    /// What an agent in a terminal proposes is drawn by the session tools: with them off, it is as if never built.
+    @Test func aProposalOfATerminalShowsOnlyWithTheSessionTools() {
+        #expect(inbox([Self.proposal], reads: .init(changes: true)).0.items?.map(\.key) == ["changes:c1"])
+        #expect(inbox([Self.proposal], reads: .init(tickets: true, github: true)).0.items?.isEmpty == true)
+    }
+    private static let proposal = InboxJSON.item("changes:c1", kind: "changes", split: "review", task: nil, title: "Split the checkout story", why: "6 changes to look at", gate: nil, actions: [])
+
+    /// Read in the Inbox itself, whose side panel has the card: no other page shows one of a terminal.
+    @Test func aProposalOfATerminalOpensOnItsCard() {
+        let item = InboxJSON.read(Self.proposal), nav = BoardNavigator()
+        #expect(InboxMachine.place(item) == .proposal("changes:c1"))
+        InboxMachine.open(item, inbox: inbox([Self.proposal]).0, nav: nav)
+        #expect(nav.takeInboxView() == .needsYou && nav.takeInboxPick() == "changes:c1" && nav.takeInboxPick() == nil)
+        nav.showInbox(view: .needsYou)
+        #expect(nav.takeInboxPick() == nil)
+        let e = queue([Self.proposal])[0]
+        #expect(e.kind == .proposal && InboxQueue.label(e) == "PROPOSAL" && InboxQueue.title(e) == "Split the checkout story" && InboxQueue.machineNotes(e.machine!) == ["6 changes to look at"])
+        #expect(InboxQueue.buttons(e).first?.title == "Read the card" && InboxQueue.primary(e) == .openMachine && NeedsYou(entries: [e]).proposals == 1, "no key of the notch applies it")
+    }
+
     @Test func eachKindOpensWhereItIsActedOn() {
         func place(_ v: WireValue) -> InboxMachine.Place { InboxMachine.place(InboxJSON.read(v)) }
         #expect(place(InboxJSON.item(InboxJSON.taskKey)) == .ticket(TicketJSON.id) && place(InboxJSON.item("budget:x", kind: "budget", split: "machine")) == .ticket(TicketJSON.id))

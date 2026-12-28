@@ -81,6 +81,44 @@ struct SessionToolsSnapshot {
         try draw(ProposalCard(card: relayed.book.cards[0], relayedFrom: "Mod side", desk: relayed), "proposal-relayed")
     }
 
+    // MARK: Sets of changes (docs/design/plan/session-changes.html)
+
+    private func changes(_ name: String, _ sets: String..., refusal: String? = nil, width: CGFloat = 620) throws {
+        let source = FakeChanges(), session = session
+        source.sets = sets.map(ChangeJSON.read)
+        let desk = ChangeDesk(isOn: { true }, session: { $0 == session.id ? session : nil }, turn: { _ in nil }, tell: { _, _ in }, say: { _ in })
+        desk.take(source)
+        try draw(VStack(spacing: 12) { ForEach(source.sets) { ChangeCard(set: $0, desk: desk, startsRead: true) } }, "changes-\(name)", width: width)
+    }
+    private func split(_ states: [String], _ messages: [String?] = []) -> [String] {
+        func at(_ i: Int) -> (String, String?) { (states[i], messages.indices.contains(i) ? messages[i] : nil) }
+        func made(_ i: Int) -> String { states[i] == "applied" ? #"{"key":"PLAT-10\#(i + 1)","url":"https://acme.atlassian.net/browse/PLAT-10\#(i + 1)","ticket":"n\#(i)"}"# : "null" }
+        return [
+            ChangeJSON.create("card", "Pay by card", state: at(0).0, made: made(0)), ChangeJSON.create("wallet", "Pay by wallet", state: at(1).0, after: ["card"], made: made(1)),
+            ChangeJSON.create("refund", "Refund a payment", state: at(2).0, after: ["card"], made: made(2)),
+            ChangeJSON.comment("say", state: at(3).0, message: at(3).1, text: "This story holds three things that can ship on their own, so we split it.", new: true),
+            ChangeJSON.move("close", state: at(4).0, message: at(4).1), ChangeJSON.archive("archive", state: at(5).0),
+        ]
+    }
+
+    @Test func changeCards() throws {
+        let id = session.id
+        try changes("split", ChangeJSON.set(session: id, rows: split(Array(repeating: "open", count: 6))))
+        try changes("applying", ChangeJSON.set(session: id, state: "applying", rows: split(["applied", "sending", "open", "open", "open", "open"])))
+        try changes("partly", ChangeJSON.set(session: id, state: "partial", rows: split(["applied", "applied", "skipped", "applied", "failed", "held"], [nil, nil, nil, nil, "Jira wants a Resolution for Closed"])))
+        try changes("done", ChangeJSON.set(session: id, state: "applied", rows: split(Array(repeating: "applied", count: 6))))
+        let edit = #""on":\#(ChangeJSON.both),"fields":[{"field":"title","before":"Export audit log","after":"Export the audit log as CSV"},{"field":"description","before":"Export it.","after":"An admin exports the audit log of one workspace.\n\nThe file has a line for each event: time, person, action, target."},{"field":"criteria","before":[],"after":["The file opens in Numbers and in Excel","100,000 events take less than a minute"]},{"field":"priority","before":null,"after":"High"}],"loses":["table"],"media":2"#
+        try changes("edit", ChangeJSON.set(session: id, title: "Say what the export holds", replaces: "c0", rows: [ChangeJSON.row("e", "edit", edit)]))
+        try changes("stale", ChangeJSON.set(session: id, title: "Say what the export holds", rows: [ChangeJSON.row("e", "edit", edit, message: "The title changed in Jira after this was written")]))
+        let on = #""on":{"ticket":{"id":"t2","label":"LUNA-15","title":"Search the catalog","column":"Triage"},"issue":null}"#
+        try changes("triage", ChangeJSON.set(session: id, title: "Answer triage, approve the export", rows: [
+            ChangeJSON.row("a", "answer", #"\#(on),"answers":[{"question":"Which index does search read?","answer":"The product index. The order index comes later."}]"#),
+            ChangeJSON.row("p", "approve_plan", #"\#(on),"plan":{"brief":"Writes the CSV in a job, and mails a link when it is ready.","steps":4,"risk":"low"}"#),
+        ]), ChangeJSON.set("c2", session: id, title: "Something newer", rows: [#"{"id":"x","state":"open","kind":"later"}"#]))
+        // In the Inbox's side panel.
+        try changes("terminal", ChangeJSON.set(title: "Close the retry ticket", rows: [ChangeJSON.comment(text: "The new payment gateway retries failed calls by itself."), ChangeJSON.move(), ChangeJSON.archive(reason: "not_needed")]), width: 368)
+    }
+
     @Test func chip() throws { try draw(BindChip(name: "LUNA-14") {}, "bind-chip", width: 200) }
 
     @Test func inbox() throws {

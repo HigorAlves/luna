@@ -5,6 +5,7 @@ The Luna machine (Labs): the connection, its GitHub reads, and the Harness windo
 ## Files
 
 ### Live/
+- `MachineChangesDomain.swift` — what sessions propose for tickets: the sets that wait, Apply and Dismiss, and each session's limited token (made, renewed, revoked)
 - `MachineConnection.swift` — the one connection to the Luna machine while a domain is on: /events, resumed by seq, then each domain's reads once it is ready, backoff, watchdog, sleep heard
 - `MachineCredentials.swift` — one desk a kind, its words
 - `MachineDomain.swift` — what a domain is

@@ -69,7 +69,7 @@ public struct RunEnded: Equatable, Sendable {
 /// replayed, and it says no more than what it names.
 public struct MachineChange: Equatable, Sendable {
     public enum Area: String, LenientEnum, CaseIterable {
-        case inbox, notices, floor, jira, backlog, tickets, compliance, economy, repos, settings, credentials, budgets, job, project, unknown
+        case inbox, notices, floor, jira, backlog, tickets, compliance, economy, repos, settings, credentials, budgets, job, project, changes, unknown
     }
 
     public let area: Area
@@ -80,7 +80,7 @@ public struct MachineChange: Equatable, Sendable {
     /// `settings`: which area, and its `rev`.
     public var settingsArea: String?
     public var rev: Int?
-    /// `credentials`, `budgets`, `job`, `project`: which one; a budget's scope, a job's state.
+    /// `credentials`, `budgets`, `job`, `project`, `changes`: which one; a budget's scope, a job's state.
     public var id: String?
     public var scope: String?
     public var state: String?

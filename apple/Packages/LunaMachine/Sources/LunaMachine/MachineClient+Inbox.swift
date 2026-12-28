@@ -84,7 +84,7 @@ public struct MachineInbox: Decodable, Equatable, Sendable {
     /// What a person does about an item, in the order a client shows it.
     public enum Split: String, LenientEnum, CaseIterable { case approve, review, failed, stale, pr, machine, unknown }
     public enum Kind: String, LenientEnum, CaseIterable {
-        case ticket, pr, ticketDraft = "ticket_draft", complianceDraft = "compliance_draft", base, budget, jira, mcp, unknown
+        case ticket, pr, ticketDraft = "ticket_draft", complianceDraft = "compliance_draft", base, budget, jira, mcp, changes, unknown
     }
 
     public struct Gate: Decodable, Equatable, Sendable {

@@ -247,12 +247,15 @@ final class BoardNavigator {
 
     /// The Inbox asked for on a view, taken once by the window (`takeInboxView`).
     private(set) var inboxView: InboxView? = nil
+    /// The machine's item it was asked for on, by key, taken once too (`takeInboxPick`).
+    private var inboxPick: String? = nil
 
     /// The Inbox mode on a view, in front of a task's page, a ritual or Sessions: from the notch's Up next and digest strip, the sidebar's old view or Harness mode.
-    func showInbox(view: InboxView = .needsYou) {
+    func showInbox(view: InboxView = .needsYou, pick: String? = nil) {
         pageTask = nil
         ritual = nil
         inboxView = view
+        inboxPick = pick
         gitPending = false
         jiraPending = false
         machinePending = false
@@ -265,6 +268,12 @@ final class BoardNavigator {
     func takeInboxView() -> InboxView? {
         defer { inboxView = nil }
         return inboxView
+    }
+
+    /// The item to pick there, once.
+    func takeInboxPick() -> String? {
+        defer { inboxPick = nil }
+        return inboxPick
     }
 
     /// A ticket's full page on the board, with no card picked. The board is asked for as `show(task:)` asks for it.

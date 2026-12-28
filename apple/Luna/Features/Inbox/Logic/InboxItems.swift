@@ -145,6 +145,7 @@ enum InboxKind: String, CaseIterable, Sendable {
         case .mcp: .mcp
         case .budget: .budget
         case .jira: .jira
+        case .changes: .proposal
         case .unknown: .other
         }
     }

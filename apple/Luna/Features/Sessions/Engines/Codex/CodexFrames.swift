@@ -45,9 +45,10 @@ enum CodexFrames {
 
     /// `provider` names Codex · API's model provider (`HarnessCredentials`);
     /// nil leaves the user's own.
+    /// `harness`: the Harness's own server for the session, beside Luna's.
     /// `mcpOff`: your MCP servers switched off for Luna's sessions (`MCPServers.codexOff`), `enabled = false` for this thread.
-    static func threadStart(cwd: URL, model: String?, mode: String, effort: String?, mcpConfig: Tools?, provider: String? = nil,
-                            mcpOff: [String: Bool] = [:]) -> [String: Any] {
+    static func threadStart(cwd: URL, model: String?, mode: String, effort: String?, mcpConfig: Tools?, harness: HarnessTools? = nil,
+                            provider: String? = nil, mcpOff: [String: Bool] = [:]) -> [String: Any] {
         let policy = policy(mode, cwd: cwd)
         var p: [String: Any] = ["cwd": cwd.path, "approvalPolicy": policy.approvalPolicy,
                                 "approvalsReviewer": policy.reviewer, "sandbox": policy.sandbox]
@@ -55,19 +56,22 @@ enum CodexFrames {
         if let provider { p["modelProvider"] = provider }
         var config: [String: Any] = [:]
         if let effort, effort != "default" { config["model_reasoning_effort"] = effort }
-        if let mcpConfig {
-            config["mcp_servers.luna"] = ["url": mcpConfig.url, "http_headers": ["Authorization": "Bearer \(mcpConfig.token)"],
-                                          "enabled": true, "required": false, "startup_timeout_sec": 15, "tool_timeout_sec": 360]
-        }
+        if let mcpConfig { config["mcp_servers.luna"] = server(mcpConfig.url, mcpConfig.token) }
+        if let harness { config["mcp_servers.\(HarnessTools.server)"] = server(harness.url, harness.token) }
         for (key, value) in mcpOff { config[key] = value }
         if !config.isEmpty { p["config"] = config }
         return p
     }
 
+    /// A proposal's call waits minutes for the user: longer than Codex's own one.
+    private static func server(_ url: String, _ token: String) -> [String: Any] {
+        ["url": url, "http_headers": ["Authorization": "Bearer \(token)"], "enabled": true, "required": false, "startup_timeout_sec": 15, "tool_timeout_sec": 360]
+    }
+
     /// The same as a start, on the saved thread; its past turns are not sent back.
-    static func threadResume(threadId: String, cwd: URL, model: String?, mode: String, effort: String?, mcpConfig: Tools?,
+    static func threadResume(threadId: String, cwd: URL, model: String?, mode: String, effort: String?, mcpConfig: Tools?, harness: HarnessTools? = nil,
                              provider: String? = nil, mcpOff: [String: Bool] = [:]) -> [String: Any] {
-        var p = threadStart(cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: mcpConfig, provider: provider, mcpOff: mcpOff)
+        var p = threadStart(cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: mcpConfig, harness: harness, provider: provider, mcpOff: mcpOff)
         p["threadId"] = threadId
         p["excludeTurns"] = true
         return p

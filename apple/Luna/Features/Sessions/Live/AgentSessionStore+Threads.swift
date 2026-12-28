@@ -64,4 +64,9 @@ extension AgentSessionStore {
             }
         }
     }
+
+    /// The machine's MCP server, asked for at each spawn: its token may have been renewed since the last one.
+    func harnessLookup(_ id: UUID) -> @Sendable () async -> HarnessTools? {
+        { [changes] in await changes.tools(for: id) }
+    }
 }

@@ -37,6 +37,7 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
     /// The session's secrets: the lookup, and what it said for this turn's spawn.
     private var secretsLookup: (@Sendable () async -> [String: String])?
     private var sessionSecrets: [String: String] = [:]
+    private var harnessLookup: (@Sendable () async -> HarnessTools?)?
 
     /// Puts a request in front of the user: `HookServer`'s queue, the notch's
     /// card and the window's, as Claude's requests are.
@@ -54,6 +55,10 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
 
     func setSecrets(_ lookup: @escaping @Sendable () async -> [String: String]) {
         lock.withLock { secretsLookup = lookup }
+    }
+
+    func setHarness(_ lookup: @escaping @Sendable () async -> HarnessTools?) {
+        lock.withLock { harnessLookup = lookup }
     }
 
     /// `executable` stands in for `codex app-server` itself (tests give a script).
@@ -125,7 +130,8 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
         }
         let session: @Sendable () -> String? = { [weak self] in self?.lock.withLock { self?.threadId } ?? nil }
         let role = lock.withLock { LunaMCPHost.Role(environment: extraEnvironment) }
-        let host = LunaMCPHost(hasTicket: ticket != nil, role: role, bound: true,
+        let harness = await lock.withLock({ harnessLookup })?()
+        let host = LunaMCPHost(hasTicket: ticket != nil, role: role, bound: true, harness: harness,
                                call: ClaudeCodeTransport.lunaTools(ticket: ticket, session: session, cwd: cwd.path))
         try await host.start()
         let tools: CodexFrames.Tools = (host.url, host.token)
@@ -138,12 +144,12 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
         let given = await lookup?() ?? [:]
         lock.withLock { sessionSecrets = given }
         let built: (LineProcess, CodexRun.Plan)
-        do { built = try plan(text, tools: tools, secret: credential, images: images) } catch { host.stop(); throw error }
+        do { built = try plan(text, tools: tools, harness: harness, secret: credential, images: images) } catch { host.stop(); throw error }
         let (process, plan) = built
         try launch(process, plan, host: host)
     }
 
-    private func plan(_ text: String, tools: CodexFrames.Tools, secret: String?, images: [URL] = []) throws -> (LineProcess, CodexRun.Plan) {
+    private func plan(_ text: String, tools: CodexFrames.Tools, harness: HarnessTools?, secret: String?, images: [URL] = []) throws -> (LineProcess, CodexRun.Plan) {
         try lock.withLock { () throws -> (LineProcess, CodexRun.Plan) in
             guard let located else { throw NotFound() }
             if let problem = CodexFrames.effortProblem(effort, model: models.first { $0.id == (model ?? "") }) {
@@ -160,8 +166,8 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
             }
             let (cwd, model, mode, effort) = (self.cwd, self.model, sandbox, self.effort)
             let provider = billing == .apiKey(.codex) ? HarnessCredentials.codexProvider : nil
-            let thread = threadId.map { CodexFrames.threadResume(threadId: $0, cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: tools, provider: provider, mcpOff: MCPServers.codexOff(MCPServersOff.read(.codex))) }
-                ?? CodexFrames.threadStart(cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: tools, provider: provider, mcpOff: MCPServers.codexOff(MCPServersOff.read(.codex)))
+            let thread = threadId.map { CodexFrames.threadResume(threadId: $0, cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: tools, harness: harness, provider: provider, mcpOff: MCPServers.codexOff(MCPServersOff.read(.codex))) }
+                ?? CodexFrames.threadStart(cwd: cwd, model: model, mode: mode, effort: effort, mcpConfig: tools, harness: harness, provider: provider, mcpOff: MCPServers.codexOff(MCPServersOff.read(.codex)))
             var plan = CodexRun.Plan(resume: threadId, thread: thread, turn: { thread in
                 // A skill the user installed under that name wins over Codex's own command.
                 (skill == nil ? CodexFrames.command(text, threadId: thread) : nil)
@@ -169,6 +175,7 @@ final class CodexAppServerTransport: AgentTransport, @unchecked Sendable {
                                                             images: images))
             }, catalog: launches == 0)
             plan.name = name
+            plan.hasHarness = harness != nil
             launches += 1
             let command = Self.command(direct: located.direct, path: located.path, extra: sessionSecrets.merging(extraEnvironment) { $1 }, billing: billing, secret: secret)
             let process = LineProcess(executable: located.url, arguments: command.arguments, cwd: cwd, environment: command.environment)
