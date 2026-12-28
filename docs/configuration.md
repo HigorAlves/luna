@@ -247,6 +247,7 @@ jira:                                     # how this repo's tasks talk to Jira (
     escalated:     Blocked                # optional; states left out are never touched
   comments: milestones                    # none | milestones (picked up, PR opened, closed) | gates (every "needs you" too)
   branch: "{type}/{key}"                  # a linked task's branch; {type} is the issue type lowercased: bug/PLAT-123, story/PLAT-124
+                                          # a part of a split adds its number, and with this default starts with the kind of the work: feat/PLAT-123-part-1
   fields:                                 # optional: Jira fields set with the transition into a state
     awaiting_ship:
       customfield_10045: "{pr_url}"       # also {task_id}, {branch}, {board_url}

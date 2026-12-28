@@ -5007,6 +5007,9 @@
               "of"
             ]
           },
+          "splitBranch": {
+            "type": "string"
+          },
           "dependsOn": {
             "type": "array",
             "items": {

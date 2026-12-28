@@ -5,6 +5,7 @@
 import type { TaskRow } from "@domain/tasks/task.ts";
 import { type Finding, type StageInput, type TriageRecord, type VerifyDesignReport, severityOf } from "@hardness/contracts";
 
+import { commitTypeOf } from "@domain/shared/commit-type.ts";
 import { isDocsOnly } from "@domain/shared/docs-only.ts";
 import { safe } from "@domain/shared/sanitize/safe.ts";
 import { jiraOf } from "@domain/jira/jira-link.ts";
@@ -45,7 +46,7 @@ export interface PrExtra {
   /** The merged PR of this card that these commits follow: they were made after it merged, so it does not hold them. */
   followsUp?: number;
   /** One part of a ticket split across repositories: its position, the ticket's key and the other parts' open PRs. */
-  parts?: { n: number; of: number; ticket: string | null; others: Array<{ repo: string; pr: string }> };
+  parts?: { n: number; of: number; ticket: string | null; others: Array<{ /** Null for a part in the same repository. */ repo: string | null; pr: string }> };
   /** The repository's PR template (from its default branch), when it has one: its headings are what the body fills. */
   template?: string | null;
   /** The last browser run's design block (parity and accessibility) with the sign-off's waivers applied; `kept` is how many findings stayed open when a person approved; `published` whether the pairs are in the Evidence section. */
@@ -98,7 +99,6 @@ function designLines({ report, kept, published }: NonNullable<PrExtra["design"]>
 }
 
 const CONVENTIONAL = /^[a-z]+(\([^)]+\))?!?:\s/;
-const KIND_TYPE: Record<string, string> = { bug: "fix", fix: "fix", feature: "feat", feat: "feat", chore: "chore", task: "chore", refactor: "refactor", docs: "docs" };
 
 /** The first sentence or two of a text, as one line: the why a reviewer needs, not the brief. */
 function firstSentences(text: string, max = 2): string {
@@ -125,7 +125,7 @@ function partsOf({ task, plan, repoSlug, extra }: PrBodyInput): Parts {
   const touched = steps.flatMap((s) => s.touchpoints ?? []);
   // A conventional-commit title: the card's own when it already is one, else its kind's type (`docs` for a docs-only plan).
   const raw = task.title.trim();
-  const type = isDocsOnly(touched) ? "docs" : KIND_TYPE[(extra?.record?.kind ?? "").toLowerCase()] ?? "feat";
+  const type = isDocsOnly(touched) ? "docs" : commitTypeOf(extra?.record?.kind);
   const subject = CONVENTIONAL.test(raw) ? raw : `${type}: ${raw.charAt(0).toLowerCase()}${raw.slice(1)}`;
   const prefix = jira ? `${jira.key}: ` : "";
   const title = prefix + subject.slice(0, Math.max(1, TITLE_MAX - prefix.length)).trimEnd();
@@ -146,7 +146,7 @@ function partsOf({ task, plan, repoSlug, extra }: PrBodyInput): Parts {
   if (part && Number.isInteger(part.n) && Number.isInteger(part.of)) {
     // A PR address GitHub gave the machine is the machine's own: it stays a link. Anything else is flattened as foreign text.
     const prLink = (pr: string) => (/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr) ? pr : flat(pr, 300));
-    const others = part.others.slice(0, 10).map((o) => `${flat(o.repo, 120)} ${prLink(o.pr)}`);
+    const others = part.others.slice(0, 10).map((o) => `${o.repo ? `${flat(o.repo, 120)} ` : ""}${prLink(o.pr)}`);
     notes.push(`Part ${part.n} of ${part.of}${part.ticket ? ` of ${flat(part.ticket, 40)}` : ""}. ${others.length ? `The other parts: ${others.join(", ")}.` : "The other parts have no PR yet."}`);
   }
   const parent = extra?.stack?.number;

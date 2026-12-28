@@ -76,7 +76,7 @@ struct BoardMachineFacts: Codable, Equatable, Sendable {
     var moves: [Move] = []
     var actions: [Action] = []
     var clocks: [Clock] = []
-    /// Why it was archived: "cancelled" is a draft that was moved to Done.
+    /// Why it was archived: "cancelled" is a draft that was moved to Done, "split" a ticket that became smaller ones.
     var archiveReason: String? = nil
     /// A change of yours is on its way.
     var isPending = false
@@ -146,6 +146,8 @@ struct BoardMachineFacts: Codable, Equatable, Sendable {
 
     func action(_ id: String) -> Action? { actions.first { $0.id == id } }
     var isEnded: Bool { ["closed", "archived"].contains(state) }
+    /// What an ended card says where the others have a check mark.
+    var endedWord: String? { archiveReason == "cancelled" ? "Cancelled" : archiveReason == "split" ? "Split" : nil }
     /// The plan waits on your approval: "Ready for approval" on the card.
     var atPlanGate: Bool { state == "awaiting_approval" }
     var isStopped: Bool { ["escalated", "failed", "aborted", "paused_rate_limit"].contains(state) }

@@ -518,7 +518,8 @@ function entriesOf(input: TimelineInput, events: readonly EventRow[]): Array<Tim
       case "ship.ready":
         add(event, { actor: SYSTEM, kind: "other", text: "The pull request is ready to merge" });
         break;
-      // The machine's own records: the notes and the runs above already say what they mean to a person.
+      // The machine's own records: the notes and the runs above already say what they mean to a person, and the archive of a split card says the split.
+      case "card.split":
       case "decision.truth":
       case "ship.event":
       case "stage.activity":
@@ -595,6 +596,10 @@ function transitionEntry(input: TimelineInput, event: EventRow): Made {
     case "needs_context":
       return opened("question_asked", "Needs more context before it can start");
     case "archive":
+      if (p.archiveReason === "split") {
+        const made = input.events.findLast((e) => e.kind === "card.split")?.payload.children;
+        return opened("archived", typeof made === "number" ? `Split into ${plural(made, "ticket", "tickets")}` : "Split into smaller tickets");
+      }
       return p.archiveReason === "rejected" ? opened("cancelled", "Rejected the plan", reason) : opened("archived", `Archived${str(p.archiveReason) ? `: ${line(p.archiveReason, 60)!.replace(/_/g, " ")}` : ""}`, reason);
     case "abort":
       return opened("cancelled", "Cancelled the run");

@@ -406,15 +406,17 @@ describe("JiraSync: a reply and the questions go to the card's own issue", () =>
   });
 });
 
-describe("JiraSync for a ticket split across repositories", () => {
-  async function umbrella() {
+describe("JiraSync for a split ticket", () => {
+  /** `linked`: the parts carry the origin's issue, as a split makes them now; a part from before that has none. */
+  async function umbrella({ backend: other = "/r/backend", linked = false, policy }: { backend?: string; linked?: boolean; policy?: JiraPolicy } = {}) {
     const { PgTaskStore } = await import("@hardness/testing/adapters/persistence");
     const { cardOf } = await import("@hardness/domain/shared");
     const store = new PgTaskStore(db);
-    const w = wire();
+    const w = wire(policy);
     const origin = await w.pipeline.createTask({ title: "PLAT-123 Orders export", repoPath: "/r/app", criteria: ["api", "screen"] });
-    const backend = await w.pipeline.createTask({ title: "API", criteria: ["api"], repoPath: "/r/backend", noJiraDetection: true, stack: { splitFrom: origin.id, splitPart: { n: 1, of: 2 } } } as never);
-    const app = await w.pipeline.createTask({ title: "Screen", criteria: ["screen"], repoPath: "/r/app", noJiraDetection: true, stack: { splitFrom: origin.id, splitPart: { n: 2, of: 2 } } } as never);
+    const jira = linked ? origin.jira : null;
+    const backend = await w.pipeline.createTask({ title: "API", criteria: ["api"], repoPath: other, jira, noJiraDetection: true, stack: { splitFrom: origin.id, splitPart: { n: 1, of: 2 } } } as never);
+    const app = await w.pipeline.createTask({ title: "Screen", criteria: ["screen"], repoPath: "/r/app", jira, noJiraDetection: true, stack: { splitFrom: origin.id, splitPart: { n: 2, of: 2 } } } as never);
     await store.updateTask(origin.id, { card: { ...cardOf(origin), splitInto: [backend.id, app.id] } } as never);
     let n = 0;
     const event = (taskId: string, kind: string, payload: Record<string, unknown>) => ({ id: String(++n), taskId, stageRunId: null, kind, payload, at: new Date() });
@@ -449,6 +451,74 @@ describe("JiraSync for a ticket split across repositories", () => {
     await t.sync.handle({ ...finished, id: "99" });
     await t.sync.idle();
     expect(t.jira.comments["PLAT-123"]).toEqual(["PR opened in /r/backend: https://github.com/acme/backend/pull/4"]);
+  });
+
+  it("moves the issue as one for a split inside one repository too, and names the part instead of the repository", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true });
+    await t.move(t.backend.id, "draft", "implementing");
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("In Progress");
+    await t.sync.handle(t.event(t.backend.id, "stage.finished", { detail: { prUrl: "https://github.com/acme/app/pull/4" } }));
+    expect(t.jira.comments["PLAT-123"]).toEqual(["PR opened for part 1 of 2: https://github.com/acme/app/pull/4"]);
+    for (const part of [t.backend, t.app]) await t.store.recordEvent({ taskId: part.id, kind: "stage.pr.opened", payload: { url: "https://github.com/acme/app/pull/4", number: 4 }, stageRunId: null });
+    await t.move(t.app.id, "draft", "awaiting_ship");
+    await t.move(t.backend.id, "implementing", "closed");
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("In Review");
+    await t.move(t.app.id, "awaiting_ship", "closed");
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("Done");
+  });
+
+  it("does not move the issue by the split itself: the origin's end is not the work's", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true, policy: jiraPolicy({ comments: "none", on: { archived: "In Progress" } }) });
+    await t.store.updateTask(t.origin.id, { state: "archived" } as never);
+    await t.sync.handle(t.event(t.origin.id, "transition", { from: "awaiting_approval", to: "archived", event: "archive", archiveReason: "split" }));
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("To Do");
+  });
+
+  it("writes the status it moved the issue to on every part's link, so the watch does not take it for a person's move", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true });
+    await t.move(t.backend.id, "draft", "implementing");
+    for (const part of [t.backend, t.app]) expect((await t.pipeline.get(part.id)).jira).toMatchObject({ status: "In Progress", syncedAt: "2026-10-28T12:00:00.000Z", blocked: null });
+  });
+
+  it("marks a refused move on the first part still open, hands the mark on when that part ends, and tries it again from there", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true, policy: jiraPolicy({ comments: "none", on: { implementing: "Done" } }) });
+    const blocked = async (id: string) => (await t.pipeline.get(id)).jira?.blocked ?? null;
+    await t.move(t.app.id, "draft", "implementing");
+    expect(await blocked(t.backend.id)).toMatchObject({ wanted: "Done", current: "To Do" });
+    expect(await blocked(t.app.id)).toBeNull();
+    await t.move(t.backend.id, "implementing", "closed");
+    expect(await blocked(t.backend.id)).toBeNull();
+    expect(await blocked(t.app.id)).toMatchObject({ wanted: "Done", current: "To Do" });
+    // Still no way there: nothing new is said.
+    await t.sync.retry(await t.pipeline.get(t.app.id));
+    expect((await kinds(t.pipeline, t.origin.id)).map((e) => e[0])).toEqual(["jira.blocked"]);
+    // Someone moved the issue along in Jira: the retry finds the route.
+    t.jira.issues.get("PLAT-123")!.status = "In Review";
+    await t.sync.retry(await t.pipeline.get(t.app.id));
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("Done");
+    expect((await t.pipeline.get(t.app.id)).jira).toMatchObject({ status: "Done", blocked: null });
+  });
+
+  it("drops the mark once the parts stand where no status is declared", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true, policy: jiraPolicy({ comments: "none", on: { escalated: "Done" } }) });
+    await t.move(t.backend.id, "implementing", "escalated");
+    expect((await t.pipeline.get(t.backend.id)).jira?.blocked).toMatchObject({ wanted: "Done" });
+    await t.move(t.backend.id, "escalated", "implementing");
+    expect((await t.pipeline.get(t.backend.id)).jira?.blocked).toBeNull();
+  });
+
+  it("follows the parts of a part that was split again: done only when the last of them merged", async () => {
+    const t = await umbrella({ backend: "/r/app", linked: true });
+    const { cardOf } = await import("@hardness/domain/shared");
+    const deep = await t.pipeline.createTask({ title: "Deep", repoPath: "/r/app", jira: t.origin.jira, stack: { splitFrom: t.backend.id, splitPart: { n: 1, of: 1 } } } as never);
+    await t.store.updateTask(t.backend.id, { state: "archived", archiveReason: "split", card: { ...cardOf(await t.pipeline.get(t.backend.id)), splitInto: [deep.id] } } as never);
+    await t.move(t.app.id, "draft", "implementing");
+    await t.move(deep.id, "awaiting_ship", "closed");
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("In Progress");
+    await t.store.recordEvent({ taskId: t.app.id, kind: "stage.pr.opened", payload: { url: "https://github.com/acme/app/pull/9", number: 9 }, stageRunId: null });
+    await t.move(t.app.id, "implementing", "awaiting_ship");
+    await t.move(t.app.id, "awaiting_ship", "closed");
+    expect(t.jira.issues.get("PLAT-123")!.status).toBe("Done");
   });
 });
 

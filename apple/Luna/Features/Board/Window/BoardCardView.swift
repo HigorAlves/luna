@@ -274,8 +274,8 @@ struct BoardCardView: View {
     }
 
     @ViewBuilder private var doneMark: some View {
-        if task.machine?.archiveReason == "cancelled" {
-            Text("Cancelled").font(.system(size: 11)).foregroundStyle(.secondary)
+        if let word = task.machine?.endedWord {
+            Text(word).font(.system(size: 11)).foregroundStyle(.secondary)
         } else {
             Image(systemName: "checkmark.circle").font(.system(size: 12)).foregroundStyle(.secondary)
         }

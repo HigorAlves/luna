@@ -170,11 +170,12 @@ export function prExtraOf(context: StageContext, commits: { base: string | null;
   };
 }
 
-/** A part of a ticket across repositories that just opened its PR says so on the other parts' open PRs, so each PR's reviewers see the whole change. */
+/** A part of a ticket across repositories that just opened its PR says so on the open PRs of the parts in the others, so each PR's reviewers see the whole change. In its own repository the PR's body already links them. */
 async function noteOtherParts(github: Pick<GitHub, "commentOnIssue">, context: StageContext, slug: string, url: string): Promise<void> {
   const parts = context.prFacts?.parts;
   if (!parts) return;
   for (const other of parts.others) {
+    if (other.repo === null) continue;
     const pr = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(other.pr);
     if (!pr) continue;
     await github.commentOnIssue(pr[1]!, Number(pr[2]), `Part ${parts.n} of ${parts.of}${parts.ticket ? ` of ${parts.ticket}` : ""} opened its PR in ${slug}: ${url}`).catch(() => {});

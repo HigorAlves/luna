@@ -26,6 +26,8 @@ describe("candidateRepos", () => {
 
   it("is empty for a card with no Jira issue, or a project with one repository", async () => {
     expect(await candidateRepos(deps)({ jira: null })).toEqual([]);
+    // A part of a split already has its repository: it is never cut across the ticket's repositories again.
+    expect(await candidateRepos(deps)({ jira: link("ORCH-12"), card: { splitFrom: "origin" } })).toEqual([]);
     expect(await candidateRepos(deps)({ jira: link("SOLO-1") })).toEqual([]);
   });
 });

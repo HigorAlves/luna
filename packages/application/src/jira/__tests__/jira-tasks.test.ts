@@ -76,6 +76,14 @@ describe("JiraTasks over several sites", () => {
     await expect(tasks.link("a", "PLAT-1", ACME)).resolves.toMatchObject({ id: "a" });
   });
 
+  it("reads a part's own issue again though another open part of the same split carries it", async () => {
+    const { tasks, add } = wire({ [ACME]: both[ACME]! });
+    add({ id: "a" });
+    const { jira } = await tasks.link("a", "PLAT-1");
+    add({ id: "b", jira });
+    await expect(tasks.link("a", "PLAT-1")).resolves.toMatchObject({ id: "a", jira: { key: "PLAT-1" } });
+  });
+
   it("creates an issue on the site and in the project the repository is mapped to, over luna.yaml's", async () => {
     const { tasks, add, fakes } = wire(both, { "github.com/acme/app": { site: BETA, project: "OPS" } });
     add({ id: "a", repoPath: "/r/app", title: "Login" });

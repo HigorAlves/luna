@@ -139,8 +139,10 @@ export class JiraTasks implements JiraTasksPort {
     return this.locks.run(issueId(on.site, key), async () => {
       const current = jiraOf(before);
       // A ticket already on its branch keeps the issue the branch was named from; the same issue again only refreshes.
-      if (before.worktreePath && before.branch && current && (current.key !== key || (siteOfLink(current) ?? on.site) !== on.site)) throw new HasWorktreeError(taskId, before.branch, current.key);
-      const holder = await this.options.pipeline.findByJiraKey(key, on.site);
+      const already = current !== null && current.key === key && (siteOfLink(current) ?? on.site) === on.site;
+      if (before.worktreePath && before.branch && current && !already) throw new HasWorktreeError(taskId, before.branch, current.key);
+      // The parts of a split all carry one issue: reading it again on one of them links nothing new.
+      const holder = already ? null : await this.options.pipeline.findByJiraKey(key, on.site);
       if (holder && holder.id !== taskId && !isTerminal(holder.state)) throw new AlreadyLinkedElsewhereError(key, holder.id);
       let issue: JiraIssue;
       try {

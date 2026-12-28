@@ -112,6 +112,8 @@ export interface CardFields {
   /** The cards a split made from this one, and which part of how many this card is. */
   splitInto?: string[];
   splitPart?: { n: number; of: number };
+  /** The branch the parts of a split with a Jira ticket are named from (`feat/DISC-290`, so `feat/DISC-290-part-1`): the machine builds it from the ticket's key, never from a word a model wrote. */
+  splitBranch?: string;
   /** The cards this one waits for (ids), and whether it starts by itself once they are there. */
   dependsOn?: string[];
   startWhenReady?: boolean;

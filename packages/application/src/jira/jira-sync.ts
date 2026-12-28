@@ -13,7 +13,7 @@
 // off, the loop is stopped or its site's credential changes: it sends nothing more, and marks
 // nothing. What it has sent by then is recorded, so nothing sends it twice. Nothing here ever throws into the
 // pipeline; a failure is a warning and, where it fits, a blocked mark.
-import { type JiraLink, type TaskState } from "@hardness/contracts";
+import { type JiraLink, type TaskState, isTerminal } from "@hardness/contracts";
 
 import { safe } from "@hardness/domain/shared";
 import { type ScreenFields, screenFields } from "@hardness/domain/jira";
@@ -62,7 +62,7 @@ const ASKS: Partial<Record<TaskState, string>> = {
   reviewing_memory: "review the memory proposal",
 };
 
-/** The task state whose declared Jira status stands for where a ticket split across repositories is, as a whole. */
+/** The task state whose declared Jira status stands for where a split ticket is, as a whole. */
 const UMBRELLA_STATE: Record<UmbrellaState, TaskState> = { in_progress: "implementing", in_review: "awaiting_ship", done: "closed", blocked: "escalated" };
 
 const same = (a: string | null | undefined, b: string) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
@@ -118,6 +118,8 @@ export class JiraSync {
       const fresh = await this.options.pipeline.get(task.id);
       const link = jiraOf(fresh);
       if (!link?.blocked) return;
+      const umbrella = await this.umbrellaOf(fresh);
+      if (umbrella) return this.enqueue(umbrella.origin.id, () => this.reactAsPart(null, fresh, umbrella, loop));
       const site = this.options.sites.forLink(link);
       const policy = (await this.options.pipeline.policyFor(fresh.repoPath)).jira;
       if (!policy || !site) return;
@@ -159,7 +161,7 @@ export class JiraSync {
     if (event.kind !== "transition" && event.kind !== "stage.finished" && event.kind !== "sla.reminder" && event.kind !== "task.reply" && event.kind !== "task.questions" && event.kind !== "card.rerouted" && !isShippedKind(event.kind)) return;
     loop.check();
     const task = await this.options.pipeline.get(event.taskId);
-    // A part of a ticket split across repositories has no issue of its own: it speaks on its origin's, in the origin's chain, so two parts never race on one issue.
+    // A part of a split ticket shares its origin's issue: it speaks on it in the origin's chain, so two parts never race on one issue.
     const umbrella = await this.umbrellaOf(task);
     if (umbrella) return this.enqueue(umbrella.origin.id, () => this.reactAsPart(event, task, umbrella, loop));
     const link = jiraOf(task);
@@ -244,29 +246,33 @@ export class JiraSync {
       }
     }
     const wanted = policy.on[to];
-    // The origin of a split across repositories follows its parts (reactAsPart): its own end as `split` moves nothing.
-    if (to === "archived" && event.payload.archiveReason === "split" && (await this.spansRepos(task))) return;
+    // The issue of a split ticket follows its parts (reactAsPart): the origin's own end as `split` moves nothing.
+    if (to === "archived" && event.payload.archiveReason === "split" && (cardOf(task).splitInto ?? []).length > 0) return;
     if (wanted) await this.move(task, link, jira, policy, to, wanted, pass);
   }
 
-  /** Whether a card's split children live in more than one repository. */
-  private async spansRepos(task: TaskRow): Promise<boolean> {
-    const rows = await Promise.all((cardOf(task).splitInto ?? []).map((id) => this.options.pipeline.get(id).catch(() => null)));
-    return new Set(rows.flatMap((r) => (r ? [r.repoPath] : []))).size > 1;
-  }
-
-  /** The origin with a Jira link of a part of a ticket split across repositories, and all its parts; null for any other card. */
+  /** The card with a Jira link that a part was split from, the first of them when a part was split again, and all the parts that carry its
+   *  work now; null for any other card. */
   private async umbrellaOf(task: TaskRow): Promise<{ origin: TaskRow; parts: TaskRow[] } | null> {
-    const from = cardOf(task).splitFrom;
-    if (!from) return null;
-    const origin = await this.options.pipeline.get(from).catch(() => null);
+    const get = (id: string) => this.options.pipeline.get(id).catch(() => null);
+    let origin: TaskRow | null = null;
+    // Bounded: a chain of splits is as deep as `size.depth`, and a loop in it must not hang the sync.
+    for (let from = cardOf(task).splitFrom, hops = 0; from && hops < 10; from = cardOf(origin).splitFrom, hops++) {
+      const above = await get(from);
+      if (!above) break;
+      origin = above;
+    }
     if (!origin || !jiraOf(origin)) return null;
-    const parts = (await Promise.all((cardOf(origin).splitInto ?? []).map((id) => this.options.pipeline.get(id).catch(() => null)))).filter((p): p is TaskRow => p !== null);
-    return new Set(parts.map((p) => p.repoPath)).size > 1 ? { origin, parts } : null;
+    const partsOf = async (card: TaskRow, depth: number): Promise<TaskRow[]> => {
+      const rows = (await Promise.all((cardOf(card).splitInto ?? []).map(get))).filter((p): p is TaskRow => p !== null);
+      return (await Promise.all(rows.map((p) => (depth < 10 && (cardOf(p).splitInto ?? []).length > 0 ? partsOf(p, depth + 1) : [p])))).flat();
+    };
+    return { origin, parts: await partsOf(origin, 0) };
   }
 
-  /** A part's event, on its origin's issue: its PR and its merge as comments naming its repository, and the issue moved by where all the parts are. */
-  private async reactAsPart(event: EventRow, part: TaskRow, umbrella: { origin: TaskRow; parts: TaskRow[] }, loop: Pass): Promise<void> {
+  /** A part's event, on its origin's issue: its PR and its merge as comments naming its repository (its number, in a split inside one), and the issue moved by where all the parts are.
+   *  With no event, the move alone is tried again. */
+  private async reactAsPart(event: EventRow | null, part: TaskRow, umbrella: { origin: TaskRow; parts: TaskRow[] }, loop: Pass): Promise<void> {
     const { pipeline } = this.options;
     const origin = await pipeline.get(umbrella.origin.id);
     const link = jiraOf(origin);
@@ -276,24 +282,26 @@ export class JiraSync {
     if (!policy || !site) return;
     const pass = site.pass([loop]);
     const jira = pass.guard(site.jira);
-    const where = part.repo ?? part.repoPath ?? "another repository";
+    const n = cardOf(part).splitPart;
+    const across = new Set(umbrella.parts.map((p) => p.repoPath)).size > 1;
+    const where = across || !n ? `in ${part.repo ?? part.repoPath ?? "another repository"}` : `for part ${n.n} of ${n.of}`;
 
-    if (event.kind === "stage.finished") {
+    if (event?.kind === "stage.finished") {
       const detail = event.payload.detail as { prUrl?: unknown } | undefined;
       const url = typeof detail?.prUrl === "string" ? detail.prUrl : null;
       if (!url || policy.comments === "none") return;
       if ((await pipeline.events(origin.id)).some((e) => e.kind === "jira.commented" && e.payload.url === url)) return;
-      if (await this.comment(jira, link, `PR opened in ${where}: ${url}`)) await pipeline.record(origin.id, "jira.commented", { url, part: part.id });
+      if (await this.comment(jira, link, `PR opened ${where}: ${url}`)) await pipeline.record(origin.id, "jira.commented", { url, part: part.id });
       return;
     }
-    if (isShippedKind(event.kind)) {
+    if (event && isShippedKind(event.kind)) {
       const parsed = ShippedEvent.safeParse(event.payload);
       if (!parsed.success || policy.comments === "none") return;
       if ((await pipeline.events(origin.id)).some((e) => e.kind === "jira.commented" && e.payload.kind === "shipped" && e.payload.part === part.id)) return;
-      if (await this.comment(jira, link, `Merged in ${where}. ${shippedSummary(parsed.data)}`)) await pipeline.record(origin.id, "jira.commented", { kind: "shipped", part: part.id, number: parsed.data.number });
+      if (await this.comment(jira, link, `Merged ${where}. ${shippedSummary(parsed.data)}`)) await pipeline.record(origin.id, "jira.commented", { kind: "shipped", part: part.id, number: parsed.data.number });
       return;
     }
-    if (event.kind !== "transition") return;
+    if (event && event.kind !== "transition") return;
     const facts: UmbrellaPart[] = await Promise.all(
       umbrella.parts.map(async (p) => {
         const fresh = await pipeline.get(p.id);
@@ -307,6 +315,19 @@ export class JiraSync {
     const state = UMBRELLA_STATE[whole];
     const wanted = policy.on[state];
     if (wanted) await this.move(origin, link, jira, policy, state, wanted, pass, false);
+    else if (link.blocked) await this.setLink(origin, { ...link, blocked: null }, pass);
+    await this.tellParts(origin.id, umbrella.parts);
+  }
+
+  /** The origin's link, on its parts' own. The status, so the watch does not read the machine's move as a person's; and a refused move on the first
+   *  part still open, because the origin has ended: the inbox shows no ended ticket and the watch reads none. */
+  private async tellParts(originId: string, parts: TaskRow[]): Promise<void> {
+    const { pipeline } = this.options;
+    const link = jiraOf(await pipeline.get(originId));
+    if (!link) return;
+    const rows = await Promise.all(parts.map((p) => pipeline.get(p.id)));
+    const open = rows.find((p) => !isTerminal(p.state));
+    for (const row of rows) await this.setLink(row, { ...link, blocked: row === open ? link.blocked : null });
   }
 
   /** Moves the issue to `wanted`, or marks the link blocked saying why. */

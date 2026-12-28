@@ -195,6 +195,14 @@ import Testing
         #expect(cancelled.card.eyebrow == "Cancelled")
     }
 
+    @Test func aSplitTicketSaysWhatItBecame() throws {
+        let split = try glance(["state": "archived", "column": "Done", "archiveReason": "split", "splitInto": ["a", "b", "c"], "completedAt": "2026-12-01T10:00:00Z"])
+        #expect(split.card.eyebrow == "Split" && split.card.ink == .idle && split.card.headline == "Split into 3 tickets")
+        #expect(split.stageLine == "Done · split 3h ago")
+        let issues = try glance(["state": "archived", "column": "Done", "archiveReason": "split"])
+        #expect(issues.card.headline == "Split into smaller tickets")
+    }
+
     @Test func aTicketTheMachineDidNotMakeSaysWhy() throws {
         var g = try glance()
         let ticket = TicketJSON.ticket()

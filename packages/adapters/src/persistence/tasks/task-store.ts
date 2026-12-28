@@ -223,7 +223,7 @@ export class PgTaskStore implements TaskStore {
       .getMany();
   }
 
-  /** The latest task linked to the issue: by its `jira` column, or as an intake import (`source.key`). With `site`, only one
+  /** The task that holds the issue: an open one before one that ended, the first part of a split before the others, else the latest. Linked by its `jira` column, or as an intake import (`source.key`). With `site`, only one
    *  whose link or source is on that site: its own `site`, else its url's host. One that says neither (a row with no url) matches any
    *  site, so an issue is never taken in twice. */
   findTaskByJiraKey(key: string, site: string | null = null): Promise<TaskRow | null> {
@@ -235,7 +235,9 @@ export class PgTaskStore implements TaskStore {
         `(task.jira->>'key' = :key and ${on("task.jira")}) or (task.source->>'kind' = 'jira' and task.source->>'key' = :key and ${on("task.source")})`,
         { key, site },
       )
-      .orderBy("task.created_at", "DESC")
+      .orderBy("case when task.state in ('closed', 'archived') then 1 else 0 end")
+      .addOrderBy("(task.card->'splitPart'->>'n')::int", "ASC", "NULLS FIRST")
+      .addOrderBy("task.created_at", "DESC")
       .getOne();
   }
 

@@ -54,9 +54,9 @@ enum TicketParts {
         return String(last)
     }
 
-    /// The board's column, or Archived for an archived part.
+    /// The board's column, or Archived for an archived part, Split for one that became parts of its own.
     static func stateWord(_ ticket: MachineTicket) -> String {
-        if ticket.state == "archived" { return "Archived" }
+        if ticket.state == "archived" { return ticket.card.archiveReason == "split" ? "Split" : "Archived" }
         return ticket.column == .unknown ? ticket.state.replacingOccurrences(of: "_", with: " ").capitalized : ticket.column.rawValue
     }
 }

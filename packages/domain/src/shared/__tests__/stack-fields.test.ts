@@ -27,4 +27,11 @@ describe("stackFieldsOf", () => {
   it("is empty for no stack, so a card with none is stored exactly as before", () => {
     expect(stackFieldsOf(undefined, at)).toEqual({});
   });
+
+  it("keeps the branch a split's parts are named from only for a part, and only as a name git takes", () => {
+    const part = { splitFrom: id(1), splitPart: { n: 1, of: 2 } };
+    expect(stackFieldsOf({ ...part, splitBranch: "feat/DISC-290" }, at).splitBranch).toBe("feat/DISC-290");
+    expect(stackFieldsOf({ ...part, splitBranch: "feat/DISC 290; rm -rf" }, at).splitBranch).toBeUndefined();
+    expect(stackFieldsOf({ splitBranch: "feat/DISC-290" }, at).splitBranch).toBeUndefined();
+  });
 });

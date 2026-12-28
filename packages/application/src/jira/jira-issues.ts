@@ -457,13 +457,16 @@ export class JiraIssues {
     return on.jira.issue(key).catch(noIssue(key));
   }
 
-  /** The open ticket of each issue, by the issue's id. A link that names no site is on the only one. */
+  /** The open ticket of each issue, by the issue's id: the first part still open of an issue that was split. A link that names no site is on the only one. */
   private async open(): Promise<Open> {
     const out: Open = new Map();
     for (const task of await this.options.pipeline.list()) {
       const link = isTerminal(task.state) ? null : jiraOf(task);
       const site = link ? (siteOfLink(link) ?? this.options.sites.forLink(link)?.site) : null;
-      if (link && site) out.set(issueId(site, link.key), task);
+      if (!link || !site) continue;
+      const id = issueId(site, link.key);
+      const held = out.get(id);
+      if (!held || partNumber(task) <= partNumber(held)) out.set(id, task);
     }
     return out;
   }
@@ -532,6 +535,7 @@ export class JiraIssues {
 }
 
 const polled = (poll: { lastPolledAt: string; error: string | null } | null | undefined) => (poll ? { lastPolledAt: poll.lastPolledAt, error: poll.error } : {});
+const partNumber = (task: TaskRow): number => task.card?.splitPart?.n ?? 0;
 const projectOf = (key: string): string => key.slice(0, key.lastIndexOf("-"));
 const defined = <T>(record: Partial<Record<string, T>>): Record<string, T> => Object.fromEntries(Object.entries(record).filter((e): e is [string, T] => e[1] !== undefined));
 const noIssue = (key: string) => (error: unknown): never => {

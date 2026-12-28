@@ -29,7 +29,7 @@ import type { Candidate } from "@hardness/domain/shared";
 import { type DepFact, holdText, restackMove, schedulable } from "@hardness/domain/pipeline";
 import { type CardFieldsInput, appendSource, cardFieldsOf, cardOf, channelOf, mergeFields, stackFieldsOf, unmergeFields, withDemand } from "@hardness/domain/shared";
 import { approvedPlan, childRepoOf, inferChildRepos, splitFacts, splitOutline, validateChildRepos } from "@hardness/domain/pipeline";
-import { canSeeKept, contextAsk, mergedNotice, questionsComment } from "@hardness/domain/pipeline";
+import { canSeeKept, contextAsk, mergedNotice, questionsComment, splitNotice } from "@hardness/domain/pipeline";
 import { type RerouteCandidate, answerNamesRepository, homeFromTriage, rerouteChoice, triageVerdicts } from "@hardness/domain/planning";
 import { RerouteChoiceError } from "@hardness/domain/tasks";
 import { packForState, packStates } from "@hardness/domain/agents";
@@ -85,7 +85,7 @@ export { NoGateToHoldError };
 import { TRANSIENT_BACKOFF_MS, TRANSIENT_RETRIES, transientCause, transientError } from "@hardness/domain/pipeline";
 import { wait } from "@hardness/domain/pipeline";
 import { type OwnersFound, type OwnersState, applyRiskOverride, approvalRule, outsideSatisfied, ownersStateOf, ruleFiles, sameName } from "@hardness/domain/pipeline";
-import { detectLink, jiraOf, sameLink } from "@hardness/domain/jira";
+import { detectLink, jiraOf, sameLink, splitBranchOf } from "@hardness/domain/jira";
 import { siteName } from "@hardness/domain/shared";
 import { requireFresh } from "@hardness/domain/tasks";
 import { triagedCriteria } from "./triage-criteria.ts";
@@ -264,7 +264,7 @@ export interface NewTask extends Omit<CardFieldsInput, "source">, PlanFieldsInpu
   record?: TriageRecord | null;
   evidence?: EvidencePack | null;
   /** The machine's alone (a split's approval sets it; `POST /tasks` has no such field): what stacks this card on others. */
-  stack?: { audience?: ReturnType<typeof cardOf>["audience"]; splitFrom?: string; splitPart?: { n: number; of: number }; dependsOn?: string[]; startWhenReady?: boolean; riskFloor?: "low" | "medium" | "high" };
+  stack?: { audience?: ReturnType<typeof cardOf>["audience"]; splitFrom?: string; splitPart?: { n: number; of: number }; splitBranch?: string; dependsOn?: string[]; startWhenReady?: boolean; riskFloor?: "low" | "medium" | "high" };
 }
 
 /** What the pipeline asks of git: the workspace's state, its removal, the PR head sync, the diff and the revert. */
@@ -298,7 +298,9 @@ export interface PipelineOptions {
     prOpen: (pr: { slugOf: string; number: number } | { repoPath: string; number: number }) => Promise<boolean>;
     seed: (task: TaskRow) => Promise<{ path: string; branch: string }>;
   };
-  /** A card that came from a ticket the tracker port knows is split into child tickets, never child cards (slice 11 wires it): `knows` answers where the card's ticket lives, `create` makes the children there once a person approved. */
+  /** Writes a comment of the machine's on the card's own page, once per `once`. Absent, none is written. */
+  comment?: (taskId: string, text: string, once: string) => Promise<void>;
+  /** A card that came from a GitHub issue the tracker port knows is split into child issues, never child cards (slice 11 wires it): `knows` answers where the card's ticket lives, `create` makes the children there once a person approved. */
   splitTickets?: {
     knows(task: TaskRow): Promise<{ tool: string; key: string } | null>;
     create(task: TaskRow, children: SplitChild[], gateId: string, floor: "low" | "medium" | "high"): Promise<{ keys: string[] }>;
@@ -627,6 +629,7 @@ export class Pipeline {
   private readonly onAlert: (alert: BudgetAlert) => void;
   private readonly jiraSites: () => readonly string[];
   private readonly splitTickets: PipelineOptions["splitTickets"] | null;
+  private readonly comment: PipelineOptions["comment"];
   private readonly sourceHeld: PipelineOptions["sourceHeld"] | null;
   private readonly dependencyDiff: PipelineOptions["dependencyDiff"] | null;
   private readonly sourceReleased: PipelineOptions["sourceReleased"] | null;
@@ -709,6 +712,7 @@ export class Pipeline {
     const oneSite = siteName(options.jiraSite);
     this.jiraSites = options.jiraSites ?? (() => (oneSite ? [oneSite] : []));
     this.splitTickets = options.splitTickets ?? null;
+    this.comment = options.comment;
     this.sourceHeld = options.sourceHeld ?? null;
     this.dependencyDiff = options.dependencyDiff ?? null;
     this.sourceReleased = options.sourceReleased ?? null;
@@ -2651,9 +2655,17 @@ export class Pipeline {
     return ownersStateOf(found);
   }
 
-  /** How an approval of a split would be made now: child tickets when the tracker port knows the card's ticket, else child cards. */
+  /** How an approval of a split would be made now: child issues when the card came from a GitHub issue the tracker port knows, else child cards.
+   *  The parts of a Jira ticket are always cards: they all carry its key, and no issue is made for them. */
   async splitVia(task: TaskRow): Promise<"cards" | "tickets"> {
-    return (await this.splitTickets?.knows(task).catch(() => null)) ? "tickets" : "cards";
+    if (jiraOf(task)) return "cards";
+    const known = await this.splitTickets?.knows(task).catch(() => null);
+    return known && known.tool !== "jira" ? "tickets" : "cards";
+  }
+
+  /** The split told on the origin's own page, once per gate. The split stands without it. */
+  private async noteSplit(id: string, gateId: string, parts: Parameters<typeof splitNotice>[0], ticket: string | null): Promise<void> {
+    await this.comment?.(id, splitNotice(parts, ticket), `split:${gateId}`).catch((error: unknown) => console.warn(`could not write the split of ${id} on its page`, error));
   }
 
   /** A person approved the split the gate shows: the children are made (cards once each, under `split:<origin>:<n>`; or tickets through the port), then the origin ends `split`.
@@ -2681,12 +2693,15 @@ export class Pipeline {
     const gateRisk = (open.requested.risk ?? {}) as { level?: unknown; machine?: unknown };
     const floor: "low" | "medium" | "high" = gateRisk.level === "high" || gateRisk.machine === "high" ? "high" : gateRisk.level === "medium" || gateRisk.machine === "medium" ? "medium" : "low";
     if (via === "tickets") {
-      await this.splitTickets!.create(task, kids, open.id, floor);
+      const { keys } = await this.splitTickets!.create(task, kids, open.id, floor);
       await this.log(id, "card.split", { children: kids.length, via: "tickets" });
+      await this.noteSplit(id, open.id, kids.map((k, i) => ({ title: k.title, dependsOn: k.depends_on, ...(keys[i] ? { key: keys[i] } : {}) })), null);
       await this.archive(id, "split", { onlyFrom: new Set<TaskState>(["awaiting_approval"]), decision: record });
       if (how.gate) await this.learnFromGate(id, how.gate, "approved", {});
       return this.get(id);
     }
+    const link = jiraOf(task);
+    const splitBranch = splitBranchOf(task, (await this.policyFor(task.repoPath)).jira?.branch);
     const made = new Map<number, string>();
     const waitsForClone = new Set<number>();
     const topological = kids.map((_, i) => i).sort((a, b) => kids[a]!.order - kids[b]!.order || a - b);
@@ -2706,11 +2721,13 @@ export class Pipeline {
           repoPath,
           stages: task.stages,
           noJiraDetection: true,
+          // The origin's own ticket: a move Jira refused, and the hand that linked it, are the origin's.
+          ...(link ? { jira: { ...link, blocked: null, linkedAt: null } } : {}),
           // A child of an untrusted card (a stranger's, or a released one) carries text from it. The child runs untrusted too, though it has no ticket of its own.
           ...(trustOf(task) === "untrusted" ? { source: { kind: "luna" as const, by: "person" as const, untrustedOrigin: true } } : {}),
           originMachine: "automation",
           hints: { size: sizeBucketOf(kid.est_loc) },
-          stack: { audience: cardOf(task).audience ?? cardOf(task).sources, splitFrom: id, splitPart: { n, of: kids.length }, dependsOn: kid.depends_on.map((p) => made.get(p - 1)).filter((x): x is string => x !== undefined), startWhenReady: true, riskFloor: floor },
+          stack: { audience: cardOf(task).audience ?? cardOf(task).sources, splitFrom: id, splitPart: { n, of: kids.length }, ...(splitBranch ? { splitBranch } : {}), dependsOn: kid.depends_on.map((p) => made.get(p - 1)).filter((x): x is string => x !== undefined), startWhenReady: true, riskFloor: floor },
         },
         `split:${open.id}:${n}`,
       );
@@ -2720,6 +2737,8 @@ export class Pipeline {
     const ids = kids.map((_, i) => made.get(i)!);
     await this.store.updateTask(id, { card: { ...cardOf(task), splitInto: ids } });
     await this.log(id, "card.split", { children: kids.length, via: "cards" });
+    // Before the archive, whose event has the page read again.
+    await this.noteSplit(id, open.id, kids.map((k) => ({ title: k.title, dependsOn: k.depends_on })), link?.key ?? null);
     await this.archive(id, "split", { onlyFrom: new Set<TaskState>(["awaiting_approval"]), decision: record });
     if (how.gate) await this.learnFromGate(id, how.gate, "approved", {});
     // The children with nothing to wait for start now; the others stay drafts that start when ready.
@@ -4436,25 +4455,23 @@ export class Pipeline {
     return { ...prFactsOf(task, runs, events, await this.store.listApprovals(id)), ...(parts ? { parts } : {}) };
   }
 
-  /** A part of a ticket split across repositories: its position, its origin's Jira key and the other parts' open PRs, for its PR's body.
-   *  Undefined for a card that is no part, or a part of a split whose parts all live in one repository. */
-  async partsOf(id: string): Promise<{ n: number; of: number; ticket: string | null; others: Array<{ repo: string; pr: string }> } | undefined> {
+  /** A part of a split ticket: its position, its origin's Jira key and the other parts' open PRs, for its PR's body. A part in another
+   *  repository is named by it. Undefined for a card that is no part. */
+  async partsOf(id: string): Promise<{ n: number; of: number; ticket: string | null; others: Array<{ repo: string | null; pr: string }> } | undefined> {
     const task = await this.get(id);
     const card = cardOf(task);
     if (!card.splitFrom || !card.splitPart) return undefined;
     const origin = await this.store.getTask(card.splitFrom);
     if (!origin) return undefined;
-    const others: Array<{ repo: string; pr: string }> = [];
-    let across = false;
+    const others: Array<{ repo: string | null; pr: string }> = [];
     for (const sibling of cardOf(origin).splitInto ?? []) {
       if (sibling === id) continue;
       const row = await this.store.getTask(sibling);
       if (!row) continue;
-      if (row.repoPath !== task.repoPath) across = true;
       const opened = (await this.store.listEvents(sibling)).findLast((e) => e.kind === "stage.pr.opened" && typeof e.payload.url === "string");
-      if (opened) others.push({ repo: row.repo ?? row.repoPath ?? "", pr: opened.payload.url as string });
+      if (opened) others.push({ repo: row.repoPath === task.repoPath ? null : (row.repo ?? row.repoPath ?? ""), pr: opened.payload.url as string });
     }
-    return across ? { n: card.splitPart.n, of: card.splitPart.of, ticket: origin.jira?.key ?? null, others } : undefined;
+    return { n: card.splitPart.n, of: card.splitPart.of, ticket: jiraOf(origin)?.key ?? null, others };
   }
 
   /** The failures the browser run's or CI's loop may have before a person is asked: the repository's `verify.e2e_rounds` or `verify.ci_rounds`. */

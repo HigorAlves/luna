@@ -45,7 +45,7 @@ export interface WorkspaceTask {
   route?: string;
   jira?: JiraLink | null;
   source?: TaskSource | null;
-  card?: { splitFrom?: string; splitPart?: { n: number } } | null;
+  card?: { splitFrom?: string; splitPart?: { n: number }; splitBranch?: string } | null;
 }
 
 /** The result of one `sync()` of a bundle importer. */
