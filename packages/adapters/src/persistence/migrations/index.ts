@@ -57,6 +57,7 @@ import { AddPlannerRolls1796500000000 } from "./1796500000000-AddPlannerRolls.ts
 import { AddJiraActivity1796600000000 } from "./1796600000000-AddJiraActivity.ts";
 import { AddGitHubActivity1796700000000 } from "./1796700000000-AddGitHubActivity.ts";
 import { AddChangeSets1796800000000 } from "./1796800000000-AddChangeSets.ts";
+import { AddAgentTokens1796900000000 } from "./1796900000000-AddAgentTokens.ts";
 
 export const MIGRATIONS: Function[] = [
   Init1792712166445,
@@ -117,4 +118,5 @@ export const MIGRATIONS: Function[] = [
   AddJiraActivity1796600000000,
   AddGitHubActivity1796700000000,
   AddChangeSets1796800000000,
+  AddAgentTokens1796900000000,
 ];

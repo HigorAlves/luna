@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import { type ApplyChangesInput, type ChangeSet, type ChangeSetInput, type ChangeSetState, type ChangeSource, type ChangesQuery, OPEN_CHANGE_SETS_MAX, columnOf, isTerminal } from "@hardness/contracts";
 import { type KeptChangeSet, type KeptRow, asTicked, boardDescription, changeHash, changeSetView, interrupted, nameOf, phasesOf, settledState, tickProblems } from "@hardness/domain/changes";
+import { canonicalJson } from "@hardness/domain/shared";
 import { StaleSeqError, type TaskRow, TaskNotFoundError } from "@hardness/domain/tasks";
 import { jiraRefused } from "@application/jira/jira-issues.ts";
 import { Refusal, checkFresh, notFound } from "@application/tickets/refusal.ts";
@@ -26,12 +27,15 @@ export class ChangeSets {
     this.now = on.now ?? (() => new Date());
   }
 
-  /** Keeps what was agreed on as a card for the person, with what each row would do; writes nothing else. */
+  /** Keeps what was agreed on as a card for the person, with what each row would do; writes nothing else. The same words sent again are the card that waits. */
   async propose(input: ChangeSetInput, from: ChangeSource): Promise<ChangeSet> {
     const read = await new Proposal(this.on, input).read();
     if ("problems" in read) throw new Refusal(400, "changes_invalid", read.problems.join("\n"), { problems: read.problems });
     const { title, why, replaces = null } = input;
     const set: KeptChangeSet = { id: randomUUID(), title, why, from, state: "open", hash: changeHash({ title, why, rows: read.rows }), createdAt: this.now().toISOString(), decidedAt: null, replaces, rows: read.rows, home: read.home };
+    const waiting = await this.on.store.list({ session: from.id, states: ["open"], limit: OPEN_CHANGE_SETS_MAX });
+    const same = waiting.find((other) => other.hash === set.hash && other.replaces === replaces && guards(other) === guards(set));
+    if (same) return changeSetView(same);
     const added = await this.on.store.add(set, OPEN_CHANGE_SETS_MAX);
     if (added === "too_many") throw new Refusal(409, "changes_full", `${OPEN_CHANGE_SETS_MAX} proposals of this session wait already: replace one of them, or wait for an answer`);
     if (added === "not_waiting") throw new Refusal(409, "changes_closed", "the proposal to replace does not wait any more, or is another session's");
@@ -356,6 +360,8 @@ export class ChangeSets {
 }
 
 const closed = (set: KeptChangeSet): Refusal => new Refusal(409, "changes_closed", `the proposal was ${set.state} already`, { current: changeSetView(set) });
+/** What the rows were written against: the same words about a ticket that moved on are another card. */
+const guards = (set: KeptChangeSet): string => canonicalJson(set.rows.map((row) => row.guard));
 const busy = (): Refusal => new Refusal(409, "changes_busy", "the proposal is being applied");
 const boardFields = (row: Of<"edit">): string[] => (row.on.ticket ? row.fields.flatMap((f) => (ON_BOARD.has(f.field) ? [f.field] : [])) : []);
 const moveOf = ({ to, fields }: Of<"move">) => ({ to, ...(Object.keys(fields).length > 0 ? { fields } : {}) });

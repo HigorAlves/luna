@@ -6,6 +6,8 @@
 // - A state that holds a stage or a gate (`awaiting_ship`, `reviewing_memory`) is in a split only while its gate is open, and a ship watch is idle.
 import { type ChangeSet, GateAuto, type DigestGroup, type InboxAction, type InboxCounts, type InboxItem, type InboxPr, InboxSplit, type PrSplit, type PullRequest, RUN_OR_GATE, type Task, isTerminal } from "@hardness/contracts";
 
+import { ownerName, pullOf, statusLabel } from "@domain/tasks/ticket-facts.ts";
+
 /** A running stage nobody has heard from for this long reads as stale. */
 export const STALE_MS = 20 * 60_000;
 
@@ -73,9 +75,6 @@ export function shortRepo(repo: string): string {
   return repo.split("/").at(-1) ?? repo;
 }
 
-/** `owner/name` from `owner/name` or `host/owner/name`. */
-const ownerName = (repo: string): string => repo.split("/").slice(-2).join("/");
-
 const noNames = { state: null, project: null, who: null, lastRun: null, tries: null, pr: null } as const;
 
 // --- Tickets ---------------------------------------------------------------------------------------
@@ -123,29 +122,6 @@ export function ticketSplit(t: TicketFacts, now: Date): "approve" | "review" | "
   return lookOf(t, now) === "stale" ? "stale" : null;
 }
 
-const STATUS: Readonly<Record<string, string>> = {
-  draft: "intake",
-  setup: "setting up",
-  awaiting_setup: "approve setup",
-  awaiting_answers: "answer questions",
-  awaiting_approval: "approve plan",
-  awaiting_test_check: "check tests",
-  awaiting_design: "sign off design",
-  shipping: "opening PR",
-  pr_watch: "watching PR",
-  paused_rate_limit: "paused: usage limit",
-  ci_watch: "ci",
-  test_design: "test design",
-};
-
-/** What the ticket is doing, in words: the gate it waits at or the stage that runs. */
-export function statusLabel(task: TicketFacts["task"]): string {
-  const { state, route, waitingOnYou } = task;
-  if (state === "awaiting_ship") return route === "review" ? "post the verdict" : waitingOnYou ? "choose ship" : "watching the PR";
-  if (state === "reviewing_memory") return waitingOnYou ? "review memory" : "retro";
-  return STATUS[state] ?? state;
-}
-
 /** The gates a plain yes answers, so several may be answered together: a plan, a split, a ship, a release, a design. */
 export function togetherGate(task: TicketFacts["task"]): boolean {
   if (!task.waitingOnYou) return false;
@@ -166,7 +142,7 @@ const overdueOf = ({ sla }: TicketFacts["task"]): boolean => [sla?.gate, sla?.st
 /** What a ticket's item names: its label, project, last run and tries, and the PR of its branch. */
 function ticketNames({ task }: TicketFacts, prs: readonly PullRequest[]): Pick<InboxItem, "ref" | "state" | "project" | "who" | "lastRun" | "tries" | "pr"> {
   const repo = task.repo === null ? null : ownerName(task.repo);
-  const found = task.branch === null || repo === null ? undefined : prs.find((p) => p.headRef === task.branch && p.repo === repo);
+  const found = pullOf(task, prs);
   return {
     ref: { label: task.identifier ?? task.title, repo, number: null, url: task.jira?.url ?? null, host: null },
     state: task.state,

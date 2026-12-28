@@ -7,11 +7,12 @@
 // - Token: with `MACHINE_API_TOKEN`, `Authorization: Bearer <token>` or 401 `unauthorized`. The API's own
 //   description (`GET /openapi.json`, `GET /docs`) is read without it: it holds no data, and a browser opening
 //   the docs cannot send a header. A call made from the docs page still carries the token (Swagger's Authorize).
+//   The MCP server for agents (`/agent/mcp`) asks for a limited token of its own in place of this one, always.
 // - Body: bytes that are not `application/json` are 415 `unsupported_media_type`. A page can
 //   only send JSON across sites after a CORS preflight, which the machine never allows.
 import { createHash, timingSafeEqual } from "node:crypto";
 
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 /** The port a machine listens on when `MACHINE_PORT` is not set. */
 export const DEFAULT_PORT = 4317;
@@ -28,6 +29,12 @@ export interface ApiAccess {
 
 /** The API's own description, read without the token. */
 export const DOCS_PATHS: ReadonlySet<string> = new Set(["/openapi.json", "/docs"]);
+
+/** The MCP server for agents: its route holds the caller to an agent's token (routes/agent), so the door asks for none. */
+export const AGENT_MCP_PATH = "/agent/mcp";
+
+/** The token of `Authorization: Bearer <token>`; null without one. */
+export const bearerOf = (c: Context): string | null => /^Bearer\s+(\S+)\s*$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? null;
 
 /** Whether a bind address only listens on this computer. */
 export function isLoopback(host: string): boolean {
@@ -60,9 +67,9 @@ export function guard(access: ApiAccess): MiddlewareHandler {
     if (origin !== undefined && !origins.has(origin.toLowerCase())) {
       return c.json({ error: "forbidden_origin", message: "the machine does not take requests from web pages" }, 403);
     }
-    if (access.token !== null && !(DOCS_PATHS.has(c.req.path) && c.req.method === "GET")) {
-      const match = /^Bearer\s+(\S+)\s*$/i.exec(c.req.header("authorization") ?? "");
-      if (!match || !sameToken(match[1]!, access.token)) {
+    if (access.token !== null && c.req.path !== AGENT_MCP_PATH && !(DOCS_PATHS.has(c.req.path) && c.req.method === "GET")) {
+      const given = bearerOf(c);
+      if (given === null || !sameToken(given, access.token)) {
         c.header("WWW-Authenticate", "Bearer");
         return c.json({ error: "unauthorized", message: "this machine needs its API token: Authorization: Bearer <MACHINE_API_TOKEN>" }, 401);
       }

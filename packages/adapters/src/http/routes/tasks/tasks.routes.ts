@@ -1,31 +1,23 @@
 // Tasks: the cards, their edits, gates and actions.
-import { TransitionError } from "@hardness/domain/tasks";
-import { NoWorktreeError } from "@adapters/git/diff.ts";
-import { toApproval, toArtifact, toEvent, toStageRun, toTask } from "../../serialize.ts";
+import { decodeCursor, TransitionError } from "@hardness/domain/tasks";
 import { edited, sessionWrites } from "../../edited-by.ts";
 import { ifMatch, withCurrent } from "../../if-match.ts";
 import { createOpenApiRouter } from "../../openapi/router.ts";
-import { IDEMPOTENCY_KEY_MAX, RECENT_EVENTS, BadRequest, taskId, checkStages, type RouteDeps } from "../kit.ts";
+import { ticketReads } from "../../ticket-reads.ts";
+import { IDEMPOTENCY_KEY_MAX, BadRequest, taskId, checkStages, type RouteDeps } from "../kit.ts";
 import * as r from "./tasks.openapi.ts";
 import { answerRefusals } from "../preconditions.ts";
 import { Refusal } from "@hardness/application/tickets";
-import { localPr } from "@hardness/application/github";
-import { PgPlannerStore } from "@adapters/persistence/tickets/planner-store.ts";
-import { toComment } from "@hardness/application/tickets";
-import { decodeCursor, encodeCursor, journeyOf, pageOf } from "@hardness/domain/tasks";
-import { criteriaStatusOf, enginesViewOf, planViewOf, questionsViewOf, testsViewOf } from "@hardness/domain/tasks";
 
 export function tasksRoutes(deps: RouteDeps) {
-  const { pipeline, bus, taskDiff, sla, slaAll, shipView, livePr, policies, runs, serialize, db, clock } = deps;
+  const { pipeline, bus, taskDiff, runs, serialize } = deps;
+  const reads = ticketReads(deps);
   const app = createOpenApiRouter();
   answerRefusals(app);
   app.openapi(r.listTasksRoute, async (c) => {
     // Read before the rows, so it is never past what the list shows: a client connects with `since` from here, and what changed meanwhile is replayed.
     c.header("X-Luna-Seq", String(await pipeline.lastSeq()));
-    const [rows, usage] = await Promise.all([pipeline.list(), pipeline.usageByTask()]);
-    const glances = await pipeline.glances(rows.map((row) => row.id));
-    const clocks = slaAll ? await slaAll(rows) : new Map(await Promise.all(rows.map(async (row) => [row.id, sla ? await sla(row) : null] as const)));
-    return c.json(rows.map((row) => toTask(row, usage.get(row.id) ?? null, clocks.get(row.id) ?? null, glances.get(row.id) ?? null, pipeline.budgetOf(row))), 200);
+    return c.json((await reads.list()).map(({ task }) => task), 200);
   });
 
   /** A work order: with an `Idempotency-Key`, a retry answers the task already made (200); `start` starts it too. */
@@ -47,59 +39,16 @@ export function tasksRoutes(deps: RouteDeps) {
     return c.json(await serialize(started), created ? 201 : 200);
   });
 
-  app.openapi(r.getTaskRoute, async (c) => {
-    const id = taskId(c);
-    const [task, stageRuns, approvals, events, artifacts, usage, reports, buildProgress] = await Promise.all([
-      pipeline.get(id),
-      pipeline.stageRuns(id),
-      pipeline.approvals(id),
-      pipeline.events(id),
-      pipeline.artifacts(id),
-      pipeline.taskUsage(id),
-      pipeline.reports(id),
-      pipeline.buildProgress(id),
-    ]);
-    const ship = (await shipView?.(id).catch(() => null)) ?? null;
-    const comments = (await new PgPlannerStore(db).list("comment", id)).rows.map(toComment);
-    const tests = testsViewOf(approvals, stageRuns, reports);
-    const defaults = (await policies?.for(task.repoPath).catch(() => null))?.engines ?? {};
-    return c.json({
-      task: await serialize(task, usage),
-      stageRuns: stageRuns.map(toStageRun),
-      approvals: approvals.map(toApproval),
-      events: events.slice(-RECENT_EVENTS).map(toEvent),
-      artifacts: artifacts.map(toArtifact),
-      reports,
-      buildProgress,
-      ship,
-      pr: localPr({ task, events, ship }),
-      plan: planViewOf(approvals, comments),
-      tests,
-      criteriaStatus: criteriaStatusOf(task, approvals, tests),
-      questions: questionsViewOf(approvals, task.record ?? null),
-      engines: enginesViewOf(stageRuns, task.stages ?? {}, defaults),
-    }, 200);
-  });
+  app.openapi(r.getTaskRoute, async (c) => c.json(await reads.detail(taskId(c)), 200));
 
-  /** The live facts of the task's pull request: a light read, kept, within a few seconds. */
-  app.openapi(r.taskPrRoute, async (c) => {
-    const id = taskId(c);
-    const [task, events] = await Promise.all([pipeline.get(id), pipeline.events(id)]);
-    const ship = (await shipView?.(id).catch(() => null)) ?? null;
-    return c.json(await livePr.read({ task, events, ship }), 200);
-  });
+  app.openapi(r.taskPrRoute, async (c) => c.json(await reads.pr(taskId(c)), 200));
 
-  /** Every event, gate, run and comment of the task, as the journey the task page draws; read-only. */
   app.openapi(r.taskTimelineRoute, async (c) => {
     const id = taskId(c);
     const { view, before, limit } = c.req.valid("query");
     const cursor = before === undefined ? null : decodeCursor(before);
     if (before !== undefined && cursor === null) throw new BadRequest("before is not a cursor this timeline gave");
-    const [task, events, approvals, runs, comments, glance, queuePosition] = await Promise.all([pipeline.get(id), pipeline.events(id), pipeline.approvals(id), pipeline.stageRuns(id), new PgPlannerStore(db).list("comment", id), pipeline.glance(id), pipeline.queuePosition(id)]);
-    const stageClock = (await sla?.(task))?.stage;
-    const journey = journeyOf({ task, events, approvals, runs, comments: comments.rows.map(toComment), now: clock(), plan: { estimateMinutes: glance.plan.estimateMinutes, labels: glance.refs.labelRefs.map((l) => l.name) }, limitMs: stageClock ? stageClock.targetSecs * 1000 : null, queuePosition });
-    const { stages, nextCursor } = pageOf(journey, { view, before: cursor, limit });
-    return c.json({ since: journey.since, totals: journey.totals, stages, next: journey.next, movesBack: journey.movesBack, nextCursor: nextCursor ? encodeCursor(nextCursor) : null }, 200);
+    return c.json(await reads.timeline(id, { view, before: cursor, limit }), 200);
   });
 
   app.openapi(r.updateTaskRoute, async (c) => {
@@ -162,10 +111,8 @@ export function tasksRoutes(deps: RouteDeps) {
   if (taskDiff) {
     /** The branch against its base, one row per file; `?file=<path>` adds that file's patch (404 no_file unless the path is one of the rows). */
     app.openapi(r.taskDiffRoute, async (c) => {
-      const task = await pipeline.get(taskId(c));
-      if (!task.worktreePath) throw new NoWorktreeError(null);
       const file = c.req.query("file");
-      return c.json(await taskDiff(task.worktreePath, task.repoPath, file === undefined || file === "" ? undefined : file), 200);
+      return c.json(await reads.diff(taskId(c), file === undefined || file === "" ? undefined : file), 200);
     });
   }
 

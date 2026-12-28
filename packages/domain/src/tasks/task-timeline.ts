@@ -82,6 +82,12 @@ const NEXT_WHEN: Record<Column, string> = {
   Done: "",
 };
 
+/** The stage after the one a ticket is in, and what it waits for; null at the end. */
+export function nextStage(state: TaskState, here: Column): { stage: Column; when: string } | null {
+  const upcoming = COLUMNS[COLUMNS.indexOf(here) + 1];
+  return isTerminal(state) || here === "Done" || upcoming === undefined ? null : { stage: upcoming, when: NEXT_WHEN_GATE[state] ?? NEXT_WHEN[here] };
+}
+
 const ENGINE_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", openai: "OpenAI", jev: "Jev" };
 /** The agent an engine id names: `claude:opus` is Claude Code. */
 const agentOf = (engine: string): TimelineActor => ({ kind: "agent", name: ENGINE_NAME[engine.split(":")[0]!] ?? engine, engine });
@@ -270,9 +276,7 @@ export function journeyOf(input: TimelineInput): Journey {
   });
 
   const here = segments.at(-1)!.column;
-  const upcoming = COLUMNS[COLUMNS.indexOf(here) + 1];
-  const next = terminal || here === "Done" || upcoming === undefined ? null : { stage: upcoming, when: NEXT_WHEN_GATE[task.state] ?? NEXT_WHEN[here] };
-  return { since: task.createdAt.toISOString(), totals, stages, next, movesBack };
+  return { since: task.createdAt.toISOString(), totals, stages, next: nextStage(task.state, here), movesBack };
 }
 
 const compare = (a: { key: Key }, b: { key: Key }): number => a.key[0] - b.key[0] || a.key[1] - b.key[1] || (a.key[2] < b.key[2] ? -1 : a.key[2] > b.key[2] ? 1 : 0);

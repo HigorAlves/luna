@@ -111,3 +111,16 @@ The first three change only the machine.
 - **An epic stays open.** A set that breaks an epic down cannot move it to a done status.
 - **A stop in the middle** is settled at the next start. A set of which nothing was sent waits again.
 - The stream sends `changes.changed`. A terminal's set is an inbox item, and a session's set waits on its own card.
+
+### 3. `feat/machine-mcp`
+
+- The tools are in `packages/application/src/session-tools/`, their words in `packages/domain/src/session-tools/`, and the server in `packages/adapters/src/http/agent-mcp.ts`. The tokens are in the table `agent_tokens`.
+- `POST /agent/tokens`, `GET /agent/tokens` and `DELETE /agent/tokens/{id}` need the machine's own token. A revoked token leaves the table, and one that is over leaves it when the next one is made.
+- **A limited token limits something only on a machine that has a token of its own.** A machine on loopback may have none, and then its other routes ask for none.
+- **A proposal answers on a stream.** An answer in JSON says nothing until it is complete, and Claude Code gives up a silent call after 5 minutes. `changes_propose` waits 4 minutes at most and keeps its stream alive. Every other tool answers in JSON. The card waits after that, and `changes_status` says what became of it.
+- **A closed connection ends its call.** The card stays.
+- **The same proposal twice is one card.** A client that sends its call again gets the set that waits.
+- **A row names its target with one text**, `on`: a board number, a ticket's id or a Jira issue. A name that fits a ticket of the board is that ticket, and Jira is not asked. A name that fits two tickets is refused, with both.
+- **Rows are flat** in the tool's schema, because some clients read no choice between objects. The contract of the change set holds each kind to its own fields.
+- **Every ticket's text is marked as data**, also the text that the user wrote. The machine cannot tell who pasted what.
+- **An agent sees its own proposals only** in `changes_status`.

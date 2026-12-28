@@ -71,6 +71,10 @@
       "development": "./src/planner/index.ts",
       "default": "./dist/planner/index.mjs"
     },
+    "./session-tools": {
+      "development": "./src/session-tools/index.ts",
+      "default": "./dist/session-tools/index.mjs"
+    },
     "./settings": {
       "development": "./src/settings/index.ts",
       "default": "./dist/settings/index.mjs"
@@ -125,6 +129,7 @@
       "./packs": "./dist/packs/index.mjs",
       "./plan": "./dist/plan/index.mjs",
       "./planner": "./dist/planner/index.mjs",
+      "./session-tools": "./dist/session-tools/index.mjs",
       "./settings": "./dist/settings/index.mjs",
       "./stage": "./dist/stage/index.mjs",
       "./ticket": "./dist/ticket/index.mjs",

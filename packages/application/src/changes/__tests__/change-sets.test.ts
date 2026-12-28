@@ -149,6 +149,21 @@ describe("a proposal", () => {
     expect(error.extra.problems).toEqual(["row 1: Team is required"]);
   });
 
+  it("answers the card that waits when the same session sends the same words again", async () => {
+    const w = wire();
+    const task = await w.export1();
+    const note = (body: string, more: Record<string, unknown> = {}, from = SESSION) => w.propose([{ kind: "comment", on: { ticket: task.id }, body, listNew: false }], more, from);
+    const first = await note("one");
+    expect((await note("one")).id).toBe(first.id);
+    expect((await note("one", {}, { ...SESSION, id: "s2" })).id).not.toBe(first.id);
+    // A client that lost the answer sends the same call: the card it replaced is replaced already.
+    const better = await note("two", { replaces: first.id });
+    expect((await note("two", { replaces: first.id })).id).toBe(better.id);
+    // One that is over is no answer: the user is asked again.
+    await w.changes.dismiss(better.id);
+    expect((await note("two")).id).not.toBe(better.id);
+  });
+
   it("has three sets of a session wait at most, and takes the place of one of its own", async () => {
     const w = wire();
     const task = await w.export1();
