@@ -69,6 +69,17 @@ struct HarnessToolsTests {
         #expect(try ask("mcp__luna_harness__upload_everything", attached: true).permissions.count == 1, "only what the Harness serves")
     }
 
+    /// The server that Settings adds for your terminals has the same tools on a terminal's token: a session of Luna's
+    /// has its own, and what it proposes is its own card. Whole, since your config may not have it.
+    @Test func theTerminalsServerIsOffInASessionOfLunas() throws {
+        #expect(HarnessTools.terminalServer != HarnessTools.server)
+        let start = CodexFrames.threadStart(cwd: URL(fileURLWithPath: "/tmp"), model: nil, mode: "workspace-write", effort: nil, mcpConfig: nil, harness: harness)
+        let off = try #require((start["config"] as? [String: Any])?["mcp_servers.luna-terminal"] as? [String: Any])
+        #expect(off["enabled"] as? Bool == false && off["url"] as? String == harness.url && off["http_headers"] == nil)
+        #expect(HarnessTools.off(["figma"], with: harness) == ["figma", "luna-terminal"] && HarnessTools.off(["figma"], with: nil) == ["figma"])
+        #expect(MCPServers.disallowed(HarnessTools.off([], with: harness)) == ["mcp__luna-terminal"])
+    }
+
     @Test func codexHasItUnderItsOwnKeyAndAcceptsItOnlyThen() throws {
         let cwd = URL(fileURLWithPath: "/w")
         let start = CodexFrames.threadStart(cwd: cwd, model: nil, mode: "workspace-write", effort: nil, mcpConfig: (url: "http://127.0.0.1:1/mcp", token: "t"), harness: harness)

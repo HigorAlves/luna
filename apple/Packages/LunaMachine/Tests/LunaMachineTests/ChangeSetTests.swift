@@ -126,6 +126,15 @@ private final class Script: MachineTransport, @unchecked Sendable {
         #expect(s.client.agentMcpURL?.absoluteString == "http://127.0.0.1:4318/agent/mcp")
     }
 
+    /// A terminal's has no session, and the machine says how long it lives.
+    @Test func aTerminalsTokenNamesNoSession() async throws {
+        let s = Script()
+        s.status = 201
+        s.body = #"{"id":"k2","label":"Terminal","session":null,"createdAt":"2026-12-26T10:00:00.000Z","expiresAt":"2027-03-26T10:00:00.000Z","lastUsedAt":null,"token":"luna_agent_secret"}"#
+        let made = try await s.client.makeAgentToken(label: "Terminal")
+        #expect(s.line == "POST /agent/tokens" && s.sent == .object(["label": .string("Terminal")]) && made.id == "k2")
+    }
+
     /// Which of them still work: one that a person revoked, or that a new machine never made, is not there.
     @Test func theTokensThatWorkAreListedWithoutTheirValues() async throws {
         let s = Script()

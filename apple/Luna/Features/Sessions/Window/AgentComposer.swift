@@ -40,6 +40,8 @@ struct AgentComposer: View {
     var newModel: Binding<String?> = .constant(nil)
     var newEffort: Binding<String?> = .constant(nil)
     var newMode: Binding<String?> = .constant(nil)
+    /// The hero's mode until its chip says another one, when it isn't Settings' (`TicketTalk`).
+    var startMode: String? = nil
     /// The hero's engine choice (`HarnessChoice`): who pays for the new
     /// session; nil = its CLI's sign-in. Fixed once the session starts.
     var newEngine: Binding<HarnessChoice?> = .constant(nil)
@@ -701,7 +703,7 @@ struct AgentComposer: View {
     // A new session starts on what Settings → Sessions says, until a chip says otherwise.
     private var chosenModel: String? { session.map { $0.chosenModel } ?? newModel.wrappedValue ?? SessionsSettings.defaultModel(kind) }
     private var chosenEffort: String? { session.map { $0.effort } ?? newEffort.wrappedValue ?? SessionsSettings.defaultEffort(kind) }
-    private var mode: String { session?.mode ?? newMode.wrappedValue ?? SessionsSettings.defaultMode(kind) }
+    private var mode: String { session?.mode ?? newMode.wrappedValue ?? startMode ?? SessionsSettings.defaultMode(kind) }
 
     /// Each harness's models: the session's own report for its harness, the catalog for the rest.
     private var pickerModels: [AgentKind: [AgentModel]] {

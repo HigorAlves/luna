@@ -55,6 +55,8 @@ struct AgentsView: View {
     @State var attachments: [URL] = []
     /// What `@` picked into the draft: tickets, pull requests, issues, threads (`SessionMentions`).
     @State var mentions: [SessionMention] = []
+    /// The ticket or issue the hero's draft was opened to discuss (`TicketTalk`).
+    @State var discussing: SessionMention?
     /// Where the session opened on stood when it was opened: the first turn that ended unseen.
     @State var awayFrom: UUID? = nil
     /// Where the thread scrolls when a session opens: the end, or the first unseen prompt.

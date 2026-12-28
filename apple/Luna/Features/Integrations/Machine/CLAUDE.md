@@ -26,6 +26,7 @@ The Luna machine (Labs): the connection, its GitHub reads, and the Harness windo
 - `MachineTokens.swift` — the address kept, the token each request sends
 - `MachineWindow.swift` — what the mode has open and what its keys do
 - `RunLogModel.swift` — a run's live log
+- `TerminalDesk.swift` — Settings → Harness → Terminals at work: the limited tokens of the agents in your terminals, made and revoked from the click
 
 ### Logic/
 - `HarnessUnavailable.swift` — the page a screen of the Harness's becomes when it can't be used, pure: when (the reason) and what it says
@@ -37,6 +38,7 @@ The Luna machine (Labs): the connection, its GitHub reads, and the Harness windo
 - `RunningBoard.swift` — pure: the Running view's rows (longest running first, found by title or key), the timeline's bars, the pipeline's steps, spend against the ceiling, elapsed time
 - `OpsCharts.swift` — pure: the Floor's tiles (value, change, sparkline), stacked days by repository and engine, the work heatmap, the economy's series, `RepoFilter` and `RepoBoard` (a repository's status, order, counts), `ComplianceFilter` and `ComplianceBoard` (a draft's stage, counts, kinds)
 - `MachineView.swift`
+- `TerminalSteps.swift` — pure: the commands that give Claude Code and Codex the machine's MCP server; the token is only in a variable
 
 ### Settings/
 - `BudgetsPane.swift`
@@ -56,6 +58,7 @@ The Luna machine (Labs): the connection, its GitHub reads, and the Harness windo
 - `ProjectSettingsSheet.swift`
 - `ProjectTabs.swift`
 - `ProjectsPane.swift`
+- `TerminalCard.swift` — the Terminals rows: each token with Revoke, a new one with its steps, shown once
 - `StoragePane.swift` — Machine → Storage: what Docker holds, the cleanup's schedule and limits, and Clean up now (a dry run's list first, the real run only from Remove); `StorageWords`, its words
 
 ### Window/

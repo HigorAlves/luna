@@ -57,7 +57,11 @@ enum CodexFrames {
         var config: [String: Any] = [:]
         if let effort, effort != "default" { config["model_reasoning_effort"] = effort }
         if let mcpConfig { config["mcp_servers.luna"] = server(mcpConfig.url, mcpConfig.token) }
-        if let harness { config["mcp_servers.\(HarnessTools.server)"] = server(harness.url, harness.token) }
+        if let harness {
+            config["mcp_servers.\(HarnessTools.server)"] = server(harness.url, harness.token)
+            // With its address: a config that doesn't have it would refuse one switched off and nothing more.
+            config["mcp_servers.\(HarnessTools.terminalServer)"] = ["url": harness.url, "enabled": false]
+        }
         for (key, value) in mcpOff { config[key] = value }
         if !config.isEmpty { p["config"] = config }
         return p

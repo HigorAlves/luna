@@ -11,6 +11,7 @@ struct JiraInspector: View {
     let row: JiraIssueItem
     let now: Date
     var onOpenTicket: (UUID) -> Void = { _ in }
+    var onDiscuss: ((JiraIssue, UUID?) -> Void)? = nil
     @Environment(JiraWindow.self) private var window
     @Environment(JiraStore.self) private var jira
     @Environment(BoardStore.self) private var boardStore
@@ -88,6 +89,7 @@ struct JiraInspector: View {
                 Text(issue.key).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.primary).textSelection(.enabled)
                 if let site = window.siteTag(of: issue) { JiraSiteTag(name: site) }
                 Spacer(minLength: 4)
+                if let onDiscuss { InspectorIconButton(symbol: TicketTalk.symbol, help: "Discuss in a session") { onDiscuss(issue, row.ticket?.id) } }
                 InspectorIconButton(symbol: "arrow.up.right", help: "Open in Jira (o)") { open(issue.url) }
                 Button { more = true } label: {
                     Image(systemName: "ellipsis").font(.system(size: 11.5)).foregroundStyle(.secondary)

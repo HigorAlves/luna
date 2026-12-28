@@ -158,7 +158,7 @@ final class ClaudeCodeTransport: AgentTransport, @unchecked Sendable {
         return try lock.withLock {
             guard let executable else { throw NotFound() }
             let args = ClaudeStream.arguments(resume: sessionId, permissionMode: permissionMode, model: model, effort: effort,
-                                              denied: SessionToolList.denied(denied + MCPServers.disallowed(MCPServersOff.read(.claudeCode)), kind: .claudeCode, on: guarded))
+                                              denied: SessionToolList.denied(denied + MCPServers.disallowed(HarnessTools.off(MCPServersOff.read(.claudeCode), with: harness)), kind: .claudeCode, on: guarded))
             let (launch, key) = Self.launch(executable: executable.url, path: executable.path, arguments: args, mcpConfig: config,
                                             cwd: cwd, extra: extraEnvironment, billing: billing, secret: secret,
                                             secrets: sessionSecrets, harness: harness)

@@ -23,6 +23,11 @@ enum MachinePanes {
     /// Integrations → GitHub's review bots: `settings/github` saved from its Save.
     static let githubSettings = SettingsAreaDesk(.github, client: client)
 
+    #if !APPSTORE
+    /// Settings → Harness → Terminals: the limited tokens of the agents in them.
+    static let terminals = TerminalDesk(client: client)
+    #endif
+
     /// The connection's own client, so its address and token are the ones set. The test host's reaches nothing.
     static func client() -> MachineClient {
         guard !HookServer.isTestHost else { return MachineClient(tokenPath: nil, tokens: { _ in nil }) }
@@ -66,6 +71,9 @@ enum MachinePanes {
         budgets.forget()
         docker.forget()
         dockerSettings.forget()
+        #if !APPSTORE
+        terminals.forget()
+        #endif
     }
 }
 

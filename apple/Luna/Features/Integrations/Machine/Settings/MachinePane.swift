@@ -16,6 +16,8 @@ struct MachinePane: View {
     var lifecycle: MachineLifecycle = .shared
     /// The connection, or a snapshot's.
     var link: Link = .live
+    /// The agents in your terminals; a snapshot's own.
+    var terminals: TerminalDesk = MachinePanes.terminals
     #endif
 
     @State private var removing = false
@@ -41,6 +43,13 @@ struct MachinePane: View {
                 testRow
             }
             SettingsFootnote(text: tokenFootnote)
+            #if !APPSTORE
+            if terminals.serves {
+                SettingsSectionHeader(title: "Terminals", symbol: "terminal").padding(.top, 10)
+                TerminalCard(desk: terminals, flash: flash)
+                SettingsFootnote(text: TerminalCard.footnote)
+            }
+            #endif
             // The Inbox's notices moved to Settings → Machine → Inbox.
             MachineOpsSettings()
             if group.isShown { MachineWideForm(desk: wide ?? MachinePanes.machineWide, off: group.off) }
@@ -68,6 +77,7 @@ struct MachinePane: View {
         }
         .onDisappear { settings.leave() }
         #if !APPSTORE
+        .task(id: link.status() == .live) { if link.status() == .live { await terminals.load() } }
         // What it said before it went isn't what it says now.
         .onChange(of: link.status()) { _, now in if now != .live { settings.forgetAnswer() } }
         #endif

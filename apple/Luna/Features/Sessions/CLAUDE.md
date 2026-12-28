@@ -83,7 +83,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 
 ### Live/SessionTools/
 - `ChangeDesk.swift` — what sessions propose on the machine's own server: a session's cards, a terminal's, `apply` the one way out
-- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address and the session's limited token
+- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address and the session's limited token; a terminal's (`luna-terminal`) is off in Luna's sessions
 - `OutsideTools.swift` — the mod's: a capability a session
 - `ProposalDesk.swift` — cards held, accept the one way out
 - `ProposalPort.swift` — every write there is
@@ -147,6 +147,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 - `SideQuestion.swift` — `/btw`: the fork's turn, read-only mode, Bring back
 - `Snippets.swift` — + SnippetStore
 - `StallWatch.swift` — a working session gone quiet: 8 minutes with no event, the card's words, the nudge
+- `TicketTalk.swift` — Discuss, pure: where a ticket stands, the draft the composer opens on, the agent and the mode it starts with
 - `TerminalScreen.swift` — the terminal view's grid: ANSI read, scrollback, the alternate screen
 - `TerminalSession.swift` — when it opens, what runs, its keys, the tail read back
 - `ThreadDetail.swift` — Summary · Normal · Detailed, ⌃⌘1–⌃⌘3; a marker's divider
@@ -323,6 +324,9 @@ Moved from the root CLAUDE.md, which keeps a pointer.
   alone (`SessionToolsScanTests` pins it), sends the ticked rows and the hash of what was shown. Merge, close, delete, abort and review have
   no row. No key applies a set; a card takes no click in its first second; text with unseen characters blocks it. A session's sets are
   dismissed as it closes. A terminal's wait in the window's Inbox. A side question does not get the server.
+- Discuss (Labs `sessionTools`, direct build; `TicketTalk`, `BoardNavigator.discuss`) only fills the hero's composer: it never sends and
+  never binds the ticket. While the draft names the ticket, the session starts in the mode that asks (Codex: Read only) unless the chip
+  says another. A mention's record (`SessionMentions.record`) reads memory alone and is always marked untrusted.
 - What an agent asks of you on Luna's MCP (Labs `sessionTools`, `LunaMCPHost.askTools`, listed only while on, for Claude and
   Codex sessions Luna runs): `needs_you {title, why}` puts a step only you can do in Needs you and the notch's Inbox (`SessionAskDesk`,
   three a session at most, gone when the session closes); its call waits for Done or Not now up to 5 minutes and replies which, and a

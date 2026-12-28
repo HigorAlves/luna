@@ -88,6 +88,25 @@ struct MachinePaneSnapshot {
         try write(settings(), try lifecycle(true), link(.live, .answers, #"{"ok":false,"version":"1.4.0","problems":["no GitHub token"]}"#), "connected-problems")
     }
 
+    /// The agents in your terminals: two connected, then the steps of a new one.
+    @Test func terminals() async throws {
+        func entry(_ id: String, _ label: String, used: String, token: String = "") -> String {
+            #"{"id":"\#(id)","label":"\#(label)","session":null,"createdAt":"2026-12-20T10:00:00.000Z","expiresAt":"2027-03-20T10:00:00.000Z","lastUsedAt":\#(used)\#(token)}"#
+        }
+        machine.answer("GET /capabilities", 200, #"{"version":"1","areas":[{"id":"agentMcp","enabled":true}]}"#)
+        machine.answer("GET /agent/tokens", 200, #"{"tokens":[\#(entry("k1", "Terminal", used: #""2026-12-26T10:00:00.000Z""#)),\#(entry("k2", "Work laptop", used: "null"))]}"#)
+        machine.answer("POST /agent/tokens", 201, entry("k3", "Terminal", used: "null", token: #","token":"luna_agent_abcd1234""#))
+        let desk = TerminalDesk(client: { [machine] in MachineClient(transport: machine, tokens: { _ in "t" }) }, isOn: { true })
+        await desk.load()
+        var pane = MachinePane(flash: { _ in }, settings: settings())
+        pane.lifecycle = try lifecycle()
+        pane.link = up
+        pane.terminals = desk
+        try draw(pane.padding(28), "terminals", width: 540)
+        await desk.make("")
+        try draw(pane.padding(28), "terminals-new", width: 540)
+    }
+
     @Test func notConnected() async throws {
         machine.fail("GET /health", .cannotConnectToHost)
         let s = settings()

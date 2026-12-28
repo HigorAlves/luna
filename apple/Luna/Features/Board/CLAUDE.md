@@ -10,7 +10,7 @@ The one board (Luna Plan): tasks, the eight stages, Today, rituals, clocks and b
 - `BoardDayReader.swift` — what the machine says of a planner day (`GET /planner/days/{day}`), read while a ritual's step shows it; without the route, the steps work it out on the Mac
 - `BoardInsightsReader.swift` — reads `/metrics` and `/metrics/series`, only while Insights shows
 - `BoardMachineFacts.swift`
-- `BoardNavigator.swift` — + the band: Board · Today; takes Jira, Git, the board, the calendar and PlanSay in init, so a view asks it (`events(on:)`, `say`) and never reaches a `.shared`
+- `BoardNavigator.swift` — + the band: Board · Today; takes Jira, Git, the board, the calendar and PlanSay in init, so a view asks it (`events(on:)`, `say`) and never reaches a `.shared`; `discuss` opens a session's composer on a ticket or a Jira issue, shown only while `canDiscuss`
 - `BoardPlanUndo.swift`
 - `BoardStore.swift` — one board in LunaStore, a record per task; the old per-project JSON imported once
 - `CreateAndTriage.swift` — New task's Create and triage and Jira's Import and triage: the machine's Start

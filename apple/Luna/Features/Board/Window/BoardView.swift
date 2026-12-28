@@ -895,6 +895,7 @@ struct BoardView: View {
         } else if runs.canStart(t) {
             Button("Start", systemImage: "play.fill") { start(t.id) }
         }
+        if nav.canDiscuss() { Button("Discuss in a session", systemImage: TicketTalk.symbol) { nav.discuss(task: t.id) } }
         if t.pullRequest != nil { Button("Open pull request", systemImage: "arrow.up.right.square") { openPR(t) } }
         Button("Open card", systemImage: "sidebar.trailing") { selectedTask = t.id }
         Button("Open full page", systemImage: "arrow.up.left.and.arrow.down.right") { openPage(t.id) }
