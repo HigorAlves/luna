@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Luna film</title>
+<!--
+  The Luna film's stage: 1920 × 1080, drawn for one moment at a time by film.js. `node scripts/notch/film.mjs serve`
+  opens it with a scrubber; the same script renders it. The scenes are in scenes/, the words in timeline.json.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=block">
+<link rel="stylesheet" href="film.css">
+</head><body>
+<div id="stage">
+  <div id="sky"><i class="stars"></i><i class="stars far"></i></div>
+  <div id="scenes"></div>
+  <div id="floor"></div>
+  <div id="chapter"><b></b></div>
+  <div id="caption"><span></span></div>
+</div>
+<script src="../animations/buddies.js"></script>
+<script src="../animations/moments.js"></script>
+<script src="/apps/site/node_modules/motion/dist/motion.js"></script>
+<script type="module" src="film.js"></script>
+</body></html>
