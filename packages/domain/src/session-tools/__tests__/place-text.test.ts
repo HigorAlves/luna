@@ -88,6 +88,17 @@ describe("a card", () => {
     expect(outside(out)).not.toContain("EVIL");
   });
 
+  it("names the branch or the pull request of a row that goes to GitHub, and the one that it made", () => {
+    const row = { id: "1", state: "applied" as const, message: null, made: null };
+    const pull = { repo: "acme/app", number: 42, title: "EVIL", url: "" };
+    const rows: ChangeSet["rows"] = [
+      { ...row, kind: "pr_open", repo: "acme/app", branch: "feat/csv", base: "main", title: "Export", body: "", as: "ana", made: { key: "acme/app#43", url: "https://github.com/acme/app/pull/43", ticket: null } },
+      { ...row, id: "2", kind: "pr_reply", pr: pull, thread: { id: "T1", path: null, line: null, last: null }, body: "Done", as: "ana" },
+    ];
+    const out = changesAnswer(set({ rows }), "f00d");
+    for (const words of ["1. pr open feat/csv of acme/app: applied. It made acme/app#43", "2. pr reply acme/app#42: applied"]) expect(out).toContain(words);
+  });
+
   it("says of a card that waits what to do with a row that is out of date", () => {
     expect(changesAnswer(set({ state: "open", rows: [] }), "f00d")).toContain("it waits on the user");
     const stale = set({ state: "open", rows: [{ ...set().rows[2]!, state: "open", message: "the text of PLAT-12 changed in Jira since" }] });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type KeptRow, asTicked, boardDescription, changeHash, changeProblems, interrupted, phasesOf, settledState, tickProblems } from "../changes.ts";
+import { type KeptRow, asTicked, boardDescription, changeHash, changeProblems, interrupted, phasesOf, rowName, settledState, tickProblems } from "../changes.ts";
 
 const ref = (id: string | null, key: string | null = null) => ({
   ticket: id ? { id, label: "LUNA-41", title: "Export", column: "Triage" } : null,
@@ -14,6 +14,11 @@ const move = (id: string, on = ref("t1", "PLAT-1")): KeptRow => ({ ...kept, id, 
 const archive = (id: string, reason: "not_needed" | "split" = "not_needed", on = ref("t1")): KeptRow => ({ ...kept, id, kind: "archive", on, reason });
 const plan = (id: string, on = ref("t1")): KeptRow => ({ ...kept, id, kind: "approve_plan", on, plan: { brief: "", steps: 1, risk: "low" } });
 const sendBack = (id: string, on = ref("t1")): KeptRow => ({ ...kept, id, kind: "send_back", on, note: "smaller" });
+const handOff = (id: string, on = ref("t1", "PLAT-1")): KeptRow => ({ ...kept, id, kind: "hand_off", on, title: "Export", description: "", criteria: [], changed: [], branch: null, note: null });
+const pull = { repo: "acme/app", number: 42, title: "Export", url: "https://github.com/acme/app/pull/42" };
+const prOpen = (id: string, branch = "feat/csv", repo = "acme/app"): KeptRow => ({ ...kept, id, kind: "pr_open", repo, branch, base: "main", title: "Export", body: "", as: "ana" });
+const prComment = (id: string): KeptRow => ({ ...kept, id, kind: "pr_comment", pr: pull, body: "Done", as: "ana" });
+const prReply = (id: string): KeptRow => ({ ...kept, id, kind: "pr_reply", pr: pull, thread: { id: "T1", path: "a.ts", line: 3, last: null }, body: "Done", as: "ana" });
 
 describe("changeHash", () => {
   const set = { title: "Split it", why: "Too big", rows: [comment("1"), archive("2")] };
@@ -33,6 +38,11 @@ describe("phasesOf", () => {
   it("runs edits, new tickets, comments, moves, the archive and then the gate's answer", () => {
     const rows = [plan("1", ref("t2")), archive("2"), move("3"), comment("4"), create("5", "a"), edit("6")];
     expect(phasesOf(rows).map((phase) => phase.map((row) => row.id))).toEqual([["6"], ["5"], ["4"], ["3"], ["2"], ["1"]]);
+  });
+
+  it("opens a pull request before what is said, and hands the ticket over last", () => {
+    const rows = [handOff("1"), prReply("2"), prComment("3"), comment("4"), prOpen("5"), create("6", "a")];
+    expect(phasesOf(rows).map((phase) => phase.map((row) => row.id))).toEqual([["6"], ["5"], ["2", "3", "4"], ["1"]]);
   });
 
   it("makes a new ticket after the ones it waits for, whatever their order", () => {
@@ -60,6 +70,17 @@ describe("changeProblems", () => {
     expect(changeProblems([sendBack("1"), archive("2")])).toEqual(["row 1: LUNA-41 is archived in this set, so its gate needs no answer"]);
     // An issue that no ticket holds goes by its key.
     expect(changeProblems([move("1", ref(null, "PLAT-9")), move("2", ref(null, "PLAT-9"))])).toEqual(["row 2: PLAT-9 has another move in this set"]);
+  });
+
+  it("refuses a hand-off with a new text for its ticket: the user hands over what the row shows", () => {
+    expect(changeProblems([edit("1"), handOff("2")])).toEqual(["row 2: LUNA-41 gets a new text in this set, so it cannot be handed over with it. Propose the hand-off once the edit is applied."]);
+    expect(changeProblems([edit("1", ref("t1", "PLAT-1"), "labels"), comment("2"), prComment("3"), handOff("4")])).toEqual([]);
+    expect(changeProblems([handOff("1"), handOff("2")])).toEqual(["row 2: LUNA-41 has another hand-off in this set"]);
+  });
+
+  it("refuses a second pull request of one branch, and takes several comments on one", () => {
+    expect(changeProblems([prOpen("1"), prOpen("2", "feat/csv", "Acme/App")])).toEqual(["row 2: feat/csv of Acme/App has another pull request in this set"]);
+    expect(changeProblems([prOpen("1"), prOpen("2", "feat/pdf"), prComment("3"), prComment("4"), prReply("5")])).toEqual([]);
   });
 
   it("refuses a ticket archived as split with nothing it is split into", () => {
@@ -124,6 +145,12 @@ describe("boardDescription", () => {
   });
 });
 
+describe("rowName", () => {
+  it("is the ticket, the issue, the new ticket, the branch or the pull request that a row is about", () => {
+    expect([comment("1"), move("2", ref(null, "PLAT-9")), create("3", "csv"), prOpen("4"), prComment("5"), prReply("6")].map(rowName)).toEqual(["LUNA-41", "PLAT-9", "csv", "feat/csv of acme/app", "acme/app#42", "acme/app#42"]);
+  });
+});
+
 describe("interrupted", () => {
   it("never has a comment or a new issue sent again when nobody knows that it was made", () => {
     const issue = { site: "acme.atlassian.net", project: "PLAT", type: "Story", parent: null, labels: [], priority: null, fields: {} };
@@ -135,5 +162,10 @@ describe("interrupted", () => {
     expect(interrupted(sending(create("2", "csv")))).toBe("failed");
     expect(interrupted(sending(edit("3")))).toBe("failed");
     expect(interrupted(sending(move("4")))).toBe("failed");
+    expect(interrupted(sending(prComment("5")))).toBe("unknown");
+    expect(interrupted(sending(prReply("5")))).toBe("unknown");
+    // GitHub answers the pull request that is open already, and a ticket is handed over once.
+    expect(interrupted(sending(prOpen("6")))).toBe("failed");
+    expect(interrupted(sending(handOff("7")))).toBe("failed");
   });
 });

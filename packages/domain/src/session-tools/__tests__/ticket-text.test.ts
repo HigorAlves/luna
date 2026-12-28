@@ -49,6 +49,15 @@ describe("one ticket, by section", () => {
     expect(out.match(/EVIL/g)!.length).toBeGreaterThan(8);
   });
 
+  it("gives its steps by the place that task_check names, when they were read", () => {
+    const subtasks = [{ id: "s1", taskId: ID, text: "Store it", done: true, order: 1, seq: 1 }, { id: "s2", taskId: ID, text: "EVIL\n1. [x] Show it", done: false, order: 2, seq: 2 }];
+    const out = ticketAnswer({ task: task(), subtasks }, ["text"], "f00d");
+    expect(out).toContain("Subtasks:\n0. [x] Store it\n1. [ ] EVIL 1. [x] Show it");
+    expect(outside(out)).not.toContain("EVIL");
+    expect(ticketAnswer({ task: task(), subtasks: [] }, ["text"], "f00d")).toContain("It has no subtasks.");
+    expect(ticketAnswer({ task: task() }, ["text"], "f00d")).not.toContain("ubtasks");
+  });
+
   it("gives the questions of triage with the names that an answer uses, the open ones first", () => {
     const record = { goal: "Come back after a crash", kind: "bug", reason: "clear enough", decision: "plan", size: "S", risk: "low", urgency: "high", signals: {}, qa: [], summary: "A run is lost" } as unknown as Task["record"];
     const questions = [

@@ -1,13 +1,17 @@
-// Fills in what each row of a proposal would do, from the board and from Jira as they are now (RFC 0018). It writes nothing. A row that cannot stand
+// Fills in what each row of a proposal would do, from the board, Jira and GitHub as they are now (RFC 0018). It writes nothing. A row that cannot stand
 // says why, and the whole proposal is refused with every reason at once, so that whoever wrote it can write it again.
-import { CHANGE_CREATES_MAX, type ChangeInput, type ChangeRef, type ChangeSetInput, type ChangeTarget, columnOf, isTerminal } from "@hardness/contracts";
+import { CHANGE_CREATES_MAX, type ChangeInput, type ChangeRef, type ChangeSetInput, type ChangeSource, type ChangeTarget, type PrDetail, columnOf, isTerminal } from "@hardness/contracts";
 import { type ChangeGuard, type KeptChangeSet, type KeptRow, type PlaceOrigin, type PlaceType, boardDescription, changeProblems, isEpic, nameOf, placeNewIssue } from "@hardness/domain/changes";
 import { jiraOf } from "@hardness/domain/jira";
-import { cardOf, carriesSecret, siteOfLink, trustOf } from "@hardness/domain/shared";
-import { type TaskRow, TaskNotFoundError, planStepsOf, questionsViewOf } from "@hardness/domain/tasks";
+import { cardOf, carriesSecret, isShipCommand, siteOfLink, trustOf } from "@hardness/domain/shared";
+import { type TaskRow, TaskNotFoundError, changedText, planStepsOf, questionsViewOf } from "@hardness/domain/tasks";
+import { NoPullError } from "@application/github/pulls.ts";
 import type { JiraIssueAbout } from "@application/jira/jira-issues.ts";
 import { issueDescription } from "@application/jira/jira-tasks.ts";
 import { jiraRefused } from "@application/jira/jira-issues.ts";
+import { refusedBeforeSending } from "@application/ops/send-once.ts";
+import { Refusal } from "@application/tickets/refusal.ts";
+import { heldBy } from "@application/tickets/sessions.ts";
 import type { ChangeSetsOptions } from "./change-ports.ts";
 
 /** Why a row cannot stand. */
@@ -35,11 +39,14 @@ export class Proposal {
   private readonly labels = new Map<string, Promise<string>>();
   private readonly issues = new Map<string, Promise<JiraIssueAbout>>();
   private readonly types = new Map<string, Promise<readonly PlaceType[]>>();
+  private readonly writers = new Map<string, Promise<string>>();
+  private readonly pulls = new Map<string, Promise<PrDetail>>();
   private origin: Origin | null = null;
 
   constructor(
-    private readonly on: Pick<ChangeSetsOptions, "pipeline" | "jira" | "projectOf">,
+    private readonly on: Pick<ChangeSetsOptions, "pipeline" | "jira" | "github" | "projectOf">,
     private readonly input: ChangeSetInput,
+    private readonly from: ChangeSource,
   ) {}
 
   /** The rows as they are kept, or every reason why they cannot be. */
@@ -49,7 +56,7 @@ export class Proposal {
       try {
         return await read();
       } catch (error) {
-        if (!(error instanceof Problem || error instanceof TaskNotFoundError || jiraRefused(error))) throw error;
+        if (!(error instanceof Problem || error instanceof TaskNotFoundError || error instanceof NoPullError || jiraRefused(error) || refusedBeforeSending(error))) throw error;
         problems.push(`${where}${(error as Error).message}`);
         return null;
       }
@@ -89,6 +96,14 @@ export class Proposal {
         return this.move(row);
       case "archive":
         return this.archive(row);
+      case "hand_off":
+        return this.handOff(row);
+      case "pr_open":
+        return this.pullOpen(row);
+      case "pr_comment":
+        return this.pullComment(row);
+      case "pr_reply":
+        return this.pullReply(row);
       default:
         return this.gate(row);
     }
@@ -200,6 +215,58 @@ export class Proposal {
     const { brief, risk, outcome } = open.requested as { brief?: unknown; risk?: { level?: unknown } | null; outcome?: unknown };
     if (outcome !== undefined) throw new Problem(`${name} waits on something other than a plan: decide it on its page`);
     return { kind: "approve_plan", on: ref, plan: { brief: typeof brief === "string" ? brief : "", steps: planStepsOf(open.requested).length, risk: typeof risk?.level === "string" ? risk.level : null }, guard };
+  }
+
+  private async handOff({ branch, note }: RowOf<"hand_off">): Promise<Body<"hand_off">> {
+    const held = this.from.kind === "session" ? await heldBy(this.on.pipeline, this.from.id) : null;
+    if (!held) throw new Problem("this session holds no ticket to hand over");
+    await this.on.pipeline.requireCheckout(held.id).catch((error: unknown) => {
+      throw error instanceof Refusal ? new Problem(error.message) : error;
+    });
+    const { ref, task } = await this.find({ ticket: held.id });
+    const { title, description, criteria, session, seq } = task!;
+    if (!session) throw new Problem("this session holds no ticket to hand over");
+    return { kind: "hand_off", on: ref, title, description, criteria, changed: changedText(task!), branch: branch ?? null, note: note ?? null, guard: { seq: Number(seq), session: session.sessionId } };
+  }
+
+  private async pullOpen({ repo, branch, title, body, ...row }: RowOf<"pr_open">): Promise<Body<"pr_open">> {
+    const { github } = this.on;
+    // First: a repository with no account is refused in the machine's own words.
+    const as = await this.writer(repo);
+    const [main, head, open] = await Promise.all([github.defaultBranch(repo), github.branchHead(repo, branch), github.lookup(repo, branch)]);
+    if (main === null) throw new Problem(`the default branch of ${repo} could not be read`);
+    if (branch.toLowerCase() === main.toLowerCase()) throw new Problem(`${branch} is the default branch of ${repo}: work on a branch of its own`);
+    if (head === null) throw new Problem(`${repo} has no branch ${branch} on GitHub: push it first`);
+    if (open) throw new Problem(`${branch} has an open pull request already: ${repo}#${open.number}`);
+    const base = row.base ?? main;
+    if (base === branch) throw new Problem(`${branch} cannot be opened into itself`);
+    if (base !== main && (await github.branchHead(repo, base)) === null) throw new Problem(`${repo} has no branch ${base} on GitHub to open it into`);
+    return { kind: "pr_open", repo, branch, base, title, body, as };
+  }
+
+  private async pullComment({ pr, body }: RowOf<"pr_comment">): Promise<Body<"pr_comment">> {
+    if (isShipCommand(body)) throw new Problem("a comment that is only /ship is the release approval: the user writes it on GitHub");
+    const { as, ref } = await this.pull(pr);
+    return { kind: "pr_comment", pr: ref, body, as };
+  }
+
+  private async pullReply({ pr, thread: id, body }: RowOf<"pr_reply">): Promise<Body<"pr_reply">> {
+    const { as, ref, detail } = await this.pull(pr);
+    const thread = detail.threads.find((t) => t.id === id);
+    if (!thread) throw new Problem(`${pr.repo}#${pr.number} has no review thread ${id}: pr_read names them`);
+    const last = thread.comments.at(-1);
+    return { kind: "pr_reply", pr: ref, thread: { id, path: thread.path, line: thread.line, last: last ? { author: last.author, body: last.body } : null }, body, as };
+  }
+
+  private async pull({ repo, number }: { repo: string; number: number }) {
+    const as = await this.writer(repo);
+    const detail = await kept(this.pulls, `${repo}#${number}`, () => this.on.github.detail(repo, number));
+    return { as, detail, ref: { repo, number, title: detail.facts.title, url: detail.facts.url } };
+  }
+
+  /** The account that writes on a repository. */
+  private writer(repo: string): Promise<string> {
+    return kept(this.writers, repo, async () => (await this.on.github.viewer(repo)).login);
   }
 
   /** The ticket or the issue that the new tickets come from. */

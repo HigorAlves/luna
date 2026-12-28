@@ -20,7 +20,7 @@ type Asked = { name: string; args: unknown; caller: AgentToken; signal: AbortSig
 function wire({ token = MACHINE as string | null, answer = async (_: Asked): Promise<ToolAnswer> => ({ text: "Nothing.", isError: false }) } = {}) {
   const asked: Asked[] = [];
   const tools = {
-    list: Object.entries(SESSION_TOOLS).map(([name, { description, input }]) => ({ name: name as SessionToolName, description, input, readOnly: name !== "changes_propose" })),
+    list: Object.entries(SESSION_TOOLS).map(([name, { description, input, own }]) => ({ name: name as SessionToolName, description, input, readOnly: name !== "changes_propose", own: own ?? false })),
     call: async (name: string, args: unknown, caller: AgentToken, signal?: AbortSignal) => {
       const call = { name, args, caller, signal };
       asked.push(call);
@@ -115,6 +115,27 @@ describe("the MCP server", () => {
     // Answers are JSON; only what waits is a stream.
     expect(types.filter((type) => type?.startsWith("text/event-stream"))).toEqual([]);
     await client.close();
+  });
+
+  it("has the tools of a held ticket for a session alone", async () => {
+    const { connect, make, asked } = wire();
+    const names = async (input?: Record<string, unknown>) => {
+      const { client } = await connect((await make(input)).token);
+      const list = (await client.listTools()).tools.map((t) => t.name);
+      const told = client.getInstructions();
+      const wrote = await client.callTool({ name: "task_comment", arguments: { body: "Done" } });
+      await client.close();
+      return { list, told, wrote };
+    };
+    const terminal = await names({ label: "My terminal" });
+    expect(terminal.list).toEqual(Object.keys(SESSION_TOOLS).filter((name) => !name.startsWith("task_")));
+    expect(terminal.told).not.toContain("task_");
+    expect(terminal.wrote).toMatchObject({ isError: true });
+    expect(asked).toEqual([]);
+    const session = await names();
+    expect(session.list).toContain("task_comment");
+    expect(session.told).toContain("task_status");
+    expect(session.wrote).toMatchObject({ isError: false });
   });
 
   it("gives a tool's own error as one, and a wrong argument too", async () => {

@@ -2,6 +2,7 @@
 // fills in what each row would do and keeps it, and only a person's Apply writes it to Jira and to the board.
 import { z } from "zod";
 
+import { isSafeBranch } from "../github/github.ts";
 import { JIRA_TEXT_MAX, JiraKey } from "../jira/jira-text.ts";
 
 export const CHANGE_ROWS_MAX = 40;
@@ -68,7 +69,17 @@ const Answer = z.object({ kind: z.literal("answer"), on: ChangeTarget, answers: 
 const SendBack = z.object({ kind: z.literal("send_back"), on: ChangeTarget, note: Words.max(2000) }).strict();
 const ApprovePlan = z.object({ kind: z.literal("approve_plan"), on: ChangeTarget }).strict();
 
-export const ChangeInput = z.discriminatedUnion("kind", [Edit, Create, Comment, Move, Archive, Answer, SendBack, ApprovePlan]);
+const Branch = z.string().refine(isSafeBranch, "not a name that git takes for a branch");
+/** What GitHub takes in one text. */
+const PullText = z.string().max(65_536);
+/** The ticket that the session holds goes to the machine's own stages: the machine knows which one it is, so the row names none. */
+const HandOff = z.object({ kind: z.literal("hand_off"), /** The session's branch, as context for the first stage. */ branch: Branch.optional(), note: Words.max(8000).optional() }).strict();
+const PullTarget = z.object({ repo: z.string().max(200).regex(/^[\w.-]+\/[\w.-]+$/, "must be owner/name"), number: z.number().int().min(1) }).strict();
+const PrOpen = z.object({ kind: z.literal("pr_open"), repo: PullTarget.shape.repo, /** On GitHub already: the machine pushes nothing. */ branch: Branch, /** Left out: the default branch. */ base: Branch.optional(), title: Words.max(256), body: PullText.default("") }).strict();
+const PrComment = z.object({ kind: z.literal("pr_comment"), pr: PullTarget, body: PullText.trim().min(1) }).strict();
+const PrReply = z.object({ kind: z.literal("pr_reply"), pr: PullTarget, /** The id of a review thread. */ thread: z.string().min(1).max(200), body: PullText.trim().min(1) }).strict();
+
+export const ChangeInput = z.discriminatedUnion("kind", [Edit, Create, Comment, Move, Archive, Answer, SendBack, ApprovePlan, HandOff, PrOpen, PrComment, PrReply]);
 export type ChangeInput = z.infer<typeof ChangeInput>;
 export type ChangeKind = ChangeInput["kind"];
 
@@ -111,7 +122,7 @@ const Ref = z.object({
 export const ChangeRef = Ref;
 export type ChangeRef = z.infer<typeof ChangeRef>;
 
-/** What a row did: a new ticket's issue and draft. */
+/** What a row made: a new ticket's issue and draft, or a pull request, whose `key` is `owner/name#42`. */
 export const ChangeMade = z.object({ key: z.string().nullable(), url: z.string().nullable(), ticket: z.string().nullable() });
 export type ChangeMade = z.infer<typeof ChangeMade>;
 
@@ -124,6 +135,9 @@ const Row = z.object({
   made: ChangeMade.nullable(),
 });
 const Text = z.union([z.string(), z.array(z.string())]).nullable();
+const Pull = z.object({ repo: z.string(), number: z.number().int(), title: z.string(), url: z.string() });
+/** The account that writes on GitHub. */
+const Writer = z.string();
 
 export const ChangeRow = z.discriminatedUnion("kind", [
   Row.extend({ kind: z.literal("edit"), on: Ref, fields: z.array(z.object({ field: z.enum(["title", "description", "criteria", "labels", "priority"]), before: Text, after: Text })), /** The kinds of block of Jira's description that become plain words. */ loses: z.array(z.string()), /** The pictures of Jira's description, which stay. */ media: z.number().int() }),
@@ -145,6 +159,21 @@ export const ChangeRow = z.discriminatedUnion("kind", [
   Row.extend({ kind: z.literal("answer"), on: Ref, answers: z.array(z.object({ question: z.string(), answer: z.string() })) }),
   Row.extend({ kind: z.literal("send_back"), on: Ref, note: z.string() }),
   Row.extend({ kind: z.literal("approve_plan"), on: Ref, plan: z.object({ brief: z.string(), steps: z.number().int(), risk: z.string().nullable() }) }),
+  Row.extend({
+    kind: z.literal("hand_off"),
+    on: Ref,
+    /** The text that the machine's stages would start on. */
+    title: z.string(),
+    description: z.string(),
+    criteria: z.array(z.string()),
+    /** The parts of it that a session wrote and no person has edited since. `before` is null when the text before is not known. */
+    changed: z.array(z.object({ field: z.enum(["title", "description", "criteria"]), before: Text })),
+    branch: z.string().nullable(),
+    note: z.string().nullable(),
+  }),
+  Row.extend({ kind: z.literal("pr_open"), repo: z.string(), branch: z.string(), base: z.string(), title: z.string(), body: z.string(), as: Writer }),
+  Row.extend({ kind: z.literal("pr_comment"), pr: Pull, body: z.string(), as: Writer }),
+  Row.extend({ kind: z.literal("pr_reply"), pr: Pull, /** The last words of the thread are the ones it answers. */ thread: z.object({ id: z.string(), path: z.string().nullable(), line: z.number().int().nullable(), last: z.object({ author: z.string(), body: z.string() }).nullable() }), body: z.string(), as: Writer }),
 ]);
 export type ChangeRow = z.infer<typeof ChangeRow>;
 

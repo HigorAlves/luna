@@ -87,7 +87,7 @@ import { wait } from "@hardness/domain/pipeline";
 import { type OwnersFound, type OwnersState, applyRiskOverride, approvalRule, outsideSatisfied, ownersStateOf, ruleFiles, sameName } from "@hardness/domain/pipeline";
 import { detectLink, jiraOf, sameLink, splitBranchOf } from "@hardness/domain/jira";
 import { siteName } from "@hardness/domain/shared";
-import { requireFresh } from "@hardness/domain/tasks";
+import { requireFresh, writtenOver } from "@hardness/domain/tasks";
 import { triagedCriteria } from "./triage-criteria.ts";
 import { canonicalJson } from "@hardness/domain/shared";
 export { canonicalJson };
@@ -1488,10 +1488,13 @@ export class Pipeline {
     },
     /** The sequence number the edit was made on: a field it names that changed since is a `StaleSeqError`. */
     ifMatch: number | null = null,
+    /** The session whose edit it is: refused when it holds the ticket no more. */
+    heldBy: string | null = null,
   ): Promise<TaskRow> {
     // Both names of the repository move together, where the machine knows the other one.
     const placed = patch.repoPath !== undefined || patch.repo !== undefined ? await this.placed({ title: "", repoPath: patch.repoPath ?? null, repo: patch.repo ?? null }) : null;
     const fields = await this.store.withTaskLock(id, async (task, tx) => {
+      if (heldBy !== null && (task.state !== "in_session" || task.session?.sessionId !== heldBy)) throw new Refusal(409, "session_mismatch", "this session does not hold the ticket");
       requireFresh(task, Object.entries(patch).filter(([, value]) => value !== undefined).map(([field]) => field), ifMatch);
       const { source, ...given } = patch;
       const rest = { ...given, ...(placed ? { repoPath: placed.repoPath ?? null } : {}), ...(placed && placed.repo !== (task.repo ?? null) ? { repo: placed.repo ?? null } : {}) };
@@ -1519,7 +1522,8 @@ export class Pipeline {
       if (sessionId !== null && task.state === "in_session" && task.session?.sessionId !== sessionId) throw new Refusal(409, "session_mismatch", "this session does not hold the ticket");
       // A moment of its own per write, so a person's edit that began before it does not take it for its own.
       const at = `${new Date().toISOString()} ${randomUUID()}`;
-      await tx.updateTask(id, { editedBySession: { ...task.editedBySession, ...Object.fromEntries(fields.map((field) => [field, at])) } });
+      const session = sessionId !== null && task.state === "in_session" && task.session ? { session: { ...task.session, before: writtenOver(task, fields) } } : {};
+      await tx.updateTask(id, { editedBySession: { ...task.editedBySession, ...Object.fromEntries(fields.map((field) => [field, at])) }, ...session });
       const open = await tx.findOpenApproval(id);
       if (open?.kind === "escalated" && open.requested.auto) await tx.updateApprovalRequested(open, { ...open.requested, auto: null, autoOff: "a session edited this ticket: only a person answers its stops" });
       return tx.recordEvent({ taskId: id, kind: "session.edited", payload: { fields: [...fields], ...(sessionId ? { sessionId } : {}) }, stageRunId: null });
@@ -1531,7 +1535,9 @@ export class Pipeline {
   async notePersonEdit(id: string, fields: readonly string[], seen: Record<string, string>): Promise<void> {
     await this.store.withTaskLock(id, async (task, tx) => {
       const kept = Object.fromEntries(Object.entries(task.editedBySession ?? {}).filter(([field, at]) => !fields.includes(field) || seen[field] !== at));
-      await tx.updateTask(id, { editedBySession: Object.keys(kept).length > 0 ? kept : null });
+      const before = task.session?.before;
+      const session = before ? { session: { ...task.session!, before: Object.fromEntries(Object.entries(before).filter(([field]) => field in kept)) } } : {};
+      await tx.updateTask(id, { editedBySession: Object.keys(kept).length > 0 ? kept : null, ...session });
     });
   }
 

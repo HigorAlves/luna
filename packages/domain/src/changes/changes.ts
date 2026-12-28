@@ -15,6 +15,8 @@ export interface ChangeGuard {
   gate?: string;
   /** The ticket's column: an archive agreed on while the ticket waited is not one of a ticket that is being built. */
   column?: string;
+  /** The session that holds the ticket it hands over. */
+  session?: string;
 }
 
 /** The steps of a row that went through, so that a retry does only the others. */
@@ -35,8 +37,11 @@ export function changeHash(set: { title: string; why: string; rows: readonly Kep
   return createHash("sha256").update(canonicalJson([set.title, set.why, said])).digest("hex").slice(0, 32);
 }
 
-const PHASES: ReadonlyArray<ReadonlyArray<KeptRow["kind"]>> = [["edit"], ["create"], ["comment"], ["move"], ["archive"], ["answer", "send_back", "approve_plan"]];
+const PHASES: ReadonlyArray<ReadonlyArray<KeptRow["kind"]>> = [["edit"], ["create"], ["pr_open"], ["comment", "pr_comment", "pr_reply"], ["move"], ["archive"], ["answer", "send_back", "approve_plan"], ["hand_off"]];
 type Create = Extract<KeptRow, { kind: "create" }>;
+type OnGitHub = Extract<KeptRow, { kind: "pr_open" | "pr_comment" | "pr_reply" }>;
+/** A row that writes on GitHub, and is about no ticket. */
+export const isOnGitHub = <R extends { kind: KeptRow["kind"] }>(row: R): row is Extract<R, { kind: OnGitHub["kind"] }> => row.kind === "pr_open" || row.kind === "pr_comment" || row.kind === "pr_reply";
 const isCreate = (row: KeptRow): row is Create => row.kind === "create";
 
 /** The new tickets, each after the ones it waits for; the ones that wait for each other are left out. */
@@ -67,10 +72,24 @@ export const boardDescription = (board: string, was: string | null, after: strin
 
 /** What a sentence calls it. */
 export const nameOf = ({ ticket, issue }: ChangeRef): string => ticket?.label ?? issue?.key ?? "the ticket";
+/** The same for any row: the ticket, the new one, the branch or the pull request. */
+export function rowName(row: ChangeRow): string {
+  switch (row.kind) {
+    case "create":
+      return row.ref;
+    case "pr_open":
+      return `${row.branch} of ${row.repo}`;
+    case "pr_comment":
+    case "pr_reply":
+      return `${row.pr.repo}#${row.pr.number}`;
+    default:
+      return nameOf(row.on);
+  }
+}
 /** One identity for a ticket and the issue it holds. */
 const idOf = ({ ticket, issue }: ChangeRef): string => ticket?.id ?? `${issue?.site}/${issue?.key}`;
 
-const ONCE: Partial<Record<KeptRow["kind"], string>> = { edit: "edit", move: "move", archive: "archive", answer: "answer to its gate", send_back: "answer to its gate", approve_plan: "answer to its gate" };
+const ONCE: Partial<Record<KeptRow["kind"], string>> = { edit: "edit", move: "move", archive: "archive", answer: "answer to its gate", send_back: "answer to its gate", approve_plan: "answer to its gate", hand_off: "hand-off", pr_open: "pull request" };
 
 /** Why the rows cannot go together, in words for whoever wrote them; none when they can. */
 export function changeProblems(rows: readonly KeptRow[]): string[] {
@@ -87,7 +106,7 @@ export function changeProblems(rows: readonly KeptRow[]): string[] {
       for (const ref of row.after) if (!names.has(ref)) out.push(`row ${row.id}: it waits for ${ref}, which is no new ticket of this set`);
       continue;
     }
-    const [name, id, once] = [nameOf(row.on), idOf(row.on), ONCE[row.kind]];
+    const [name, id, once] = [rowName(row), isOnGitHub(row) ? rowName(row).toLowerCase() : idOf(row.on), ONCE[row.kind]];
     if (once !== undefined) {
       if (seen.has(`${once} ${id}`)) out.push(`row ${row.id}: ${name} has another ${once} in this set`);
       seen.add(`${once} ${id}`);
@@ -95,6 +114,7 @@ export function changeProblems(rows: readonly KeptRow[]): string[] {
     const gate = row.kind === "answer" || row.kind === "send_back" || row.kind === "approve_plan";
     if (gate && ended.has(id)) out.push(`row ${row.id}: ${name} is archived in this set, so its gate needs no answer`);
     if (row.kind === "approve_plan" && texts.has(id)) out.push(`row ${row.id}: ${name} gets a new text in this set, so its plan cannot be approved with it. Send the plan back instead.`);
+    if (row.kind === "hand_off" && texts.has(id)) out.push(`row ${row.id}: ${name} gets a new text in this set, so it cannot be handed over with it. Propose the hand-off once the edit is applied.`);
     if (row.kind === "archive" && row.reason === "split" && creates.length === 0) out.push(`row ${row.id}: ${name} is archived as split, and the set makes no new ticket`);
   }
   const placed = new Set(inOrder(creates).map((row) => row.id));
@@ -114,9 +134,10 @@ export function tickProblems(rows: readonly KeptRow[]): string[] {
   return rows.flatMap((row) => (row.kind === "archive" && row.reason === "split" && row.state === "held" && !made ? [`row ${row.id}: ${nameOf(row.on)} is archived as split, and no new ticket is ticked`] : []));
 }
 
-/** What a row is when nobody knows whether its write was made. Jira has no key for a write, so a comment or a new issue may not go twice; every other
- *  write says the same thing again, and is looked at again before it does. */
+/** What a row is when nobody knows whether its write was made. Jira and GitHub have no key for a write, so a comment or a new issue may not go twice; every
+ *  other write says the same thing again, and is looked at again before it does. */
 export function interrupted(row: KeptRow): "unknown" | "failed" {
+  if (row.kind === "pr_comment" || row.kind === "pr_reply") return "unknown";
   if (row.done.includes("jira")) return "failed";
   return (row.kind === "create" && row.issue !== null) || (row.kind === "comment" && row.on.issue !== null) ? "unknown" : "failed";
 }

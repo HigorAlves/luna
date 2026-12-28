@@ -104,6 +104,8 @@ export const CapabilityArea = z.object({
   /** Jira sites by address, GitHub accounts by credential id. */
   sites: z.array(z.string()).optional(),
   accounts: z.array(z.string()).optional(),
+  /** `agentMcp`: its tools also work the ticket that a session holds, and propose a hand-off and what goes to GitHub. */
+  ownTicket: z.boolean().optional(),
 });
 export type CapabilityArea = z.infer<typeof CapabilityArea>;
 

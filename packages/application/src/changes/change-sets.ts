@@ -4,10 +4,12 @@
 import { randomUUID } from "node:crypto";
 
 import { type ApplyChangesInput, type ChangeSet, type ChangeSetInput, type ChangeSetState, type ChangeSource, type ChangesQuery, OPEN_CHANGE_SETS_MAX, columnOf, isTerminal } from "@hardness/contracts";
-import { type KeptChangeSet, type KeptRow, asTicked, boardDescription, changeHash, changeSetView, interrupted, nameOf, phasesOf, settledState, tickProblems } from "@hardness/domain/changes";
-import { canonicalJson } from "@hardness/domain/shared";
-import { StaleSeqError, type TaskRow, TaskNotFoundError } from "@hardness/domain/tasks";
+import { type KeptChangeSet, type KeptRow, asTicked, boardDescription, changeHash, changeSetView, interrupted, isOnGitHub, nameOf, phasesOf, settledState, tickProblems } from "@hardness/domain/changes";
+import { GITHUB_HOST } from "@hardness/domain/github";
+import { canonicalJson, cardOf } from "@hardness/domain/shared";
+import { StaleSeqError, TEXT_FIELDS, type TaskRow, TaskNotFoundError } from "@hardness/domain/tasks";
 import { jiraRefused } from "@application/jira/jira-issues.ts";
+import { refusedBeforeSending } from "@application/ops/send-once.ts";
 import { Refusal, checkFresh, notFound } from "@application/tickets/refusal.ts";
 import type { ChangeSetsOptions } from "./change-ports.ts";
 import { Proposal, newIssueOf } from "./propose.ts";
@@ -29,7 +31,7 @@ export class ChangeSets {
 
   /** Keeps what was agreed on as a card for the person, with what each row would do; writes nothing else. The same words sent again are the card that waits. */
   async propose(input: ChangeSetInput, from: ChangeSource): Promise<ChangeSet> {
-    const read = await new Proposal(this.on, input).read();
+    const read = await new Proposal(this.on, input, from).read();
     if ("problems" in read) throw new Refusal(400, "changes_invalid", read.problems.join("\n"), { problems: read.problems });
     const { title, why, replaces = null } = input;
     const set: KeptChangeSet = { id: randomUUID(), title, why, from, state: "open", hash: changeHash({ title, why, rows: read.rows }), createdAt: this.now().toISOString(), decidedAt: null, replaces, rows: read.rows, home: read.home };
@@ -109,7 +111,7 @@ export class ChangeSets {
       const rows = set.rows.map((row): KeptRow => {
         if (row.state !== "sending") return row;
         const state = interrupted(row);
-        return { ...row, state, message: state === "unknown" ? "the machine stopped while it was sent, so it may have been made: look in Jira" : "the machine stopped before it was done" };
+        return { ...row, state, message: state === "unknown" ? `the machine stopped while it was sent, so it may have been made: look ${whereOf(row)}` : "the machine stopped before it was done" };
       });
       await this.keep({ ...set, rows, state: settledState(rows) });
     }
@@ -138,6 +140,11 @@ export class ChangeSets {
 
   private async stale(row: KeptRow): Promise<string | null> {
     if (row.kind === "create") return null;
+    if (isOnGitHub(row)) {
+      const repo = row.kind === "pr_open" ? row.repo : row.pr.repo;
+      const { login } = await this.on.github.viewer(repo);
+      return login === row.as ? null : `${repo} is written to as ${login} now, not as ${row.as}`;
+    }
     const { ticket, issue } = row.on;
     const name = nameOf(row.on);
     const { pipeline, jira } = this.on;
@@ -154,12 +161,8 @@ export class ChangeSets {
       case "edit": {
         if (task && !row.done.includes("board")) {
           if (isTerminal(task.state)) return `${name} is over since`;
-          try {
-            checkFresh(task.fieldSeq, boardFields(row), row.guard.seq);
-          } catch (error) {
-            if (error instanceof StaleSeqError) return `the ${error.field} of ${name} changed on the board since`;
-            throw error;
-          }
+          const moved = textMoved(row, task, boardFields(row));
+          if (moved !== null) return moved;
         }
         if (!issue || row.done.includes("jira") || !row.fields.some((f) => f.field !== "criteria")) return null;
         const text = await jira.text(issue.site, issue.key);
@@ -189,6 +192,14 @@ export class ChangeSets {
         return movedOn(row, task!);
       case "comment":
         return null;
+      case "hand_off": {
+        const { state, session, handoff } = task!;
+        if (state === "in_session") return session?.sessionId === row.guard.session ? textMoved(row, task!, TEXT_FIELDS) : `another session holds ${name} now`;
+        if (!handoff) return `no session holds ${name} any more`;
+        // It went through after all, and its answer never came.
+        row.done.push("board");
+        return null;
+      }
       default: {
         const open = (await pipeline.approvals(task!.id)).find((a) => a.decision === null);
         return open?.id === row.guard.gate ? null : `the gate of ${name} was answered since`;
@@ -221,8 +232,8 @@ export class ChangeSets {
       row.state = "applied";
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      row.state = jiraRefused(error) ? "failed" : interrupted(row);
-      row.message = row.state === "unknown" ? `${why}: look in Jira before you do it again` : why;
+      row.state = jiraRefused(error) || refusedBeforeSending(error) ? "failed" : interrupted(row);
+      row.message = row.state === "unknown" ? `${why}: look ${whereOf(row)} before you do it again` : why;
     }
     await this.keep(run.set);
   }
@@ -240,6 +251,16 @@ export class ChangeSets {
         return this.move(row);
       case "archive":
         return this.archive(row, run);
+      case "hand_off":
+        return this.handOff(row);
+      case "pr_open":
+        return this.pullOpen(row);
+      case "pr_comment":
+        await this.on.github.comment(row.pr.repo, row.pr.number, row.body);
+        return;
+      case "pr_reply":
+        await this.on.github.reply(row.pr.repo, row.pr.number, row.thread.id, row.body);
+        return;
       default:
         return this.decide(row, run);
     }
@@ -337,6 +358,24 @@ export class ChangeSets {
     await this.on.pipeline.archive(task.id, row.reason === "split" ? "split" : "cancelled", { onlyFrom: new Set([task.state]), quiet: true, ...(splitInto.length > 0 ? { splitInto } : {}) });
   }
 
+  private async handOff({ on, guard, done, branch, note }: Of<"hand_off">): Promise<string | void> {
+    const { id } = on.ticket!;
+    const task = done.includes("board")
+      ? await this.on.pipeline.get(id)
+      : await this.on.sessions.handoff(id, { sessionId: guard.session!, ...(branch === null ? {} : { branch }), ...(note === null ? {} : { note }) }, guard.seq ?? null);
+    if (task.state === "draft" && !task.handoff?.pending) return cardOf(task).startWhenReady ? "it is a draft on the board, and starts once the tickets it waits for are done" : "it is a draft on the board, and did not start: start it there";
+  }
+
+  private async pullOpen(row: Of<"pr_open">): Promise<string | void> {
+    const { github } = this.on;
+    const { repo, branch, base, title, body } = row;
+    // A first try whose answer was lost may have opened it.
+    const open = await github.lookup(repo, branch);
+    const { number, url } = open ?? (await github.openBranch({ repo: `${GITHUB_HOST}/${repo}`, branch, base, title, body, draft: false }));
+    row.made = { key: `${repo}#${number}`, url, ticket: null };
+    if (open) return `${repo}#${number} was open already for ${branch}`;
+  }
+
   private async decide(row: Of<"answer" | "send_back" | "approve_plan">, { approver }: Run): Promise<string | void> {
     const { pipeline } = this.on;
     const { id } = row.on.ticket!;
@@ -364,7 +403,20 @@ const closed = (set: KeptChangeSet): Refusal => new Refusal(409, "changes_closed
 const guards = (set: KeptChangeSet): string => canonicalJson(set.rows.map((row) => row.guard));
 const busy = (): Refusal => new Refusal(409, "changes_busy", "the proposal is being applied");
 const boardFields = (row: Of<"edit">): string[] => (row.on.ticket ? row.fields.flatMap((f) => (ON_BOARD.has(f.field) ? [f.field] : [])) : []);
+/** Where a person looks for a write that may have been made. */
+const whereOf = (row: KeptRow): string => (isOnGitHub(row) ? "on GitHub" : "in Jira");
 const moveOf = ({ to, fields }: Of<"move">) => ({ to, ...(Object.keys(fields).length > 0 ? { fields } : {}) });
+
+/** Which of `fields` of a ticket's text changed since the row was written; null when none did. */
+function textMoved(row: Of<"edit" | "hand_off">, task: TaskRow, fields: readonly string[]): string | null {
+  try {
+    checkFresh(task.fieldSeq, fields, row.guard.seq);
+    return null;
+  } catch (error) {
+    if (error instanceof StaleSeqError) return `the ${error.field} of ${nameOf(row.on)} changed on the board since`;
+    throw error;
+  }
+}
 
 /** Why a ticket is not where it was when its archive was agreed on; null when it is. */
 function movedOn(row: Of<"archive">, task: TaskRow): string | null {

@@ -12,14 +12,14 @@ const TICKET = "LUNA-14, a ticket's id, or the Jira issue that it holds (acme.at
 const ISSUE = "acme.atlassian.net/PLAT-12, its link, or PLAT-12 when one site has it.";
 const ANY = "LUNA-14, a ticket's id, or a Jira issue (acme.atlassian.net/PLAT-12).";
 
-const KINDS = ["edit", "create", "comment", "move", "archive", "answer", "send_back", "approve_plan"] as const satisfies readonly ChangeKind[];
+const KINDS = ["edit", "create", "comment", "move", "archive", "answer", "send_back", "approve_plan", "hand_off", "pr_open", "pr_comment", "pr_reply"] as const satisfies readonly ChangeKind[];
 
 /** One row as a model writes it: flat, because some clients read no choice between objects. Which fields go with which kind is `ChangeInput`'s to say. */
 export const ProposedRow = z
   .object({
-    kind: z.enum(KINDS).describe("edit, comment, move or archive a ticket or an issue; create a new ticket; answer, send_back or approve_plan at the open gate of a ticket."),
-    on: more(`Every kind but create: ${ANY}`),
-    title: more("edit, create.", 1000),
+    kind: z.enum(KINDS).describe("edit, comment, move or archive a ticket or an issue; create a new ticket; answer, send_back or approve_plan at the open gate of a ticket; hand_off the ticket that this session holds to the machine's own stages; on GitHub: pr_open a pull request, pr_comment on one, or pr_reply on a review thread."),
+    on: more(`edit, comment, move, archive, answer, send_back, approve_plan: ${ANY}`),
+    title: more("edit, create, pr_open.", 1000),
     description: z.string().max(100_000).optional().describe("edit, create: the whole new text, in Markdown. It replaces the old one."),
     criteria: z.array(z.string()).optional().describe("edit, create: every acceptance criterion."),
     labels: z.array(z.string()).optional().describe("edit, create: every Jira label."),
@@ -28,12 +28,17 @@ export const ProposedRow = z
     issueType: more("create: a Jira type. Left out: the type of `of`, or a story under an epic."),
     after: z.array(z.string()).optional().describe("create: the refs of the new tickets that it waits for."),
     fields: z.record(z.string(), z.unknown()).optional().describe("create, move: the Jira fields that jira_options says are needed, by field id, in the shape Jira takes."),
-    body: z.string().max(100_000).optional().describe("comment: its words, in Markdown."),
+    body: z.string().max(100_000).optional().describe("comment, pr_comment, pr_reply: its words, in Markdown. pr_open: the text of the pull request."),
     listNew: z.boolean().optional().describe("comment: the machine adds the list of the new tickets."),
     to: more("move: the Jira status, by name. jira_options says where an issue can go."),
     reason: z.enum(["not_needed", "split"]).optional().describe("archive."),
     answers: z.array(z.object({ question: z.string().describe("Its id or its words, from ticket_read."), answer: z.string() }).strict()).optional().describe("answer: one for each open question."),
-    note: z.string().max(10_000).optional().describe("send_back: what the plan must change."),
+    note: z.string().max(10_000).optional().describe("send_back: what the plan must change. hand_off: what the machine's stages should know, in Markdown."),
+    repo: more("pr_open: owner/name on GitHub."),
+    branch: more("pr_open: the branch, on GitHub already: the machine pushes nothing. hand_off: the branch that this session worked on, if there is one."),
+    base: more("pr_open: the branch it goes into. Left out: the default branch."),
+    pr: more("pr_comment, pr_reply: owner/name#42, or its link."),
+    thread: more("pr_reply: the id of the review thread, from pr_read."),
   })
   .strict();
 export type ProposedRow = z.infer<typeof ProposedRow>;
@@ -43,6 +48,8 @@ interface Tool<S extends z.ZodObject> {
   input: S;
   /** It changes nothing that a person sees. */
   readOnly?: false;
+  /** It is about the ticket that the caller's session holds, so a caller with no session does not get it. */
+  own?: true;
   /** Whether a call reaches Jira or GitHub. */
   outside?: (args: z.output<S>) => boolean;
 }
@@ -80,11 +87,11 @@ export const SESSION_TOOLS = {
   backlog_list: tool({ description: `List the backlog: candidates that are no ticket yet.${MARKED}`, input: z.object({ query: more("Words.") }) }),
   changes_propose: tool({
     description: [
-      "Propose what you and the user agreed on about tickets, as one card. Nothing is written until the user applies it, and they can leave rows out. Propose only after you agreed on it in the conversation.",
+      "Propose what you and the user agreed on about tickets and pull requests, as one card. Nothing is written until the user applies it, and they can leave rows out. Propose only after you agreed on it in the conversation.",
       "Put everything of one decision in one proposal. An edit goes to the board and to Jira. A new ticket gets a Jira issue and a draft on the board, and no work starts.",
       "Break a ticket down: `of` names it, a create for each new ticket, a comment on it with `listNew`, a move to a closed status, and an archive with reason split. An epic stays open: its stories go under it.",
       "A ticket that is not needed: a comment with the reason, a move to a closed status, and an archive with reason not_needed.",
-      "A plan cannot be approved in the same card that edits its ticket.",
+      "A plan cannot be approved, and a ticket cannot be handed over, in the same card that edits its text.",
       "The call waits up to 4 minutes for the user. After that the card still waits, and changes_status says what became of it.",
     ].join("\n"),
     readOnly: false,
@@ -101,6 +108,31 @@ export const SESSION_TOOLS = {
       replaces: z.uuid().optional().describe("The id of a proposal of yours that waits, which this one takes the place of."),
     }),
     outside: always,
+  }),
+  task_read: tool({ own: true, description: `Read the ticket that this session holds: its text, its subtasks by their place from 0, what triage found, and its comments.${MARKED}`, input: z.object({}) }),
+  task_comment: tool({
+    own: true,
+    readOnly: false,
+    description: "Post a comment on the ticket that this session holds, for the user to read on the board. Say where things stand: what was done, what is next, what you need. A few short paragraphs or a list.",
+    input: z.object({ body: text("The comment, in Markdown.", 8000) }),
+  }),
+  task_status: tool({
+    own: true,
+    readOnly: false,
+    description: "Say where the ticket that this session holds stands. waitingOnYou or blocked puts it in front of the user: say why in `reason`. It approves, answers and moves nothing.",
+    input: z.object({ state: z.enum(["working", "waitingOnYou", "blocked", "done", "failed"]), reason: more("Why it waits or is blocked, in a sentence."), phase: more("The step of your workflow: plan, implement, qa.", 60) }),
+  }),
+  task_check: tool({
+    own: true,
+    readOnly: false,
+    description: "Tick, or untick, a subtask of the ticket that this session holds.",
+    input: z.object({ index: z.number().int().min(0).describe("Its place, from 0."), done: z.boolean().optional().describe("false unticks it.") }),
+  }),
+  task_update: tool({
+    own: true,
+    readOnly: false,
+    description: "Change the text of the ticket that this session holds, on the board alone. Each part replaces the old one whole. The user sees that a session wrote it. To change its Jira issue too, propose an edit with changes_propose.",
+    input: z.object({ title: more("The new title.", 200), description: z.string().max(100_000).optional().describe("The whole new description, in Markdown."), criteria: z.array(text("One criterion.", 500)).max(30).optional().describe("Every acceptance criterion.") }),
   }),
   changes_status: tool({
     description: "What became of your proposals: what the user applied, left out or put away, and the keys of the new tickets.",

@@ -1,6 +1,6 @@
 // One ticket as a session reads it (RFC 0018): what the machine says of it in its own words, and every word that somebody wrote between marks.
 // The machine cannot tell a text that the user typed from one that Luna copied from an issue, so it marks both. Pure.
-import type { Comment, Task, TaskDetail, TaskDiff, TaskPrView, TaskTimeline } from "@hardness/contracts";
+import type { Comment, Subtask, Task, TaskDetail, TaskDiff, TaskPrView, TaskTimeline } from "@hardness/contracts";
 
 import { statusLabel } from "@domain/tasks/ticket-facts.ts";
 import { duration } from "@domain/tasks/task-timeline.ts";
@@ -16,6 +16,8 @@ export interface TicketReads {
   task: Task;
   detail?: TaskDetail;
   comments?: readonly Comment[];
+  /** In their order: a step is named by its place, from 0. */
+  subtasks?: readonly Subtask[];
   timeline?: TaskTimeline;
   pr?: TaskPrView;
   diff?: TaskDiff;
@@ -58,11 +60,12 @@ function head(task: Task): string {
   ]);
 }
 
-function text({ task }: TicketReads): string {
+function text({ task, subtasks }: TicketReads): string {
   return [
     `# ${cleanLine(task.title)}`,
     task.description || "It has no description.",
     task.criteria.length > 0 ? `Acceptance criteria:\n${bullets(task.criteria.map(line))}` : "It has no acceptance criteria.",
+    subtasks && (subtasks.length > 0 ? `Subtasks:\n${subtasks.map((step, i) => `${i}. [${step.done ? "x" : " "}] ${line(step.text)}`).join("\n")}` : "It has no subtasks."),
     parts([task.projectRef && `Project: ${task.projectRef.name}`, task.repo && `Repository: ${task.repo}`, task.labelRefs.length > 0 && `Labels: ${task.labelRefs.map((l) => l.name).join(", ")}`, task.dueAt && `Due: ${task.dueAt}`]),
   ].filter(Boolean).join("\n\n");
 }
