@@ -68,7 +68,8 @@ enum MentionSources {
         var entries: [MentionEntry] = []
         for m in named {
             if let body = await body(m.ref, tokens: tokens, stores: stores) {
-                entries.append(MentionEntry(token: m.token, kind: m.ref.source.kind, body: body, untrusted: untrusted(m.ref, stores: stores)))
+                entries.append(MentionEntry(token: m.token, kind: m.ref.source.kind, body: body, untrusted: untrusted(m.ref, stores: stores),
+                                            record: record(m.ref, stores: stores)))
             }
         }
         var numbered = ""
@@ -84,6 +85,12 @@ enum MentionSources {
         guard case .task(let id) = ref else { return mark(ref, task: nil, ticket: nil) }
         let store = stores.board
         return mark(ref, task: store.task(id), ticket: store.tickets?.tickets[MachineBoardMap.wire(id)])
+    }
+
+    /// What the Harness says of a ticket beside its text, while the session tools are on.
+    private static func record(_ ref: MentionRef, stores: MentionStores) -> String? {
+        guard stores.flags.isOn(.sessionsPro), case .task(let id) = ref, let ticket = stores.board.tickets?.tickets[MachineBoardMap.wire(id)] else { return nil }
+        return SessionMentions.record(ticket, facts: stores.board.task(id)?.machine)
     }
 
     /// Whose words a mention is made of; nil for the user's own.

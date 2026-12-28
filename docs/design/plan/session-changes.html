@@ -135,6 +135,28 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     <li>In the notch: one line, "Claude Code proposes: Split the checkout story", and Read it.</li>
   </ul>
 </section>
+
+<section>
+  <h2>Where it starts: Discuss</h2>
+  <p>One glyph, two speech bubbles, in each place that shows a ticket or an issue: a card's menu, the ticket sidebar and the ticket page beside its other icons, a Jira row's menu, and the Jira inspector. It opens the composer on a draft. You change the draft and you send it.</p>
+  <div class="tablewrap"><table>
+    <tr><th>The ticket</th><th>The draft asks</th></tr>
+    <tr><td>No work yet</td><td>What is not clear, what is missing, and if it is too big for one ticket.</td></tr>
+    <tr><td>After triage</td><td>What you must decide, what the agent recommends, and why.</td></tr>
+    <tr><td>In progress</td><td>What is finished, what stops it, and what comes next.</td></tr>
+    <tr><td>Done</td><td>What was done, what was left out, and if it needs a follow-up ticket.</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2>From a terminal</h2>
+  <p>Settings → Harness has a Terminals card under the connection. Each token is a row: its name, when it was last used, when it ends, and Revoke. The last row makes a new one.</p>
+  <ul>
+    <li>A new token takes the last row's place with its steps: the token, Claude Code, Codex, and Codex's wait. Each has Copy.</li>
+    <li>The token shows its last four characters. "Copy the token now" stays until Done, because Luna does not show it again.</li>
+    <li>Luna runs none of the commands.</li>
+  </ul>
+</section>
 </main>
 <script>
 const svg = (d) => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;

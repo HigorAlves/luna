@@ -311,21 +311,49 @@ final class BoardNavigator {
         return sessionPick
     }
 
-    /// A new session asked for from the notch's chat: its folder and the
-    /// words for the composer, taken once by the window's Sessions. Only put
-    /// in the composer: nothing starts until the user sends it.
-    private(set) var composePick: (text: String, folder: URL)? = nil
+    /// A new session asked for from elsewhere: its folder and the words for
+    /// the composer, taken once by the window's Sessions. Only put in the
+    /// composer: nothing starts until the user sends it.
+    struct Compose: Equatable {
+        var text: String
+        /// Nil: not known on this Mac, so the composer asks for it.
+        var folder: URL?
+        /// The ticket or the issue it is about, named in the text (`TicketTalk`).
+        var discusses: SessionMention? = nil
+    }
+    private(set) var composePick: Compose? = nil
     private(set) var composeAsks = 0
 
     /// The window, on a new session in `folder`, its composer holding `text`.
-    func compose(_ text: String, in folder: URL) {
-        composePick = (text, folder)
+    func compose(_ text: String, in folder: URL) { compose(Compose(text: text, folder: folder)) }
+
+    private func compose(_ ask: Compose) {
+        composePick = ask
         composeAsks += 1
         WindowOpener.openBoard()
     }
 
+    /// Whether a session can talk a ticket over: the session tools are on, and the Harness keeps the board. Tests hand in their own.
+    @ObservationIgnored var canDiscuss: @MainActor () -> Bool = { SessionToolDesk.holdsTickets() }
+
+    /// Discuss on a ticket: a draft that fits where it stands, in its project's folder. It binds nothing.
+    func discuss(task id: UUID) {
+        guard canDiscuss(), let task = board.task(id) else { return }
+        let token = SessionMentions.token(task: task, board: board.board)
+        compose(Compose(text: TicketTalk.draft(token, TicketTalk.moment(task)), folder: board.folder(of: task.projectId),
+                        discusses: SessionMention(token: token, ref: .task(id))))
+    }
+
+    /// Discuss on a Jira issue: its ticket's when the board has one. `project` is the board's project that follows the issue's.
+    func discuss(issue: JiraIssue, ticket: UUID?, project: UUID?) {
+        if let ticket, board.task(ticket) != nil { return discuss(task: ticket) }
+        guard canDiscuss() else { return }
+        compose(Compose(text: TicketTalk.draft(issue.key, TicketTalk.moment(issue)), folder: board.folder(of: project),
+                        discusses: SessionMention(token: issue.key, ref: .jira(issue.id))))
+    }
+
     /// The new session asked for, once.
-    func takeCompose() -> (text: String, folder: URL)? {
+    func takeCompose() -> Compose? {
         defer { composePick = nil }
         return composePick
     }

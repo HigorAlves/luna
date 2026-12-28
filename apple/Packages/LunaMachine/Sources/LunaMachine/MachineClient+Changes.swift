@@ -39,6 +39,11 @@ extension MachineClient {
         return try await send("POST", ChangePaths.tokens, body: Body(label: label, session: session, hours: hours), accept: [201])
     }
 
+    /// A token for a terminal: no session holds it, and the machine says how long it lives.
+    public func makeAgentToken(label: String) async throws -> AgentToken {
+        try await send("POST", ChangePaths.tokens, body: ["label": label], accept: [201])
+    }
+
     /// The tokens that work now, a session's and a terminal's.
     public func agentTokens() async throws -> [AgentTokenEntry] {
         let read: AgentTokenEntries = try await send("GET", ChangePaths.tokens)

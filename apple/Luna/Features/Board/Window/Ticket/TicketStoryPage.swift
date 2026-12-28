@@ -289,6 +289,7 @@ struct TicketStoryPage: View {
                 if let at = TaskWords.position(of: task.id, in: order) { Text(at).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit() }
                 step("chevron.up", "Previous ticket", -1)
                 step("chevron.down", "Next ticket", 1)
+                if nav.canDiscuss() { InspectorIconButton(symbol: TicketTalk.symbol, help: "Discuss in a session") { nav.discuss(task: task.id) } }
                 InspectorIconButton(symbol: "link", help: "Copy link") { copyLink() }
                 InspectorIconButton(symbol: "ellipsis", help: "More (x)") { _ = desk.take(KeyInput(KeyStroke("x"))) }
             }

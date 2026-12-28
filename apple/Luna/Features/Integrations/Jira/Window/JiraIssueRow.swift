@@ -126,6 +126,7 @@ struct JiraIssueRow: View {
     /// Its site fails: the lozenge at 0.6.
     var stale = false
     var onMove: () -> Void = {}
+    var onDiscuss: (() -> Void)? = nil
 
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -166,15 +167,20 @@ struct JiraIssueRow: View {
         .onHover { hovering = $0 }
         .animation(Motion.fade(reduceMotion), value: hovering)
         .onTapGesture(perform: onPick)
+        .contextMenu { if onDiscuss != nil { actions } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityLabel(row, story: story, due: due, site: site))
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default, onPick)
-        .accessibilityActions {
-            if story.action == .move { Button("Move in Jira", action: onMove) }
-            if let tag = row.ticket { Button("Open the ticket") { onOpenTicket(tag.id) } }
-            else if story.action == .importIssue, importOff == nil, !story.importing { Button(JiraImportWords.rowChip, action: onImport) }
-        }
+        .accessibilityActions { actions }
+    }
+
+    /// What the row does beside opening: its menu, and VoiceOver's actions.
+    @ViewBuilder private var actions: some View {
+        if story.action == .move { Button("Move in Jira", action: onMove) }
+        if let tag = row.ticket { Button("Open the ticket") { onOpenTicket(tag.id) } }
+        else if story.action == .importIssue, importOff == nil, !story.importing { Button(JiraImportWords.rowChip, action: onImport) }
+        if let onDiscuss { Button("Discuss in a session", systemImage: TicketTalk.symbol, action: onDiscuss) }
     }
 
     private var rowFill: Color {

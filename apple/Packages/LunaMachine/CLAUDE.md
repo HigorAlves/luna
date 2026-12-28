@@ -19,7 +19,7 @@ Local package. Luna's client for the Luna machine (luna's HTTP API): wire types,
 - `MachineGitHubActivity.swift` — GitHub's feed, a PR's story and checks, a line comment: the wire types
 - `MachineDate.swift` — the backend's times, with or without a fraction
 - `MachineDate.swift` — the backend's times, with or without a fraction
-- `MachineClient+Changes.swift` — `/changes` (read, apply, dismiss) and `/agent/tokens`
+- `MachineClient+Changes.swift` — `/changes` (read, apply, dismiss) and `/agent/tokens` (a session's, and a terminal's with no session)
 - `MachineClient+GitHub.swift`
 - `MachineClient+Inbox.swift` — the inbox (`?state=`), its item's facts, the hints (`act`), the digest, the notices with their words
 - `MachineClient+Jira.swift`

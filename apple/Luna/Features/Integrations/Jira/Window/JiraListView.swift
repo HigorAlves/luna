@@ -10,6 +10,8 @@ import AppKit
 struct JiraListView: View {
     var onSearch: () -> Void = {}
     var onOpenTicket: (UUID) -> Void = { _ in }
+    /// Discuss: the issue, and its ticket when the board has one.
+    var onDiscuss: ((JiraIssue, UUID?) -> Void)? = nil
     /// The window's inspector, shown or hidden from the band's end as on the board.
     var inspector: Binding<Bool>? = nil
     @Environment(JiraWindow.self) private var window
@@ -264,7 +266,8 @@ struct JiraListView: View {
                              onOpenTicket: onOpenTicket,
                              story: listed.stories[r.id] ?? Self.noStory,
                              stale: isStale(r, now: now),
-                             onMove: { window.moving = window.issue(for: r) })
+                             onMove: { window.moving = window.issue(for: r) },
+                             onDiscuss: onDiscuss.map { discuss in { discuss(r.issue, r.ticket?.id) } })
                     .id(r.id)
             }
         }

@@ -29,7 +29,7 @@ Jira as the Luna machine has it: issue types, links, sync, inbox rules and windo
 - `JiraFeedView.swift` — What changed: the filters, days, the seen line, Mark all seen
 - `JiraInspector.swift` — 400 pt: the header, the sync card, Activity · Comments · Description, the foot
 - `JiraInspectorParts.swift` — the inspector's sync card, Activity, Comments, Description
-- `JiraIssueRow.swift` — + JiraInk, JiraTypeTile, JiraLozengeView, JiraTicketChip: two lines, the second says what is happening
+- `JiraIssueRow.swift` — + JiraInk, JiraTypeTile, JiraLozengeView, JiraTicketChip: two lines, the second says what is happening; its menu has Discuss while a session can take the issue
 - `JiraListView.swift` — the band (its line, Luna's work · Jira status, the pill, Filter, New issue), the notices, the groups or the feed, the keys; JiraNotSetUpCard; "Connect a Harness" with none
 - `JiraMachineViews.swift` — the site's tag, what can't be read, Move, a send's facts and failure
 - `JiraSheets.swift` — New issue, Comment in Jira

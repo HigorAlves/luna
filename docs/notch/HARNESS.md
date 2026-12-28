@@ -126,6 +126,22 @@ A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its 
 - A set of a session goes with the session. The session is told how many rows were applied, failed or left out, and the set's id.
 - A set that a terminal proposes waits in the window's Inbox, with the same card.
 
+**Discuss** opens a new session on a ticket or on a Jira issue (`BoardNavigator.discuss`, `TicketTalk`). It is in a card's menu on the board, in the ticket sidebar, on the ticket page, in a Jira row's menu and in the Jira inspector.
+
+- The composer opens in the project's folder with a draft that names the ticket. The draft fits where the ticket stands: before work starts, after triage, during the work, or after it. You change it and you send it.
+- An issue that has a ticket on the board opens the ticket. If this Mac does not know the project's folder, the composer asks for one.
+- The session starts in the mode that asks before each change to a file. For Codex, that is Read only. The mode chip can change it.
+- A discussion does not bind the ticket. Only an agent with these tools can hold one: another agent changes to Claude Code.
+- A mention of a ticket also carries its record while Session tools are on: what triage decided, the open questions, the progress, the tests and the last run (`SessionMentions.record`). It is always between the untrusted marks, because agents wrote most of it.
+
+**A terminal** gets the same server from Settings → Harness → Terminals (`TerminalDesk`, `TerminalSteps`).
+
+- "Make a token" asks the machine for a limited token and shows the commands for Claude Code and Codex. You run them. Luna changes no config of theirs.
+- Luna shows the token's last four characters, copies it once whole, and keeps it nowhere. The configs name a variable, `LUNA_HARNESS_TOKEN`, and not the token.
+- A token lives 90 days. Revoke ends it at once. It also stays valid when Session tools go off.
+- The server's name there is `luna-terminal`. It is switched off in the sessions that Luna runs, because each of those has a server and a token of its own.
+- Codex ends a tool call after 60 seconds. A proposal waits 4 minutes, so the steps also show the line `tool_timeout_sec = 300`.
+
 Merge, close, delete, abort and review have no row. A session cannot propose them for the machine's tickets.
 
 A Claude Code run launched while the tools are on is also denied `~/.config/hardness` (Read, Edit and Bash rules), a session already open included from its next turn; a run launched without the rule has none of these tools. Its MCP server's token is in a file only this user reads, gone once it was read, never in an argv, and the server answers the one process it was started for. Codex has no such rules: a Codex session with a shell can read any file of yours, that one too.

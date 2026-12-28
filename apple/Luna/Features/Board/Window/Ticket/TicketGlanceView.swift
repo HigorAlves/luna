@@ -93,6 +93,7 @@ struct TicketGlanceView: View {
                     .help("Stacked on \(stack.parent?.identifier ?? "its parent")")
             }
             Spacer(minLength: 4)
+            if nav.canDiscuss() { InspectorIconButton(symbol: TicketTalk.symbol, help: "Discuss in a session") { nav.discuss(task: task.id) } }
             if onOpenPage != nil { InspectorIconButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open the full page (↩)") { open(nil) } }
             InspectorIconButton(symbol: "xmark", help: "Close (esc)", action: onBack)
         }

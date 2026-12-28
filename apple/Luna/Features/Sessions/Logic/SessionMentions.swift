@@ -1,4 +1,5 @@
 import Foundation
+import LunaMachine
 
 /// What an `@` mention in a session's composer stands for.
 enum MentionRef: Hashable, Codable, Sendable {
@@ -89,6 +90,8 @@ struct MentionEntry: Equatable, Sendable {
     var body: String
     /// Whose words it is made of, when others wrote it: set apart as untrusted, after the cut.
     var untrusted: String? = nil
+    /// What the Harness's agents wrote about it: always set apart, also beside a text that is the user's own.
+    var record: String? = nil
 }
 
 /// Which rows the query's shape puts first.
@@ -367,6 +370,32 @@ enum SessionMentions {
         return lines.joined(separator: "\n") + "\n\n" + BoardLogic.briefPrompt(for: task)
     }
 
+    /// What the Harness found and did about a ticket, from what the board holds; nil before it did a thing. Its agents
+    /// wrote most of it. The plan's steps, the runs and the findings are `ticket_read`'s.
+    nonisolated static func record(_ ticket: MachineTicket, facts: BoardMachineFacts?) -> String? {
+        func said(_ parts: String?...) -> String { parts.compactMap { $0.map { OutgoingText.line($0) } }.filter { !$0.isEmpty }.joined(separator: ": ") }
+        var lines: [String] = []
+        if let r = ticket.card.record {
+            lines.append("Triage: " + [r.kind, "size \(r.size)", r.risk.map { "risk \($0)" }, r.priority].compactMap { $0 }.joined(separator: " · "))
+            if let goal = r.goal { lines.append(said("Goal", goal)) }
+            if let decision = r.decision { lines.append(said("Decision", decision, r.reason)) }
+        }
+        let open = ticket.state == "awaiting_answers" ? QuestionPage(ticket).questions : []
+        if !open.isEmpty {
+            lines.append("Open questions:\n" + open.map { "- " + OutgoingText.line($0.text) + ($0.recommended.map { " (it recommends: \(OutgoingText.line($0)))" } ?? "") }.joined(separator: "\n"))
+        }
+        if ticket.state == "awaiting_approval" { lines.append("Plan: waits for the user's approval") }
+        if let phase = facts?.phase { lines.append("Build: slice \(phase.n) of \(phase.of), \(OutgoingText.line(phase.name))") }
+        if let now = facts?.activity { lines.append(said("Now", now.label)) }
+        if let facts, facts.criteriaDone > 0 { lines.append("Criteria passed: \(facts.criteriaDone) of \(facts.criteriaTotal)") }
+        if let tests = ticket.card.tests { lines.append("Tests: \(tests.passed) of \(tests.total) pass") }
+        if let diff = ticket.card.diff { lines.append("Changes: +\(diff.added) −\(diff.removed)") }
+        if let check = facts?.failedCheck { lines.append(said("Failed check", check)) }
+        if let wait = facts?.shipWait { lines.append(said("Ship", wait.why)) }
+        if let run = ticket.card.lastRun { lines.append("Last run: \(run.stage) · " + said(run.outcome ?? "ended", run.summary)) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     nonisolated static func context(pull p: GitPull) -> String {
         var lines = [GitAgentJob.header(p), "Title: \(p.pr.title)"]
         var who = "By @\(p.pr.author)"
@@ -430,7 +459,8 @@ enum SessionMentions {
         guard !entries.isEmpty else { return "" }
         let items = entries.map { e in
             let body = JiraCommentDigest.cut(e.body, tokens: tokens)
-            return "@\(e.token) · \(e.kind)\n" + (e.untrusted.map { SessionToolText.untrusted($0, body) } ?? body)
+            let record = e.record.map { "\n\n" + SessionToolText.untrusted("the ticket's record", JiraCommentDigest.cut($0, tokens: tokens / 3)) }
+            return "@\(e.token) · \(e.kind)\n" + (e.untrusted.map { SessionToolText.untrusted($0, body) } ?? body) + (record ?? "")
         }
         return "\n\n" + heading + "\n\n" + items.joined(separator: "\n\n")
     }

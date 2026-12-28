@@ -135,3 +135,13 @@ The first three change only the machine.
 - **A terminal's set shows in the window's Inbox only while Session tools are on.**
 - A side question does not get the server.
 - A machine at `localhost` behind a proxy is not covered: Luna's exception for proxies names 127.0.0.1.
+
+### 5. `feat/discuss-ticket`
+
+- **Discuss opens a draft and sends nothing.** An issue that has a ticket on the board opens the ticket, because the ticket holds the record of the work.
+- **A Codex discussion starts on Read only.** Codex's Standard mode writes in the project without asking.
+- **A mention's record comes from what the board already holds.** It does not read the plan's steps or the runs: `ticket_read` does. So a plan is only said to wait for approval.
+- **A terminal's server has a name of its own**, `luna-terminal`, and Luna switches it off in the sessions that it runs. With one name, Codex would send the terminal's token in place of the session's.
+- **The token is a variable's value.** Both CLIs read `LUNA_HARNESS_TOKEN` when they run, so no config file holds it (verified on Claude Code 2.1.352 and Codex 0.180.0).
+- **Codex needs one more line**, `tool_timeout_sec = 300`: `codex mcp add` has no option for it.
+- A terminal's token stays valid when Session tools go off. It ends after 90 days, or with Revoke.

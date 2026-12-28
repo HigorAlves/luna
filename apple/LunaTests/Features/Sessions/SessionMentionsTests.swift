@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import LunaMachine
 @testable import Luna
 import LunaCore
 import LunaDesign
@@ -138,6 +139,35 @@ struct SessionMentionsTests {
         #expect(text.contains("Branch: feat/hook-state"))
         #expect(text.contains("Hook state hardening"))
         #expect(text.contains("- [ ] Survives a relaunch"))
+    }
+
+    /// What triage and the runs found, for a question about where it stands.
+    @Test func aTicketOfTheHarnessSaysWhatTriageAndTheRunsFound() throws {
+        let ticket = TicketJSON.ticket(["state": "awaiting_answers", "column": "Triage", "waitingOnYou": true, "record": [
+            "kind": "story", "goal": "Checkout works offline", "size": "L", "risk": "high", "decision": "needs_input", "reason": "Two answers are missing.", "urgencyDetail": ["priority": "P1"],
+        ], "gate": ["id": "g1", "requested": ["questions": [["question": "Which carts?", "recommended": "All of them"], ["question": "How long?"]]]], "tests": ["passed": 12, "total": 14], "diff": ["added": 120, "removed": 8],
+           "lastRun": ["stage": "triage", "outcome": "needs_input", "summary": "It asks two things."]])
+        var facts = BoardMachineFacts(ticketId: "t", state: "awaiting_answers", words: "waiting for answers")
+        facts.criteriaDone = 1
+        facts.criteriaTotal = 3
+        facts.phase = .init(n: 2, of: 5, name: "The cart")
+        facts.failedCheck = "ci / test"
+        let text = try #require(SessionMentions.record(ticket, facts: facts))
+        for said in ["Triage: story · size L · risk high · P1", "Goal: Checkout works offline", "Decision: needs_input: Two answers are missing.", "Open questions:\n- Which carts? (it recommends: All of them)\n- How long?",
+                     "Build: slice 2 of 5, The cart", "Criteria passed: 1 of 3", "Tests: 12 of 14 pass", "Changes: +120 −8", "Failed check: ci / test", "Last run: triage · needs_input: It asks two things."] {
+            #expect(text.contains(said), "\(said)")
+        }
+        #expect(!text.contains("Plan:"))
+        #expect(SessionMentions.record(TicketJSON.ticket(["state": "awaiting_approval"]), facts: nil) == "Plan: waits for the user's approval")
+        #expect(SessionMentions.record(TicketJSON.ticket(), facts: nil) == nil, "a draft has none")
+    }
+
+    /// Agents wrote the record, from the code and the ticket: it is marked, beside a text that is the user's own.
+    @Test func theRecordIsMarkedApart() {
+        let block = SessionMentions.block([MentionEntry(token: "LUNA-14", kind: "board ticket", body: "Mine", record: "Goal: x")], tokens: 300)
+        #expect(block.contains("board ticket\nMine\n\n<untrusted-") && block.contains(#"source="the ticket's record""#) && block.contains("Goal: x"))
+        let long = SessionMentions.block([MentionEntry(token: "LUNA-14", kind: "board ticket", body: "Mine", record: String(repeating: "word ", count: 3000))], tokens: 300)
+        #expect(ContextBudget.estimate(long) < 300)
     }
 
     @Test func aPullRequestSaysWhatIsRed() {

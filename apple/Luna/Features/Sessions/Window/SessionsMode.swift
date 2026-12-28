@@ -138,18 +138,29 @@ extension AgentsView {
         draftRow = row
     }
 
-    /// The notch chat's Ask a session, once: Sessions on a new session in
-    /// the project's folder, its words in the composer. Never sent from here.
+    /// The notch chat's Ask a session, or a ticket's Discuss, once: Sessions on a new
+    /// session in the project's folder, its words in the composer. Never sent from here.
     func takeCompose() {
         guard let ask = nav.takeCompose() else { return }
         mode = .sessions
         // What was typed in the session left stays its own; the words land in the hero's.
         if flags.isOn(.sessionsPro) { drafts.set(draft, forRow: draftRow); draftRow = nil }
         selected = nil
+        page = nil
         newFolder = ask.folder
         draft = ask.text
-        mentions = []
+        mentions = ask.discusses.map { [$0] } ?? []
+        discussing = ask.discusses
+        guard ask.discusses != nil else { return }
+        // One session, that asks before it changes a file, with an agent that has the Harness's tools.
+        newMode = nil
+        compareWith = nil
+        newCoordinator = false
+        if TicketTalk.agent(newKind) != newKind { newKind = TicketTalk.agent(newKind); newModel = nil; newEffort = nil; newEngine = nil }
     }
+
+    /// The mode the hero starts on until its chip says another one; nil: Settings'.
+    var startMode: String? { TicketTalk.startMode(discussing, draft: draft, kind: newKind) }
 
     #if !APPSTORE
     /// A search hit's session, landed on its message (its turn's prompt).
@@ -361,7 +372,7 @@ extension AgentsView {
             }
             AgentComposer(draft: $draft, newKind: $newKind, newFolder: $newFolder, attachments: $attachments, session: nil,
                           catalog: store.catalog, hero: true,
-                          onSend: send, onStop: {}, onModel: { _ in }, onMode: { _ in }, newModel: $newModel, newEffort: $newEffort, newMode: $newMode,
+                          onSend: send, onStop: {}, onModel: { _ in }, onMode: { _ in }, newModel: $newModel, newEffort: $newEffort, newMode: $newMode, startMode: startMode,
                           newEngine: $newEngine, saver: $newSaver, mentions: $mentions, compareWith: $compareWith,
                           coordinator: $newCoordinator, unbound: $unbound,
                           sessionTools: flags.isOn(.sessionsPro), stash: $stash, stashRow: draftRow)
@@ -473,8 +484,8 @@ extension AgentsView {
                 } catch { giveBack(error, title: "Could not compare") }
             }
         } else if let folder = newFolder {
+            let kind = newKind, mode = newMode ?? startMode ?? SessionsSettings.defaultMode(kind), discussed = discussing
             draft = ""; attachments = []; mentions = []
-            let kind = newKind
             let engine = newEngine.flatMap { $0.agentKind == kind ? $0 : nil }
             // A coordinator (Labs: Session tools): told its role after the words, its tools listed by it.
             let leads = flags.isOn(.sessionsPro) && newCoordinator && AgentComposer.offersCoordinator(kind)
@@ -486,13 +497,15 @@ extension AgentsView {
                     // "No project": its own folder is made now, with the first message.
                     try ProjectPicker.prepare(folder)
                     let id = try await store.open(kind: kind, cwd: folder, model: newModel ?? SessionsSettings.defaultModel(kind),
-                                                  mode: newMode ?? SessionsSettings.defaultMode(kind), harness: engine, leads: leads)
+                                                  mode: mode, harness: engine, leads: leads)
                     if let effort = newEffort ?? SessionsSettings.defaultEffort(kind) { try await store.setEffort(effort, for: id) }
                     store.setSaver(newSaver, for: id)
                     selected = id.uuidString
                     let named = await MentionSources.prepare(text, picked: picked, folder: folder, kind: kind)
                     try await store.send(text, to: id, context: named.context + StartWork.context(work.binds) + (leads ? CoordinatorTools.leadContext : ""),
                                          mentions: named.mentions, images: images, naming: work.naming, binding: work.binds)
+                    // It has its session: the next one starts as it always does.
+                    if discussing == discussed { discussing = nil }
                 } catch {
                     giveBack(error, title: "Could not start")
                 }
