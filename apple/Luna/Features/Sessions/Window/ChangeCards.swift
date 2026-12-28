@@ -156,7 +156,44 @@ struct ChangeCard: View {
         case .approvePlan(_, let plan):
             if !plan.brief.isEmpty { tile { plain(plan.brief) } }
             warning("The build starts")
+        case .handOff(_, let hand): handOff(hand)
+        case .openPull(let new):
+            tile {
+                Text(verbatim: new.title).font(.system(size: 12, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                if !new.body.isEmpty { plain(new.body) }
+            }
+        case .pullComment(_, let text, _): tile { plain(text) }
+        case .pullReply(_, let thread, let text, _):
+            tile { plain(text) }
+            if let last = thread.last {
+                small("Answers \(last.author):").padding(.top, 2)
+                tile { plain(last.body).foregroundStyle(.secondary) }
+            }
         case .archive, .unreadable: EmptyView()
+        }
+    }
+
+    /// The ticket as the Harness's stages get it: all of it, with what a session wrote marked.
+    @ViewBuilder
+    private func handOff(_ hand: ChangeSet.HandOff) -> some View {
+        tile {
+            Text(verbatim: hand.title).font(.system(size: 12, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+            changed(hand, .title)
+            plain(hand.description.isEmpty ? "No description" : hand.description)
+            changed(hand, .description)
+            if hand.criteria.isEmpty { small("No criteria") } else { criteria(hand.criteria) }
+            changed(hand, .criteria)
+        }
+        if let branch = hand.branch { small("Branch: \(branch)").textSelection(.enabled).padding(.top, 2) }
+        if let note = hand.note { tile { name("Note"); plain(note) } }
+        warning("The Harness starts on it, and this session no longer holds it")
+    }
+
+    @ViewBuilder
+    private func changed(_ hand: ChangeSet.HandOff, _ field: ChangeSet.HandOff.Changed.Name) -> some View {
+        if let change = ChangeWords.changed(hand, field) {
+            warning(change.words)
+            if let before = change.before { plain(before).foregroundStyle(.secondary) }
         }
     }
 
@@ -207,7 +244,7 @@ struct ChangeCard: View {
                 Label(words, systemImage: "checkmark").font(.system(size: 11.5, weight: .medium)).foregroundStyle(InspectorInk.added).fixedSize(horizontal: false, vertical: true)
                 if let page {
                     Link(destination: page) { Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)) }
-                        .help(page.absoluteString).accessibilityLabel("Open it in Jira")
+                        .help(page.absoluteString).accessibilityLabel(ChangeWords.open(page))
                 }
             }
             .padding(.top, 2)

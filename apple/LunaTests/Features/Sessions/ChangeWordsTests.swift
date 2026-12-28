@@ -26,6 +26,22 @@ struct ChangeWordsTests {
         #expect(line(#"{"id":"x","state":"open","kind":"later"}"#).head == "A change that this Luna can't show")
     }
 
+    /// Whose account writes is said on every row that goes to GitHub.
+    @Test func aHandOffAndTheGitHubRowsSayWhereTheyGo() {
+        #expect(line(ChangeJSON.handOff()) == .init(symbol: "arrow.right.square", head: "Hand LUNA-14 to the Harness", meta: "Checkout · Build"))
+        #expect(line(ChangeJSON.newPull()) == .init(symbol: "arrow.triangle.pull", head: "Open a pull request in acme/app", from: "feat/import", to: "main", meta: "As octo"))
+        #expect(line(ChangeJSON.pullComment()) == .init(symbol: "arrow.triangle.pull", head: "Comment on acme/app#42", meta: "Export · as octo"))
+        #expect(line(ChangeJSON.pullReply()) == .init(symbol: "arrow.triangle.pull", head: "Reply on acme/app#42", meta: "Export · src/export.ts:12 · as octo"))
+        #expect(line(ChangeJSON.pullReply(line: "null")).meta == "Export · src/export.ts · as octo")
+    }
+
+    @Test func aHandOffSaysWhatASessionWroteInIt() throws {
+        guard case .handOff(_, let hand) = rows(ChangeJSON.handOff()).rows[0].what else { Issue.record("no hand-off"); return }
+        #expect(ChangeWords.changed(hand, .title) == nil)
+        #expect(ChangeWords.changed(hand, .description) == .init(words: "This session changed its description. Before:", before: "Any file."))
+        #expect(ChangeWords.changed(hand, .criteria) == .init(words: "A session changed its criteria", before: nil), "what was there is not known")
+    }
+
     @Test func aNewTicketSaysItsPlace() {
         let set = rows(ChangeJSON.create("card", "Pay by card"), ChangeJSON.create("wallet", "Pay by wallet", after: ["card"]), ChangeJSON.create("note", "A note", inJira: false))
         let lines = set.rows.map { ChangeWords.line($0, in: set) }
@@ -60,6 +76,8 @@ struct ChangeWordsTests {
         #expect(button(ChangeJSON.comment(), ChangeJSON.move(), plan) == "Apply 2 changes and approve the plan")
         #expect(button(ChangeJSON.comment(), answer, plan) == "Apply 1 change, send 1 answer and approve the plan")
         #expect(button(ChangeJSON.comment(), ChangeJSON.move(), retry: true) == "Retry 2" && button(ChangeJSON.comment(), plan, retry: true) == "Retry 1 and approve the plan", "it starts work: it is always said")
+        #expect(button(ChangeJSON.handOff()) == "Hand LUNA-14 over" && button(ChangeJSON.pullComment(), ChangeJSON.handOff()) == "Apply 1 change and hand LUNA-14 over")
+        #expect(button(ChangeJSON.pullComment(), ChangeJSON.handOff(), retry: true) == "Retry 1 and hand LUNA-14 over", "so does this")
     }
 
     @Test func whyNothingCanGo() {
@@ -69,6 +87,9 @@ struct ChangeWordsTests {
         #expect(ChangeWords.blocked(rows(ChangeJSON.comment(), #"{"id":"x","state":"open","kind":"later"}"#), ticked: ["r1"]) == "Update Luna to apply this.")
         // What the card can't show doesn't go out from it.
         let hidden = rows(ChangeJSON.comment(text: "Closed.\\u200B"), ChangeJSON.move())
+        for row in [ChangeJSON.handOff("r1", note: "Go.\\u200B"), ChangeJSON.pullComment("r1", text: "Go.\\u200B")] {
+            #expect(ChangeWords.blocked(rows(row), ticked: ["r1"])?.hasPrefix("A text holds characters") == true)
+        }
         #expect(ChangeWords.blocked(hidden, ticked: ["r1"]) == "A text holds characters that nobody can see. Ask for it again without them." && ChangeWords.blocked(hidden, ticked: ["r2"]) == nil)
     }
 
@@ -81,6 +102,8 @@ struct ChangeWordsTests {
         #expect(result(ChangeJSON.create("a", "A", state: "applied", made: #"{"key":"PLAT-1","url":"javascript:alert(1)","ticket":null}"#)) == .done("PLAT-1", nil), "only a page of the web is a link")
         #expect(result(ChangeJSON.comment(state: "applied")) == .done("Done", nil) && result(ChangeJSON.comment(state: "applied", message: "The draft waits.")) == .done("Done. The draft waits.", nil))
         #expect(result(ChangeJSON.move(state: "failed", message: "Jira wants a Resolution")) == .failed("Jira wants a Resolution") && result(ChangeJSON.move(state: "failed")) == .failed("It did not go through"))
+        #expect(result(ChangeJSON.newPull(state: "applied", made: #"{"key":"acme/app#43","url":"https://github.com/acme/app/pull/43","ticket":null}"#)) == .done("acme/app#43", URL(string: "https://github.com/acme/app/pull/43")))
+        #expect(ChangeWords.open(URL(string: "https://github.com/acme/app/pull/43")!) == "Open it on GitHub" && ChangeWords.open(URL(string: "https://acme.atlassian.net/browse/PLAT-1")!) == "Open it in Jira")
         #expect(result(ChangeJSON.move(state: "held")) == .quiet("Not done: an earlier row failed") && result(ChangeJSON.move(state: "skipped")) == .quiet("Left out"))
         #expect(result(ChangeJSON.move(state: "unknown", message: "Look in Jira.")) == .failed("It may have gone, so it is not sent again. Look in Jira."))
         #expect(result(ChangeJSON.move(message: "The status changed")) == .failed("The status changed"), "out of date: nothing was sent")

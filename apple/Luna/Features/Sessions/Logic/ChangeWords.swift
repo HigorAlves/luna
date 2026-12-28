@@ -29,8 +29,34 @@ enum ChangeWords {
         case .sendBack(let ref, _): Line(symbol: "arrow.uturn.backward", head: "Send \(name(ref)) back", meta: place(ref))
         case .approvePlan(let ref, let plan):
             Line(symbol: "checkmark.seal", head: "Approve the plan of \(name(ref))", meta: join([place(ref), count(plan.steps, "step"), plan.risk.map { "\($0) risk" }]))
+        case .handOff(let ref, _): Line(symbol: "arrow.right.square", head: "Hand \(name(ref)) to the Harness", meta: place(ref))
+        case .openPull(let new):
+            Line(symbol: "arrow.triangle.pull", head: "Open a pull request in \(new.repo)", from: new.branch, to: new.base, meta: "As \(new.writer)")
+        case .pullComment(let pull, _, let writer):
+            Line(symbol: "arrow.triangle.pull", head: "Comment on \(pull.name)", meta: join([pull.title, "as \(writer)"]))
+        case .pullReply(let pull, let thread, _, let writer):
+            Line(symbol: "arrow.triangle.pull", head: "Reply on \(pull.name)",
+                 meta: join([pull.title, thread.path.map { path in thread.line.map { "\(path):\($0)" } ?? path }, "as \(writer)"]))
         case .unreadable: Line(symbol: "questionmark.square.dashed", head: "A change that this Luna can't show")
         }
+    }
+
+    /// What a session wrote into a part of the ticket that it hands over, beside what was there.
+    struct Changed: Equatable, Sendable {
+        var words: String
+        /// Nil: it is not known.
+        var before: String?
+    }
+
+    nonisolated static func changed(_ hand: ChangeSet.HandOff, _ field: ChangeSet.HandOff.Changed.Name) -> Changed? {
+        guard let change = hand.changed.first(where: { $0.field == field }) else { return nil }
+        let before: String? = switch change.before {
+        case .text(let text): text
+        case .list(let all): all.map { "- \($0)" }.joined(separator: "\n")
+        case nil: nil
+        }
+        return before.map { Changed(words: "This session changed its \(field.rawValue). Before:", before: $0.isEmpty ? "Nothing" : $0) }
+            ?? Changed(words: "A session changed its \(field.rawValue)", before: nil)
     }
 
     /// "LUNA-14 · PLAT-12".
@@ -90,26 +116,31 @@ enum ChangeWords {
         }
     }
 
+    /// What the link of a row's result says.
+    nonisolated static func open(_ page: URL) -> String { page.host() == "github.com" ? "Open it on GitHub" : "Open it in Jira" }
+
     private nonisolated static func page(_ url: String) -> URL? { URL(string: url).flatMap { $0.scheme == "https" && $0.host() != nil ? $0 : nil } }
 
     // MARK: The foot
 
     /// The button names its effect; that it starts work is said always.
     nonisolated static func button(_ rows: [ChangeSet.Row], retry: Bool) -> String {
-        var changes = 0, answers = 0, back: [String] = [], plans = 0
+        var changes = 0, answers = 0, back: [String] = [], plans = 0, over: [String] = []
         for row in rows {
             switch row.what {
             case .answer(_, let all): answers += all.count
             case .sendBack(let ref, _): back.append(name(ref))
             case .approvePlan: plans += 1
+            case .handOff(let ref, _): over.append(name(ref))
             default: changes += 1
             }
         }
         let approve = plans == 0 ? nil : plans == 1 ? "approve the plan" : "approve \(plans) plans"
-        let others = rows.count - plans
-        let parts = retry ? [others > 0 ? "retry \(others)" : nil, approve] : [
+        let hand = over.isEmpty ? nil : "hand \(list(over)) over"
+        let others = rows.count - plans - over.count
+        let parts = retry ? [others > 0 ? "retry \(others)" : nil, approve, hand] : [
             changes > 0 ? "apply \(count(changes, "change"))" : nil, answers > 0 ? "send \(count(answers, "answer"))" : nil,
-            back.isEmpty ? nil : back.count == 1 ? "send \(back[0]) back" : "send \(back.count) tickets back", approve,
+            back.isEmpty ? nil : back.count == 1 ? "send \(back[0]) back" : "send \(back.count) tickets back", approve, hand,
         ]
         let words = list(parts.compactMap { $0 })
         return words.isEmpty ? "Apply" : words.prefix(1).uppercased() + words.dropFirst()
@@ -141,6 +172,9 @@ enum ChangeWords {
         case .move(_, _, let to, let own): [to] + fields(own)
         case .answer(_, let all): all.map(\.answer)
         case .sendBack(_, let note): [note]
+        case .handOff(_, let hand): [hand.title, hand.description] + hand.criteria + [hand.branch, hand.note].compactMap { $0 }
+        case .openPull(let new): [new.branch, new.base, new.title, new.body]
+        case .pullComment(_, let body, _), .pullReply(_, _, let body, _): [body]
         case .archive, .approvePlan, .unreadable: []
         }
     }

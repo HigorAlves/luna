@@ -12,8 +12,10 @@ import {
 import { siteOfLink } from "@hardness/domain/shared";
 import { pullOf } from "@hardness/domain/tasks";
 import { SiteRequiredError } from "@application/jira/jira.ts";
+import { OwnTicket, heldTicket } from "./own-ticket.ts";
 import type { SessionToolsOptions } from "./ports.ts";
 import { type ProposedRow, SESSION_TOOLS, type SessionToolName, type ToolArgs } from "./tool-list.ts";
+import { Wrong } from "./wrong.ts";
 
 export interface ToolAnswer {
   text: string;
@@ -27,9 +29,6 @@ interface Call {
 }
 type Handlers = { [N in SessionToolName]: (args: ToolArgs<N>, call: Call) => Promise<string> };
 
-/** What the agent got wrong, in the machine's own words. */
-class Wrong extends Error {}
-
 const WAIT_MS = 4 * 60_000;
 /** The rows that one place gives to a search of them all. */
 const FOUND_MAX = 15;
@@ -40,18 +39,25 @@ const HELD: ReadonlySet<TicketSection> = new Set(["text", "parts", "timeline", "
 
 const has = (words: string, ...texts: Array<string | null | undefined>): boolean => texts.some((text) => text?.toLowerCase().includes(words.toLowerCase()));
 const said = (name: string): string => cleanLine(name, 80);
+function pull(name: string): { repo: string; number: number } {
+  const named = pullNamed(name);
+  if (!named) throw new Wrong("Name a pull request on github.com: owner/name#42.");
+  return named;
+}
 const sameName = (a: string | null | undefined, b: string): boolean => a?.toLowerCase() === b.toLowerCase();
 
 export class SessionTools {
   private readonly rate = new ToolRate();
   private readonly now: () => Date;
   private readonly waitMs: number;
-  /** What an MCP server lists. */
-  readonly list = Object.entries(SESSION_TOOLS).map(([name, { description, input, readOnly }]) => ({ name: name as SessionToolName, description, input, readOnly: readOnly ?? true }));
+  private readonly own: OwnTicket;
+  /** What an MCP server lists. Those of a session's `own` ticket are for a caller that has a session. */
+  readonly list = Object.entries(SESSION_TOOLS).map(([name, { description, input, readOnly, own }]) => ({ name: name as SessionToolName, description, input, readOnly: readOnly ?? true, own: own ?? false }));
 
   constructor(private readonly on: SessionToolsOptions) {
     this.now = on.now ?? (() => new Date());
     this.waitMs = on.waitMs ?? WAIT_MS;
+    this.own = new OwnTicket(on.own);
   }
 
   async call(name: string, args: unknown, caller: AgentToken, signal?: AbortSignal): Promise<ToolAnswer> {
@@ -94,9 +100,7 @@ export class SessionTools {
     },
     pr_list: async ({ repo }, { mark }) => untrusted("GitHub", listText(this.pulls().filter((p) => !repo || sameName(p.repo, repo)).map(pullRow), "No open pull request fits."), mark),
     pr_read: async ({ pr, file }, { mark }) => {
-      const named = pullNamed(pr);
-      if (!named) throw new Wrong("Name a pull request on github.com: owner/name#42.");
-      const { repo, number } = named;
+      const { repo, number } = pull(pr);
       const [detail, patch] = await Promise.all([this.on.reads.pull(repo, number), file ? this.on.reads.patch(repo, number, file) : null]);
       return pullAnswer(detail, patch, mark);
     },
@@ -107,6 +111,14 @@ export class SessionTools {
     },
     jira_options: (args, { mark }) => this.options(args, mark),
     backlog_list: async ({ query }, { mark }) => untrusted("the backlog", listText((await this.on.reads.backlog()).filter((b) => !query || has(query, b.title, b.text)).map(backlogRow), "No candidate fits."), mark),
+    task_read: async (_, { caller, mark }) => this.readTicket(await this.held(caller), ["text", "triage", "comments"], undefined, mark),
+    task_comment: async (args, { caller }) => this.own.comment(await this.held(caller), args),
+    task_status: async (args, { caller }) => this.own.status(await this.held(caller), args),
+    task_check: async (args, { caller }) => {
+      const held = await this.held(caller);
+      return this.own.check({ ...held, subtasks: await this.on.reads.subtasks(held.id) }, args);
+    },
+    task_update: async (args, { caller }) => this.own.update(await this.held(caller), args),
     changes_propose: (args, call) => this.propose(args, call),
     changes_status: async ({ id }, { caller, mark }) => {
       const mine = sourceOf(caller).id;
@@ -120,6 +132,10 @@ export class SessionTools {
   /** The last changed first. */
   private async tasks(): Promise<Task[]> {
     return (await this.on.reads.tickets()).map(({ task }) => task).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  }
+
+  private async held(caller: AgentToken) {
+    return heldTicket((await this.on.reads.tickets()).map(({ task }) => task), caller);
   }
 
   private pulls() {
@@ -184,6 +200,7 @@ export class SessionTools {
     await Promise.all([
       read("detail", sections.some((s) => !HELD.has(s)), () => reads.detail(task.id)),
       read("comments", sections.includes("comments"), () => reads.comments(task.id)),
+      read("subtasks", sections.includes("text"), () => reads.subtasks(task.id)),
       read("timeline", sections.includes("timeline"), () => reads.timeline(task.id)),
       read("pr", sections.includes("pr"), () => reads.livePr(task.id)),
       read("diff", sections.includes("diff"), () => reads.diff(task.id, file)),
@@ -251,7 +268,13 @@ export class SessionTools {
   private async propose(args: ToolArgs<"changes_propose">, { caller, mark, signal }: Call): Promise<string> {
     // A person reads it on a card: it holds nothing that they would not see.
     const { title, why, of, place, rows, replaces } = cleanDeep(args) as ToolArgs<"changes_propose">;
-    const row = async ({ on, ...rest }: ProposedRow) => ({ ...rest, ...(rest.title === undefined ? {} : { title: cleanLine(rest.title) }), ...(on === undefined ? {} : { on: await this.target(on) }) });
+    const row = async ({ on, pr, repo, ...rest }: ProposedRow) => ({
+      ...rest,
+      ...(rest.title === undefined ? {} : { title: cleanLine(rest.title) }),
+      ...(on === undefined ? {} : { on: await this.target(on) }),
+      ...(pr === undefined ? {} : { pr: pull(pr) }),
+      ...(repo === undefined ? {} : { repo: repo.replace(/^(?:https?:\/\/)?github\.com\//i, "") }),
+    });
     const input = {
       title: cleanLine(title), why, rows: await Promise.all(rows.map(row)),
       ...(of === undefined ? {} : { of: await this.target(of) }), ...(place === undefined ? {} : { place: await this.placeOf(place) }), ...(replaces === undefined ? {} : { replaces }),

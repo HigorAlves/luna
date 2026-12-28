@@ -26,7 +26,7 @@ const kept = (rows: KeptRow[], over: Partial<KeptChangeSet> = {}): KeptChangeSet
 
 function wire() {
   const pipeline = { get: async (id: string) => ({ id, state: "triage" }) } as unknown as ChangeSetsOptions["pipeline"];
-  const changes = new ChangeSets({ store, pipeline, jira: jira as ChangeSetsOptions["jira"], comment: async (_id, text) => void page.push(text), projectOf: async () => null });
+  const changes = new ChangeSets({ store, pipeline, jira: jira as ChangeSetsOptions["jira"], sessions: {} as ChangeSetsOptions["sessions"], github: {} as ChangeSetsOptions["github"], comment: async (_id, text) => void page.push(text), projectOf: async () => null });
   const app = createOpenApiRouter();
   app.use(responseConformance(app, (violation) => void violations.push(violation)));
   app.onError((error, c) => (error instanceof ZodError || error instanceof BadRequest ? fail(c, 400, "invalid_request", error.message) : fail(c, 500, "internal", error.message)));

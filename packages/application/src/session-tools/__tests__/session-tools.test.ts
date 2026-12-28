@@ -25,6 +25,8 @@ const task = (over: Partial<Task> = {}): Task => {
 const pr = { repo: "acme/app", number: 42, title: "Resume a run", author: "ana", headRef: "feat/resume", baseRef: "main", isDraft: false, reviewDecision: null, checks: { state: "passing", passed: 1, total: 1, failed: [], all: [] }, body: null } as unknown as PullRequest;
 const jira = (key: string) => ({ key, url: `https://${SITE}/browse/${key}`, site: SITE, status: "To Do" }) as Task["jira"];
 
+const STEPS = [{ id: "c1", taskId: A, text: "Parse", done: true, order: 1, seq: 4 }, { id: "c2", taskId: A, text: "Write", done: false, order: 2, seq: 5 }];
+
 /** The tools over places that answer, each of which a test can change. */
 function wire({ tasks = [task()], reads = {}, waitMs = 1000, ...over }: { tasks?: Task[]; reads?: Partial<SessionReads>; waitMs?: number } & Partial<Omit<SessionToolsOptions, "reads">> = {}) {
   const asked: string[] = [];
@@ -33,6 +35,7 @@ function wire({ tasks = [task()], reads = {}, waitMs = 1000, ...over }: { tasks?
     tickets: async () => tasks.map((t) => ({ task: t, since: new Date("2026-12-27T11:00:00.000Z") })),
     detail: note("detail", { stageRuns: [], approvals: [], events: [], artifacts: [], reports: { build: null, verify: null }, ship: null, pr: null, plan: null, tests: null, criteriaStatus: [], questions: [], engines: [] } as unknown as TaskDetail),
     comments: note("comments", []),
+    subtasks: async () => STEPS,
     timeline: note("timeline", { since: "", totals: { wallMs: 0, agentsMs: 0, onYouMs: 0, waitingForStartMs: 0, notTriagedMs: 0 }, stages: [], next: null, movesBack: 0, nextCursor: null } as never),
     livePr: note("livePr", { pr: null, at: null, problems: [] }),
     diff: note("diff", { base: "a", head: "b", files: [{ path: "src/run.ts", status: "M", added: 1, removed: 0 }] } as never),
@@ -53,6 +56,16 @@ function wire({ tasks = [task()], reads = {}, waitMs = 1000, ...over }: { tasks?
     },
     ...reads,
   };
+  /** What was written on a ticket, in its order. */
+  const wrote: unknown[] = [];
+  const own: SessionToolsOptions["own"] = {
+    pipeline: { noteSessionEdit: async (...args) => void wrote.push(["mark", ...args]), update: async (...args) => (wrote.push(["update", ...args]), null as never) },
+    planner: {
+      comment: async (id, body) => (wrote.push(["comment", id, body]), null as never),
+      editSubtask: async (...args) => (wrote.push(["step", ...args]), null as never),
+    },
+    sessions: { report: async (id, { reportKey: _key, ...input }) => (wrote.push(["report", id, input]), null as never) },
+  };
   let set: ChangeSet | null = null;
   const proposed: Array<{ input: ChangeSetInput; from: ChangeSource }> = [];
   const listeners = new Set<(id: string) => void>();
@@ -69,17 +82,18 @@ function wire({ tasks = [task()], reads = {}, waitMs = 1000, ...over }: { tasks?
     set = { ...set!, ...over };
     for (const listen of listeners) listen(SET);
   };
-  const tools = new SessionTools({ reads: all, changes, onChange: (listen) => (listeners.add(listen), () => listeners.delete(listen)), redact: (text) => text.replaceAll("hunter2", "[secret:API]"), now: () => NOW, waitMs, ...over });
+  const tools = new SessionTools({ reads: all, own, changes, onChange: (listen) => (listeners.add(listen), () => listeners.delete(listen)), redact: (text) => text.replaceAll("hunter2", "[secret:API]"), now: () => NOW, waitMs, ...over });
   const call = (name: string, args: Record<string, unknown> = {}, caller = CALLER, signal?: AbortSignal) => tools.call(name, args, caller, signal);
-  return { tools, call, asked, proposed, decide, listeners };
+  return { tools, call, asked, proposed, decide, listeners, wrote };
 }
 const outside = (text: string): string => text.replace(/<untrusted-(\w+)[\s\S]*?<\/untrusted-\1>/g, "");
 
 describe("the tools", () => {
   it("say what each takes and gives, and none of them applies anything", () => {
     const { tools } = wire();
-    expect(tools.list.map((t) => t.name).sort()).toEqual(["backlog_list", "changes_propose", "changes_status", "jira_options", "jira_read", "jira_search", "luna_search", "pr_list", "pr_read", "ticket_list", "ticket_read", "work_status"]);
-    expect(tools.list.filter((t) => !t.readOnly).map((t) => t.name)).toEqual(["changes_propose"]);
+    expect(tools.list.map((t) => t.name).sort()).toEqual(["backlog_list", "changes_propose", "changes_status", "jira_options", "jira_read", "jira_search", "luna_search", "pr_list", "pr_read", "task_check", "task_comment", "task_read", "task_status", "task_update", "ticket_list", "ticket_read", "work_status"]);
+    expect(tools.list.filter((t) => !t.readOnly).map((t) => t.name)).toEqual(["changes_propose", "task_comment", "task_status", "task_check", "task_update"]);
+    expect(tools.list.filter((t) => t.own).map((t) => t.name)).toEqual(["task_read", "task_comment", "task_status", "task_check", "task_update"]);
   });
 
   it("answer a wrong name, a wrong argument and a failure as a tool's error, in words", async () => {
@@ -298,5 +312,82 @@ describe("a proposal", () => {
     expect((await w.call("changes_status")).text).toContain(SET);
     expect(await w.call("changes_status", { id: SET }, TERMINAL)).toEqual({ isError: true, text: `You made no proposal ${SET}.` });
     expect((await w.call("changes_status", {}, TERMINAL)).text).toBe("You made no proposal.");
+  });
+});
+
+describe("the ticket that a session holds", () => {
+  const held = task({ state: "in_session", seq: 12, criteria: ["resumes"], session: { sessionId: "S1", agent: "codex" } } as unknown as Partial<Task>);
+  const other = task({ id: B, identifier: "WEB-2", title: "Dark mode", state: "in_session", session: { sessionId: "s2", agent: "codex" } } as unknown as Partial<Task>);
+
+  it("is read whole, with its steps by their place", async () => {
+    const { text, isError } = await wire({ tasks: [other, held] }).call("task_read");
+    expect(isError).toBe(false);
+    for (const words of ["LUNA-14", "Use --resume.", "0. [x] Parse", "1. [ ] Write"]) expect(text).toContain(words);
+    expect(text).not.toContain("Dark mode");
+    expect(outside(text)).not.toContain("Use --resume.");
+  });
+
+  it("is named by the token alone: a session that holds none, and a terminal, can write on no ticket", async () => {
+    const w = wire({ tasks: [other] });
+    for (const [name, args] of [["task_read", {}], ["task_comment", { body: "x" }], ["task_status", { state: "done" }], ["task_check", { index: 0 }], ["task_update", { title: "x" }]] as const) {
+      expect(await w.call(name, args)).toEqual({ isError: true, text: "This session holds no ticket. ticket_read reads any ticket, and changes_propose proposes a change to it." });
+      expect((await w.call(name, args, TERMINAL)).isError).toBe(true);
+    }
+    expect(w.wrote).toEqual([]);
+  });
+
+  it("takes a comment by the agent's name", async () => {
+    const w = wire({ tasks: [held] });
+    expect(await w.call("task_comment", { body: "The parser is done" })).toEqual({ isError: false, text: "Posted on the ticket." });
+    expect(w.wrote).toEqual([["comment", A, { body: "The parser is done", author: "session", name: "Codex", kind: "summary" }]]);
+    expect(await w.call("task_comment", { body: "It is AKIAIOSFODNN7EXAMPLE" })).toEqual({ isError: true, text: "It holds something that reads as a secret: leave it out." });
+    expect(w.wrote).toHaveLength(1);
+  });
+
+  it("shows where the work stands, on the board and on its page", async () => {
+    const w = wire({ tasks: [held] });
+    expect(await w.call("task_status", { state: "waitingOnYou", phase: "qa", reason: "Pick a\nheight" })).toEqual({ isError: false, text: "The ticket shows it." });
+    const line = "Waiting on you · qa: Pick a height";
+    expect(w.wrote).toEqual([["report", A, { sessionId: "S1", stage: "Build", status: "waiting", summary: line }], ["comment", A, { body: line, author: "session", name: "Codex", kind: "status" }]]);
+    w.wrote.length = 0;
+    await w.call("task_status", { state: "blocked" });
+    await w.call("task_status", { state: "working" });
+    expect(w.wrote.filter((one) => (one as string[])[0] === "report").map((one) => (one as [string, string, object])[2])).toMatchObject([{ status: "waiting", summary: "Blocked" }, { status: "working", summary: "Working" }]);
+  });
+
+  it("has a step ticked and unticked as the session's edit", async () => {
+    const w = wire({ tasks: [held] });
+    expect((await w.call("task_check", { index: 1 })).text).toBe("Ticked.");
+    expect(w.wrote).toEqual([["mark", A, ["subtasks"], "S1"], ["step", A, "c2", { done: true }, 5]]);
+    expect((await w.call("task_check", { index: 0, done: false })).text).toBe("Unticked.");
+    expect(await w.call("task_check", { index: 2 })).toEqual({ isError: true, text: "The ticket has 2 subtasks, numbered from 0: task_read shows them." });
+  });
+
+  it("gets only the text that changed, as the session's edit of the version it was", async () => {
+    const w = wire({ tasks: [held] });
+    expect(await w.call("task_update", { title: "Resume a run", description: "Use --continue.", criteria: ["resumes"] })).toEqual({ isError: false, text: "Changed." });
+    expect(w.wrote).toEqual([["mark", A, ["description"], "S1"], ["update", A, { description: "Use --continue." }, 12, "S1"]]);
+    expect((await w.call("task_update", { title: "Resume a run" })).text).toBe("It says that already.");
+    expect(await w.call("task_update", {})).toEqual({ isError: true, text: "Nothing to change: give a title, a description or criteria." });
+    expect((await w.call("task_update", { description: "AKIAIOSFODNN7EXAMPLE" })).isError).toBe(true);
+    expect(w.wrote).toHaveLength(2);
+  });
+
+  it("is handed over with a card, and so is what goes to GitHub", async () => {
+    const w = wire({ tasks: [held], waitMs: 0 });
+    const rows = [
+      { kind: "hand_off", branch: "feat/resume", note: "Half done" },
+      { kind: "pr_open", repo: "github.com/acme/app", branch: "feat/resume", title: "Resume a run" },
+      { kind: "pr_comment", pr: "https://github.com/acme/app/pull/42", body: "Ready" },
+      { kind: "pr_reply", pr: "acme/app#42", thread: "T1", body: "Done" },
+    ];
+    await w.call("changes_propose", { title: "Hand it over", why: "The rest is routine", rows });
+    expect(w.proposed[0]!.input.rows).toEqual([
+      { kind: "hand_off", branch: "feat/resume", note: "Half done" },
+      { kind: "pr_open", repo: "acme/app", branch: "feat/resume", title: "Resume a run", body: "" },
+      { kind: "pr_comment", pr: { repo: "acme/app", number: 42 }, body: "Ready" },
+      { kind: "pr_reply", pr: { repo: "acme/app", number: 42 }, thread: "T1", body: "Done" },
+    ]);
+    expect(await w.call("changes_propose", { title: "x", why: "y", rows: [{ kind: "pr_comment", pr: "the big one", body: "x" }] })).toEqual({ isError: true, text: "Name a pull request on github.com: owner/name#42." });
   });
 });

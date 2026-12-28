@@ -186,6 +186,39 @@ describe("a ticket edited by a session", () => {
     expect((await w.pipeline.events(t.id)).find((e) => e.kind === "session.edited")?.payload).toEqual({ fields: ["title"], sessionId: S });
   });
 
+  it("keeps the text that its session wrote over until a person writes the field, and sends it to nobody", async () => {
+    const w = ticketsWorld(db);
+    const t = await w.ticket({ title: "First" });
+    const write = async (body: Record<string, unknown>, by: Record<string, unknown> = { editedBy }) => w.call("PATCH", `/tasks/${t.id}`, { ...body, ...by }, await seq(w, t.id));
+    const before = async () => (await w.pipeline.get(t.id)).session?.before ?? {};
+    const take = (sessionId: string) => w.call("POST", `/tasks/${t.id}/session`, { sessionId, agent: "codex", client: "notch" });
+    await take(S);
+    await write({ title: "Second" });
+    const answer = await write({ title: "Third", criteria: ["x"] });
+    expect(await before()).toEqual({ title: "First", criteria: [] });
+    for (const wire of [answer.body, await w.task(t.id)]) expect((wire as { session: object }).session).not.toHaveProperty("before");
+    await write({ title: "Mine" }, {});
+    expect(await before()).toEqual({ criteria: [] });
+    await write({ title: "Fourth" });
+    expect(await before()).toEqual({ title: "Mine", criteria: [] });
+    // Another session cannot know what the first one wrote over.
+    await w.call("DELETE", `/tasks/${t.id}/session`, { sessionId: S });
+    const other = "22222222-2222-4222-8222-222222222222";
+    await take(other);
+    await write({ title: "Fifth", description: "New" }, { editedBy: { kind: "session", sessionId: other } });
+    expect(await before()).toEqual({ description: t.description });
+  });
+
+  it("takes no edit of a session that let it go a moment ago", async () => {
+    const w = ticketsWorld(db);
+    const t = await w.ticket();
+    await w.call("POST", `/tasks/${t.id}/session`, { sessionId: S, agent: "codex", client: "notch" });
+    expect(await w.pipeline.update(t.id, { title: "Mine" }, null, S)).toMatchObject({ title: "Mine" });
+    await w.call("DELETE", `/tasks/${t.id}/session`, { sessionId: S });
+    await expect(w.pipeline.update(t.id, { title: "Late" }, null, S)).rejects.toMatchObject({ code: "session_mismatch" });
+    expect(await w.pipeline.get(t.id)).toMatchObject({ title: "Mine" });
+  });
+
   it("is a person's again once a person approves it, and a refused approval leaves it as it is", async () => {
     const { w, id } = await atPlan();
     await w.call("PATCH", `/tasks/${id}`, { title: "Other", editedBy }, await seq(w, id));

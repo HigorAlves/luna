@@ -6,7 +6,7 @@ import type { TaskRow } from "@hardness/domain/tasks";
 import { LocalSessionError, NO_RETRIES, TransitionError, transition } from "@hardness/domain/tasks";
 import { Refusal } from "../refusal.ts";
 import { SessionPrs } from "../session-prs.ts";
-import { Sessions } from "../sessions.ts";
+import { Sessions, heldBy } from "../sessions.ts";
 import type { TaskTx } from "@application/tasks/task-store.ts";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -165,6 +165,21 @@ describe("the ends", () => {
     noCheckout = true;
     await expect(sessions.handoff("t1", { sessionId: A })).rejects.toMatchObject({ code: "no_checkout" });
     expect(row).toMatchObject({ state: "in_session", session: { sessionId: A } });
+  });
+
+  it("a hand-off of a text that was shown is refused when the text changed since, and the session keeps its ticket", async () => {
+    row = { ...row, fieldSeq: { description: 7 } };
+    await expect(sessions.handoff("t1", { sessionId: A }, 6)).rejects.toMatchObject({ name: "StaleSeqError", field: "description" });
+    expect(row).toMatchObject({ state: "in_session", session: { sessionId: A } });
+    expect(started).toBe(0);
+    await sessions.handoff("t1", { sessionId: A }, 7);
+    expect(started).toBe(1);
+  });
+
+  it("the ticket that a session holds is found by the session, whatever the case of its id", async () => {
+    const all = [{ ...row, id: "t2", state: "draft" }, row, { ...row, id: "t3", session: { ...row.session!, sessionId: B } }] as TaskRow[];
+    expect((await heldBy({ list: async () => all }, A.toUpperCase()))?.id).toBe("t1");
+    expect(await heldBy({ list: async () => all }, "nobody")).toBeNull();
   });
 
   it("finish closes and keeps what the session said", async () => {

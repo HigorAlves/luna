@@ -8,6 +8,7 @@ export * from "./foreman.ts";
 export * from "./repeat-failure.ts";
 export * from "./reserved-kinds.ts";
 export * from "./run-outcome.ts";
+export * from "./session-text.ts";
 export * from "./task-timeline.ts";
 export * from "./task-view.ts";
 export * from "./task.ts";

@@ -99,6 +99,48 @@ struct MachineRunsTests {
         #expect(told.map(\.0) == [.done] && rig.task.machine?.session?.agent == "Codex" && rig.task.columnId == "build")
     }
 
+    /// Said on the machine's own server, the ticket has it already: this Mac's run follows, and tells and posts nothing of it.
+    @Test func whatASessionSaidOnTheMachinesServerIsFollowedAndNotRepeated() async throws {
+        try await rig.live()
+        let (runs, sessions) = controller()
+        var told: [(RunState?, String?)] = []
+        runs.machine = RunMachine(claim: { _, _, _ in }, told: { _, r, summary in told.append((r.state, summary)) })
+        let id = try await sessions.open(kind: .claudeCode, cwd: FileManager.default.temporaryDirectory, title: "x")
+        rig.store.edit(TicketJSON.id) { $0.runs = [BoardRun(id: id, agentSessionId: nil, kind: .claudeCode, startedAt: Date(), state: .working)] }
+        rig.says(["state": "in_session", "column": "Build", "execution": "session", "session": ["sessionId": .string(id.uuidString.lowercased()), "agent": "claude-code", "status": "working"]], seq: 140)
+        func call(_ tool: String, _ input: [String: Any], failed: Bool = false) {
+            var row = ClaudeStream.record(id: UUID().uuidString, tool: tool, input: input)
+            row.startedAt = Date()
+            fake.feed.yield(.toolStarted(row))
+            fake.feed.yield(.toolFinished(id: row.id, output: "", isError: failed))
+        }
+        let comments = rig.task.comments.count
+        try await sessions.send("Go", to: id)
+        call("mcp__luna_harness__task_status", ["state": "blocked", "reason": "no"], failed: true)
+        call("mcp__luna_harness__task_status", ["state": "waitingOnYou", "reason": "Which index?"])
+        await soon { rig.task.runs.last?.state == .waitingOnYou }
+        #expect(rig.task.runs.last?.waitingReason == "Which index?" && rig.task.runs.last?.waitingSince != nil && told.isEmpty && rig.task.comments.count == comments)
+        call("mcp__luna_harness__task_comment", ["body": "Half done."])
+        call("mcp__luna_harness__task_status", ["state": "done"])
+        await soon { rig.task.runs.last?.state == .done }
+        #expect(rig.task.runs.last?.endedAt != nil && rig.task.runs.last?.waitingReason == nil)
+        fake.feed.yield(.message("All of it, again."))
+        fake.feed.yield(.turnEnded(TurnSummary()))
+        await soon { sessions.sessions.first?.status == .idle }
+        #expect(told.isEmpty && rig.task.comments.count == comments, "the turn's end repeats no comment, and does not say working after done")
+    }
+
+    /// Handed over by a set of changes that the machine applied: the run ends here, and nothing is asked again.
+    @Test func aTicketTheMachineTookBackEndsItsRunHere() async throws {
+        try await rig.live()
+        let run = UUID(), (runs, _) = controller()
+        rig.store.edit(TicketJSON.id) { $0.runs = [BoardRun(id: run, agentSessionId: nil, kind: .codex, startedAt: Date(), state: .waitingOnYou)] }
+        runs.handedOver(TicketJSON.id, from: UUID())
+        #expect(rig.task.runs.last?.state == .waitingOnYou, "another session's")
+        runs.handedOver(TicketJSON.id, from: run)
+        #expect(rig.task.runs.last?.state == .done && rig.task.runs.last?.endedAt != nil && !rig.machine.requests.contains { $0.contains("handoff") })
+    }
+
     @Test func aRunsStateIsTheMachinesWord() {
         #expect(MachineBoard.status(.blocked) == .waiting && MachineBoard.status(.stopped) == .failed && MachineBoard.status(nil) == .working && MachineBoard.status(.done) == .done)
         #expect(MachineBoard.agent(.codex) == .codex && MachineBoard.agent(.apple) == .apple && MachineBoard.agent(.claudeCode) == .claudeCode)

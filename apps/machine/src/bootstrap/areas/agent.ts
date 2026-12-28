@@ -6,6 +6,6 @@ export const agentArea: AreaFactory = (m) => ({
   id: "agentMcp",
   routes: agentRoutes({ tokens: m.agentTokens, tools: m.sessionTools, version: m.config.version }),
   // A client asks before it connects a session here: an older machine has no such entry.
-  capabilities: () => ({ id: "agentMcp", enabled: true }),
+  capabilities: () => ({ id: "agentMcp", enabled: true, ownTicket: true }),
   onError: agentErrors,
 });

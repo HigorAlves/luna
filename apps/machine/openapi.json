@@ -17008,6 +17008,9 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "ownTicket": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -20272,6 +20275,554 @@
               "kind",
               "on",
               "plan"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "hand_off"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "criteria": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "title",
+                        "description",
+                        "criteria"
+                      ]
+                    },
+                    "before": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "before"
+                  ]
+                }
+              },
+              "branch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "title",
+              "description",
+              "criteria",
+              "changed",
+              "branch",
+              "note"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pr_open"
+                ]
+              },
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "as": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "repo",
+              "branch",
+              "base",
+              "title",
+              "body",
+              "as"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pr_comment"
+                ]
+              },
+              "pr": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "title",
+                  "url"
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "as": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "pr",
+              "body",
+              "as"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pr_reply"
+                ]
+              },
+              "pr": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "title",
+                  "url"
+                ]
+              },
+              "thread": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "line": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "last": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "author": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "author",
+                      "body"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "path",
+                  "line",
+                  "last"
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "as": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "pr",
+              "thread",
+              "body",
+              "as"
             ]
           }
         ]

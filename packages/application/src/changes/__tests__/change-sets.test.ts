@@ -9,13 +9,17 @@ import { ACME, type FakeJiraOptions, siteSet } from "@hardness/testing/jira";
 import { memoryChangeSetStore } from "@hardness/testing/memory-change-set-store";
 import { TestPipeline } from "@hardness/testing/pipeline";
 import { PREVIEW_ON } from "@hardness/testing/policies";
+import { NoPullError } from "@application/github/pulls.ts";
 import { JiraError } from "@application/jira/jira.ts";
 import { JiraIssues } from "@application/jira/jira-issues.ts";
 import { JiraMapping } from "@application/jira/jira-mapping.ts";
 import { JiraSync } from "@application/jira/jira-sync.ts";
 import { KeyedLock } from "@application/jira/keyed-lock.ts";
 import { StubStages } from "@application/pipeline/stages/stubs.ts";
+import { GitHubError, NoAccountError } from "@application/shared/github.ts";
 import { Refusal } from "@application/tickets/refusal.ts";
+import { Sessions } from "@application/tickets/sessions.ts";
+import type { ChangeGitHub } from "../change-ports.ts";
 import { ChangeSets } from "../change-sets.ts";
 
 let db: DataSource;
@@ -36,7 +40,28 @@ const TYPES = [
   { id: "2", name: "Story", subtask: false, level: 0 },
 ];
 const CLOSE = { "To Do": [{ id: "9", name: "Close", to: { name: "Closed", categoryKey: "done" } }], Closed: [] };
-const SESSION: ChangeSource = { kind: "session", id: "s1", label: "Export" };
+const SESSION: ChangeSource = { kind: "session", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", label: "Export" };
+
+/** GitHub with one repository: its branches, its pull request 42 with one thread, and what was written there. */
+function fakeHub() {
+  const writes: string[] = [];
+  const state = { login: "ana", branches: ["main", "feat/csv"], open: null as { url: string; number: number; isDraft: boolean } | null };
+  const url = (n: number) => `https://github.com/acme/app/pull/${n}`;
+  const github: ChangeGitHub = {
+    viewer: async (repo) => (repo === "acme/app" ? { login: state.login, teams: [] } : Promise.reject(new NoAccountError(`no account is chosen for ${repo}`))),
+    defaultBranch: async () => "main",
+    branchHead: async (_repo, branch) => (state.branches.includes(branch) ? "abc" : null),
+    lookup: async () => state.open,
+    detail: async (repo, number) =>
+      number === 42
+        ? ({ repo, number, state: "open", facts: { title: "CSV export", url: url(42) }, threads: [{ id: "T1", path: "src/csv.ts", line: 7, resolved: false, outdated: false, comments: [{ author: "ben", body: "Why?", at: "" }, { author: "ben", body: "Quote the commas", at: "" }] }], reviews: [], files: [] } as unknown as Awaited<ReturnType<ChangeGitHub["detail"]>>)
+        : Promise.reject(new NoPullError(repo, number)),
+    comment: async (repo, number, body) => (writes.push(`comment ${repo}#${number}: ${body}`), { id: "1", url: url(number) }) as never,
+    reply: async (repo, number, thread, body) => (writes.push(`reply ${repo}#${number} ${thread}: ${body}`), { id: "2", url: url(number) }) as never,
+    openBranch: async ({ repo, branch, base, title }) => (writes.push(`open ${repo} ${branch} into ${base}: ${title}`), (state.open = { url: url(43), number: 43, isDraft: false })),
+  };
+  return { github, writes, state };
+}
 
 /** A pipeline whose events feed the Jira sync, the machine's Jira over a fake site, and the change sets over both. */
 function wire(over: Partial<FakeJiraOptions> = {}) {
@@ -62,8 +87,10 @@ function wire(over: Partial<FakeJiraOptions> = {}) {
   const mapping = new JiraMapping({ sites: set.sites, settings: () => JiraSettings.parse({}), repoOf: async () => null, policies: { for: async () => policy } });
   const issues = new JiraIssues({ sites: set.sites, mapping, pipeline, start: async (id) => pipeline.start(id), resolveRepo: async () => null, checkouts: async () => [], repoOf: async () => null, locks: new KeyedLock() });
   const store = memoryChangeSetStore();
+  const hub = fakeHub();
+  const sessions = new Sessions(pipeline);
   let at = Date.parse("2026-12-01T12:00:00Z");
-  const changes = new ChangeSets({ store, pipeline, jira: issues, comment: async (id, text) => void page.push([id, text]), projectOf: async (id) => (id === "p1" ? { repo: null } : null), changed: (id) => void told.push(id), now: () => new Date((at += 1000)) });
+  const changes = new ChangeSets({ store, pipeline, jira: issues, sessions, github: hub.github, comment: async (id, text) => void page.push([id, text]), projectOf: async (id) => (id === "p1" ? { repo: null } : null), changed: (id) => void told.push(id), now: () => new Date((at += 1000)) });
   /** The ticket of PLAT-1 on the board. */
   const export1 = async () => {
     const [row] = await issues.import({ issues: [{ site: ACME, key: "PLAT-1" }], start: false }, { home: { repo: "github.com/acme/app", repoPath: "/r/app" } });
@@ -73,7 +100,7 @@ function wire(over: Partial<FakeJiraOptions> = {}) {
   const propose = (rows: ChangeInput[], more: Record<string, unknown> = {}, from = SESSION) => changes.propose(ChangeSetInput.parse({ title: "Agreed", why: "It is too big", rows, ...more }), from);
   const all = (s: ChangeSet) => s.rows.map((row) => row.id);
   const apply = (s: ChangeSet, rows = all(s), more: Record<string, unknown> = {}) => changes.apply(s.id, { hash: s.hash, rows, ...more });
-  return { ...set, jira, pipeline, sync, issues, store, changes, page, told, export1, propose, apply };
+  return { ...set, jira, pipeline, sync, issues, store, changes, page, told, hub, sessions, export1, propose, apply };
 }
 const refused = async (promise: Promise<unknown>): Promise<Refusal> => {
   const error = await promise.then(() => null, (e: unknown) => e);
@@ -476,5 +503,163 @@ describe("a set that is put away, or that a stop cut off", () => {
     expect(after).toMatchObject({ state: "partial", rows: [{ state: "unknown", message: expect.stringContaining("look in Jira") }, { state: "held" }] });
     expect(await w.changes.get(early.id)).toMatchObject({ state: "open", rows: [{ state: "open" }] });
     expect(states(await w.apply(after, ["2"]))).toEqual(["unknown", "applied"]);
+  });
+});
+
+describe("the ticket that a session holds, handed over", () => {
+  const take = { sessionId: SESSION.id, agent: "claude-code" as const, client: "luna-notch" };
+  /** A ticket that the session holds and gave a new description. */
+  async function holding() {
+    const w = wire();
+    const { id } = await w.pipeline.createTask({ title: "Export", description: "All the formats", criteria: ["writes CSV"], repoPath: "/r/app" });
+    await w.sessions.take(id, take);
+    await w.pipeline.noteSessionEdit(id, ["description"], SESSION.id);
+    await w.pipeline.update(id, { description: "CSV alone" }, null, SESSION.id);
+    return { ...w, id };
+  }
+
+  it("shows the whole text that the stages start on, and what the session wrote over", async () => {
+    const w = await holding();
+    const set = await w.propose([{ kind: "hand_off", branch: "feat/csv", note: "The parser is done" }]);
+    expect(set.rows[0]).toMatchObject({ kind: "hand_off", on: { ticket: { id: w.id } }, title: "Export", description: "CSV alone", criteria: ["writes CSV"], changed: [{ field: "description", before: "All the formats" }], branch: "feat/csv", note: "The parser is done" });
+    expect((await w.pipeline.get(w.id)).state).toBe("in_session");
+  });
+
+  it("is proposed by its session alone", async () => {
+    const w = await holding();
+    const row = { kind: "hand_off" } as const;
+    for (const from of [{ ...SESSION, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }, { ...SESSION, kind: "terminal" as const }]) expect((await refused(w.propose([row], {}, from))).extra.problems).toEqual(["row 1: this session holds no ticket to hand over"]);
+  });
+
+  it("is not proposed when the machine has nothing to start it in", async () => {
+    const w = wire();
+    const { id } = await w.pipeline.createTask({ title: "Export", repo: "github.com/acme/other" });
+    await w.sessions.take(id, take);
+    expect((await refused(w.propose([{ kind: "hand_off" }]))).extra.problems).toEqual(["row 1: the machine has no checkout of github.com/acme/other"]);
+  });
+
+  it("goes to the stages on the user's click, with the branch and the note", async () => {
+    const w = await holding();
+    const done = await w.apply(await w.propose([{ kind: "hand_off", branch: "feat/csv", note: "The parser is done" }]));
+    expect(done).toMatchObject({ state: "applied", rows: [{ state: "applied", message: null }] });
+    const task = await w.pipeline.get(w.id);
+    expect(task).toMatchObject({ session: null, handoff: { branch: "feat/csv", note: "The parser is done" } });
+    expect(["draft", "in_session"]).not.toContain(task.state);
+  });
+
+  it("is refused when the text changed since it was shown, or when the session holds it no more", async () => {
+    const w = await holding();
+    const set = await w.propose([{ kind: "hand_off" }]);
+    await w.pipeline.update(w.id, { title: "Export, now" });
+    const error = await refused(w.apply(set));
+    expect(error).toMatchObject({ code: "changes_stale", message: "row 1: the title of Export changed on the board since" });
+    expect((await w.pipeline.get(w.id)).state).toBe("in_session");
+    await w.sessions.release(w.id, { force: true });
+    expect((await refused(w.apply(set))).message).toBe("row 1: no session holds Export any more");
+    await w.sessions.take(w.id, { ...take, sessionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" });
+    expect((await refused(w.apply(set))).message).toBe("row 1: another session holds Export now");
+  });
+
+  it("is not made twice when its answer was lost", async () => {
+    const w = await holding();
+    const set = await w.propose([{ kind: "hand_off" }]);
+    const { handoff } = w.sessions;
+    w.sessions.handoff = async (...args) => (await handoff.apply(w.sessions, args), Promise.reject(new Error("the connection dropped")));
+    const cut = await w.apply(set);
+    expect(cut).toMatchObject({ state: "partial", rows: [{ state: "failed", message: "the connection dropped" }] });
+    w.sessions.handoff = async () => Promise.reject(new Error("asked again"));
+    expect(await w.apply(cut)).toMatchObject({ state: "applied" });
+  });
+
+  it("says that a ticket which waits for others did not start", async () => {
+    const w = wire();
+    const first = await w.pipeline.createTask({ title: "Parser", repoPath: "/r/app" });
+    const { id } = await w.pipeline.createTask({ title: "Export", repoPath: "/r/app", stack: { dependsOn: [first.id] } });
+    await w.sessions.take(id, take);
+    const done = await w.apply(await w.propose([{ kind: "hand_off" }]));
+    expect(done.rows[0]).toMatchObject({ state: "applied", message: "it is a draft on the board, and starts once the tickets it waits for are done" });
+  });
+});
+
+describe("what goes to GitHub", () => {
+  const PR = { repo: "acme/app", number: 42 };
+  const open = { kind: "pr_open", repo: "acme/app", branch: "feat/csv", title: "CSV export", body: "Writes CSV" } as const;
+
+  it("shows where each goes, what it answers, and the account that writes it", async () => {
+    const w = wire();
+    const set = await w.propose([open, { kind: "pr_comment", pr: PR, body: "Ready" }, { kind: "pr_reply", pr: PR, thread: "T1", body: "Done" }]);
+    const pr = { ...PR, title: "CSV export", url: "https://github.com/acme/app/pull/42" };
+    expect(set.rows).toMatchObject([
+      { kind: "pr_open", repo: "acme/app", branch: "feat/csv", base: "main", title: "CSV export", body: "Writes CSV", as: "ana" },
+      { kind: "pr_comment", pr, body: "Ready", as: "ana" },
+      { kind: "pr_reply", pr, thread: { id: "T1", path: "src/csv.ts", line: 7, last: { author: "ben", body: "Quote the commas" } }, body: "Done", as: "ana" },
+    ]);
+    expect(w.hub.writes).toEqual([]);
+    const done = await w.apply(set);
+    expect(done).toMatchObject({ state: "applied", rows: [{ made: { key: "acme/app#43", url: "https://github.com/acme/app/pull/43", ticket: null } }, { made: null }, { made: null }] });
+    expect(w.hub.writes).toEqual(["open github.com/acme/app feat/csv into main: CSV export", "comment acme/app#42: Ready", "reply acme/app#42 T1: Done"]);
+  });
+
+  it("says every reason why it cannot stand", async () => {
+    const w = wire();
+    const error = await refused(
+      w.propose([
+        { ...open, branch: "main" },
+        { ...open, branch: "feat/pdf" },
+        { ...open, base: "release" },
+        { ...open, repo: "acme/secret" },
+        { kind: "pr_comment", pr: { ...PR, number: 7 }, body: "Ready" },
+        { kind: "pr_comment", pr: PR, body: " /ship " },
+        { kind: "pr_reply", pr: PR, thread: "T9", body: "Done" },
+      ]),
+    );
+    expect(error.extra.problems).toEqual([
+      "row 1: main is the default branch of acme/app: work on a branch of its own",
+      "row 2: acme/app has no branch feat/pdf on GitHub: push it first",
+      "row 3: acme/app has no branch release on GitHub to open it into",
+      "row 4: no account is chosen for acme/secret",
+      expect.stringMatching(/^row 5: .*acme\/app#7/),
+      "row 6: a comment that is only /ship is the release approval: the user writes it on GitHub",
+      "row 7: acme/app#42 has no review thread T9: pr_read names them",
+    ]);
+    w.hub.state.open = { url: "u", number: 43, isDraft: false };
+    expect((await refused(w.propose([open]))).extra.problems).toEqual(["row 1: feat/csv has an open pull request already: acme/app#43"]);
+  });
+
+  it("does not write as another account than the one that was shown", async () => {
+    const w = wire();
+    const set = await w.propose([{ kind: "pr_comment", pr: PR, body: "Ready" }]);
+    w.hub.state.login = "bot";
+    expect((await refused(w.apply(set))).message).toBe("row 1: acme/app is written to as bot now, not as ana");
+    expect(w.hub.writes).toEqual([]);
+  });
+
+  it("never sends a comment again when nobody knows that it was made, and says where to look", async () => {
+    const w = wire();
+    const set = await w.propose([{ kind: "pr_comment", pr: PR, body: "Ready" }]);
+    w.hub.github.comment = async () => Promise.reject(new GitHubError("the connection dropped"));
+    expect(await w.apply(set)).toMatchObject({ state: "applied", rows: [{ state: "unknown", message: "the connection dropped: look on GitHub before you do it again" }] });
+  });
+
+  it("can be tried again after GitHub refused it", async () => {
+    const w = wire();
+    const set = await w.propose([{ kind: "pr_comment", pr: PR, body: "Ready" }]);
+    const { comment } = w.hub.github;
+    w.hub.github.comment = async () => Promise.reject(new GitHubError("Forbidden", 403));
+    const cut = await w.apply(set);
+    expect(cut).toMatchObject({ state: "partial", rows: [{ state: "failed", message: "Forbidden" }] });
+    w.hub.github.comment = comment;
+    expect(await w.apply(cut)).toMatchObject({ state: "applied" });
+  });
+
+  it("opens one pull request for a branch, also when the answer to the first try was lost", async () => {
+    const w = wire();
+    const set = await w.propose([open]);
+    const { openBranch } = w.hub.github;
+    w.hub.github.openBranch = async (input) => (await openBranch(input), Promise.reject(new GitHubError("the connection dropped")));
+    const cut = await w.apply(set);
+    expect(cut).toMatchObject({ state: "partial", rows: [{ state: "failed" }] });
+    expect(await w.apply(cut)).toMatchObject({ state: "applied", rows: [{ made: { key: "acme/app#43" }, message: "acme/app#43 was open already for feat/csv" }] });
+    expect(w.hub.writes).toHaveLength(1);
   });
 });

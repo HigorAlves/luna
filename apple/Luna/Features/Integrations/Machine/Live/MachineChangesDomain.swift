@@ -20,6 +20,8 @@ final class MachineChangesDomain: MachineDomainStore<ChangeSet>, ChangeSource {
     @ObservationIgnored private let desk: @MainActor () -> ChangeDesk?
     @ObservationIgnored private let isOn: @MainActor () -> Bool
     @ObservationIgnored private var serves = false
+    /// Its server has the tools for the ticket that a session holds.
+    @ObservationIgnored private var servesOwn = false
     /// Which to read again: these, and the whole list. One read at a time; what comes meanwhile is one more.
     @ObservationIgnored private var wanted: Set<String> = []
     @ObservationIgnored private var wantsAll = false
@@ -87,7 +89,9 @@ final class MachineChangesDomain: MachineDomainStore<ChangeSet>, ChangeSource {
     override func read(_ listed: MachineClient.TaskList?) async throws {
         guard isOn() else { return }
         do {
-            serves = try await ask { try await $0.capabilities() }?.area("agentMcp")?.enabled == true
+            let area = try await ask { try await $0.capabilities() }?.area("agentMcp")
+            serves = area?.enabled == true
+            servesOwn = area?.ownTicket == true
         } catch let error as MachineError where error.isUnsupported { serves = false }
         guard serves else { return }
         await forgetDeadTokens()
@@ -188,7 +192,7 @@ final class MachineChangesDomain: MachineDomainStore<ChangeSet>, ChangeSource {
     /// and the run starts with Luna's own tools.
     func tools(session: UUID, label: String) async -> HarnessTools? {
         guard isOn(), serves, status == .live, let url = link.client.agentMcpURL, let token = await token(session, label) else { return nil }
-        return HarnessTools(url: url.absoluteString, token: token.token)
+        return HarnessTools(url: url.absoluteString, token: token.token, ownTicket: servesOwn)
     }
 
     private func token(_ session: UUID, _ label: String) async -> AgentToken? {

@@ -103,7 +103,7 @@ td:first-child { font-weight: 600; white-space: nowrap; }
   <ul>
     <li>The card shows each text whole, as it goes out. A long text is not cut. What was there before is one click away.</li>
     <li>Each row says what it changes, and where: the ticket, the issue, the status.</li>
-    <li>The button names its effect. If a row approves a plan, the button says so, because that starts work.</li>
+    <li>The button names its effect. If a row approves a plan or hands a ticket over, the button says so, because that starts work.</li>
     <li>Only a click on the button applies a card. No key does, and the notch only opens it.</li>
     <li>A revised card is a new card in the same place. It takes no click in its first second.</li>
     <li>The machine looks at every ticked row again first. If one is out of date, nothing is sent and the row says why.</li>
@@ -124,6 +124,10 @@ td:first-child { font-weight: 600; white-space: nowrap; }
     <tr><td>Answer</td><td>Answer triage on LUNA-15</td><td>Each question with its answer.</td></tr>
     <tr><td>Send back</td><td>Send LUNA-15 back</td><td>The note.</td></tr>
     <tr><td>Approve</td><td>Approve the plan of LUNA-16</td><td>What the plan does, its steps and its risk; "The build starts".</td></tr>
+    <tr><td>Hand over</td><td>Hand LUNA-14 to the Harness</td><td>The whole ticket. Under each part that a session changed, what was there. The branch, the note; "The Harness starts on it, and this session no longer holds it".</td></tr>
+    <tr><td>Pull request</td><td>Open a pull request in acme/app: feat/import → main</td><td>The account that opens it; its title and its text.</td></tr>
+    <tr><td>Comment on GitHub</td><td>Comment on acme/app#42</td><td>The pull request's title and the account that writes; the words.</td></tr>
+    <tr><td>Reply on GitHub</td><td>Reply on acme/app#42</td><td>The title, the line and the account; the words, then the last words that it answers.</td></tr>
   </table></div>
 </section>
 
@@ -163,7 +167,7 @@ const svg = (d) => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" 
 const G = { edit: svg('<path d="M3 13l.8-3L10.5 3.3l2.2 2.2L6 12.2z"/>'), create: svg('<rect x="2.5" y="4.5" width="9" height="9" rx="2"/><path d="M7 7v4M5 9h4M5 2.5h6.5a2 2 0 012 2V11"/>'),
   comment: svg('<path d="M3 3.5h10a1 1 0 011 1v6a1 1 0 01-1 1H7l-3 2.5v-2.500H3a1 1 0 01-1-1v-6a1 1 0 011-1z"/>'), move: svg('<path d="M3 8h9M9 5l3 3-3 3"/>'),
   archive: svg('<rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6.500a1 1 0 001 1h8a1 1 0 001-1V6M6.500 9h3"/>'), answer: svg('<path d="M3 3.500h10v7H8l-3 2.500v-2.500H3z"/><path d="M5.500 6h5M5.500 8h3"/>'),
-  back: svg('<path d="M6 4L3 7l3 3M3 7h6.500a3 3 0 010 6H7"/>'), plan: svg('<path d="M8 1.800l1.700 1.300 2.100-.1.500 2 1.700 1.300-.8 1.900.4 2.100-2 .7-1.200 1.700L8 12l-2.400.7-1.200-1.700-2-.7.4-2.100L2 6.300 3.700 5l.5-2 2.100.1z"/><path d="M6 7.200l1.500 1.500L10.300 6"/>'), ticket: svg('<path d="M2 5h12v2a1.200 1.200 0 000 2.200V11H2V9.200A1.200 1.200 0 002 7z"/>') };
+  back: svg('<path d="M6 4L3 7l3 3M3 7h6.500a3 3 0 010 6H7"/>'), plan: svg('<path d="M8 1.800l1.700 1.300 2.100-.1.500 2 1.700 1.300-.8 1.900.4 2.100-2 .7-1.200 1.700L8 12l-2.400.7-1.200-1.700-2-.7.4-2.100L2 6.300 3.700 5l.5-2 2.100.1z"/><path d="M6 7.200l1.500 1.500L10.300 6"/>'), hand: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5 8h6M9 6l2 2-2 2"/>'), pull: svg('<circle cx="4.500" cy="3.500" r="1.500"/><circle cx="4.500" cy="12.500" r="1.500"/><circle cx="11.500" cy="12.500" r="1.500"/><path d="M4.500 5v6M11.500 11V7a3 3 0 00-3-3H7"/>'), ticket: svg('<path d="M2 5h12v2a1.200 1.200 0 000 2.200V11H2V9.200A1.200 1.200 0 002 7z"/>') };
 const check = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.200l2 2 4-4.400"/></svg>';
 const split = (state = {}) => [
   { g: "create", h: "New Story: Pay by card", m: "PLAT · under PLAT-9 · linked to PLAT-12", tile: "A customer pays with a card at the end of the checkout.<br><span class=crit>Pays with Visa and Mastercard</span><span class=crit>Shows a receipt</span>", ...state.a },
@@ -196,10 +200,22 @@ const S = {
       { g: "move", h: 'Move PLAT-77 <span class="was">In Progress →</span> Won\'t do', m: "acme.atlassian.net", x: '<div class="m">Resolution: Won\'t Do</div>' }, { g: "archive", h: "Archive LUNA-52 on the board", m: "Not needed" }],
     button: "Apply 3 changes", foot: "Nothing is written until you press it",
     caption: "<b>Not needed.</b> A comment with the reason, a move in Jira, an archive on the board. The statuses are the ones Jira offers for this issue now." },
+  hand: { label: "Hand over", you: "Good, the parser works. Let the Harness finish it.", said: "I proposed the hand-off, with what I learned.",
+    title: "Hand the import over", why: "The parser is done and tested. The page that uploads the file is left.",
+    rows: [{ g: "hand", h: "Hand LUNA-14 to the Harness", m: "Import a file · Build", tile: '<b>Import a file</b>\nCSV only, for now.\n<span class="warn">This session changed its description. Before:</span>\n<span class="was">Any file.</span><span class="crit">Reads a CSV of 10 MB</span>',
+      x: '<div class="m">Branch: feat/import</div><div class="tile"><span class="f">Note</span>The parser is in src/import/. It streams.</div><div class="warn">The Harness starts on it, and this session no longer holds it</div>' }],
+    button: "Hand LUNA-14 over", foot: "Nothing is written until you press it",
+    caption: "<b>Hand over.</b> A session gives the ticket that it holds to the Harness's stages. The card shows the text that they start on, and marks what a session wrote in it. It cannot go with an edit of the same text." },
+  github: { label: "On GitHub", you: "Open it, and tell Ana why it streams.", said: "I proposed both.",
+    title: "Open the import, answer the export", why: "The branch is pushed. Ana's question on the export has an answer.",
+    rows: [{ g: "pull", h: 'Open a pull request in acme/app <span class="was">feat/import →</span> main', m: "As octo", tile: "<b>feat: import a file</b>\nReads a CSV." },
+      { g: "pull", h: "Reply on acme/app#42", m: "Export · src/export.ts:12 · as octo", tile: "It streams, so the file never sits in memory.", x: '<div class="m">Answers ana:</div><div class="tile"><span class="was">Why a loop?</span></div>' }],
+    button: "Apply 2 changes", foot: "Nothing is written until you press it",
+    caption: "<b>On GitHub.</b> Each row names the account that writes. If the repository's account changes after the card was shown, nothing is sent. Merge, close and review have no row." },
   applying: { label: "Applying", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.", over: true,
     title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.",
     rows: split({ a: ok("PLAT-101, a draft on the board"), b: { over: true, x: "<div class=m>… Sending</div>" }, c: { over: true }, d: { over: true }, e: { over: true }, f: { over: true } }), button: "Apply 6 changes", dead: true, foot: "1 of 6 done",
-    caption: "<b>Applying.</b> The rows run in order: texts, new tickets, comments, moves, archives, then the gate. The machine says each result as it comes." },
+    caption: "<b>Applying.</b> The rows run in order: texts, new tickets, pull requests, comments, moves, archives, the gate, then the hand-off. The machine says each result as it comes." },
   partly: { label: "Partly done", you: "Yes, split it into those three. Close the original.", said: "I proposed the split. Nothing changes until you apply it.",
     title: "Split the checkout story", why: "It holds three things that can ship on their own. Card payments unblock the launch.",
     rows: split({ a: ok("PLAT-101, a draft on the board"), b: ok("PLAT-102, a draft on the board"), c: { off: true, over: true, x: "<div class=dimmed>Left out</div>" }, d: ok("Done"), e: { x: '<div class="bad">⚠ Jira wants a Resolution for Closed</div>' }, f: { x: '<div class="m">Not done: an earlier row failed</div>' } }), button: "Retry 2", grey: "Leave it there", foot: "Only what did not go through is sent again",

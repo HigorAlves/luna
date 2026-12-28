@@ -81,6 +81,48 @@ public struct ChangeSet: Decodable, Equatable, Sendable, Identifiable {
 
     public enum Reason: String, Decodable, Sendable { case notNeeded = "not_needed", split }
 
+    /// The session's own ticket, back to the machine's stages: the whole text that they start on.
+    public struct HandOff: Decodable, Equatable, Sendable {
+        /// A part of it that a session wrote, and nobody edited since.
+        public struct Changed: Decodable, Equatable, Sendable {
+            public enum Name: String, Decodable, Sendable { case title, description, criteria }
+            public let field: Name
+            /// Nil: the text before is not known.
+            public let before: Text?
+        }
+        public let title, description: String
+        public let criteria: [String]
+        public let changed: [Changed]
+        /// Context for the first stage.
+        public let branch, note: String?
+    }
+
+    public struct Pull: Decodable, Equatable, Sendable {
+        public let repo: String
+        public let number: Int
+        public let title, url: String
+        /// "acme/app#42".
+        public var name: String { "\(repo)#\(number)" }
+    }
+
+    /// A pull request for a branch that is on GitHub already.
+    public struct NewPull: Decodable, Equatable, Sendable {
+        public let repo, branch, base, title, body: String
+        /// The account that opens it.
+        public let writer: String
+        private enum CodingKeys: String, CodingKey { case repo, branch, base, title, body, writer = "as" }
+    }
+
+    /// The review thread that a reply answers.
+    public struct Thread: Decodable, Equatable, Sendable {
+        public struct Said: Decodable, Equatable, Sendable { public let author, body: String }
+        public let id: String
+        public let path: String?
+        public let line: Int?
+        /// Its last words now.
+        public let last: Said?
+    }
+
     /// What a row would do.
     public enum What: Equatable, Sendable {
         case edit(Ref, Edit)
@@ -92,6 +134,11 @@ public struct ChangeSet: Decodable, Equatable, Sendable, Identifiable {
         case answer(Ref, [Answer])
         case sendBack(Ref, note: String)
         case approvePlan(Ref, Plan)
+        case handOff(Ref, HandOff)
+        case openPull(NewPull)
+        /// `writer`: the GitHub account that it goes as.
+        case pullComment(Pull, body: String, writer: String)
+        case pullReply(Pull, Thread, body: String, writer: String)
         /// Something a newer machine proposes: this build can't show it, so it can't be applied from here.
         case unreadable
     }
@@ -100,7 +147,7 @@ public struct ChangeSet: Decodable, Equatable, Sendable, Identifiable {
     /// again. `skipped`: the person unticked it.
     public enum RowState: String, LenientEnum, CaseIterable { case open, sending, applied, failed, held, unknown, skipped }
 
-    /// A new ticket's issue and draft.
+    /// A new ticket's issue and draft, or a new pull request as "owner/name#43".
     public struct Made: Decodable, Equatable, Sendable {
         public let key, url, ticket: String?
     }
@@ -113,7 +160,7 @@ public struct ChangeSet: Decodable, Equatable, Sendable, Identifiable {
         public let made: Made?
         public let what: What
 
-        private enum CodingKeys: String, CodingKey { case id, state, message, made, kind, on, body, listNew, from, to, fields, reason, answers, note, plan }
+        private enum CodingKeys: String, CodingKey { case id, state, message, made, kind, on, body, listNew, from, to, fields, reason, answers, note, plan, pr, thread, writer = "as" }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
@@ -136,6 +183,12 @@ public struct ChangeSet: Decodable, Equatable, Sendable, Identifiable {
             case "answer": .answer(try on(), try c.decode([Answer].self, forKey: .answers))
             case "send_back": .sendBack(try on(), note: try c.decode(String.self, forKey: .note))
             case "approve_plan": .approvePlan(try on(), try c.decode(Plan.self, forKey: .plan))
+            case "hand_off": .handOff(try on(), try HandOff(from: decoder))
+            case "pr_open": .openPull(try NewPull(from: decoder))
+            case "pr_comment": .pullComment(try c.decode(Pull.self, forKey: .pr), body: try c.decode(String.self, forKey: .body), writer: try c.decode(String.self, forKey: .writer))
+            case "pr_reply":
+                .pullReply(try c.decode(Pull.self, forKey: .pr), try c.decode(Thread.self, forKey: .thread),
+                           body: try c.decode(String.self, forKey: .body), writer: try c.decode(String.self, forKey: .writer))
             default: .unreadable
             }
         }

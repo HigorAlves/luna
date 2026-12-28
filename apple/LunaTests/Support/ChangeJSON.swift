@@ -25,6 +25,20 @@ enum ChangeJSON {
         let issue = inJira ? #"{"site":"acme.atlassian.net","project":"PLAT","type":"Story","parent":"PLAT-9","labels":["checkout"],"priority":"High","fields":{}}"# : "null"
         return row(id, "create", #""ref":"\#(id)","title":"\#(title)","description":"What it does.","criteria":["It works"],"issue":\#(issue),"after":[\#(after.map { "\"\($0)\"" }.joined(separator: ","))],"linkTo":"PLAT-12""#, state: state, made: made)
     }
+    static let pull = #"{"repo":"acme/app","number":42,"title":"Export","url":"https://github.com/acme/app/pull/42"}"#
+    static func handOff(_ id: String = "h", ticket: UUID? = nil, state: String = "open", note: String = "The parser is done.") -> String {
+        let on = #"{"ticket":{"id":"\#(ticket?.uuidString.lowercased() ?? "t1")","label":"LUNA-14","title":"Checkout","column":"Build"},"issue":null}"#
+        return row(id, "hand_off", #""on":\#(on),"title":"Import a file","description":"CSV only, for now.","criteria":["Reads a CSV of 10 MB"],"changed":[{"field":"description","before":"Any file."},{"field":"criteria","before":null}],"branch":"feat/import","note":"\#(note)""#, state: state)
+    }
+    static func newPull(_ id: String = "o", state: String = "open", made: String = "null") -> String {
+        row(id, "pr_open", #""repo":"acme/app","branch":"feat/import","base":"main","title":"feat: import a file","body":"Reads a CSV.","as":"octo""#, state: state, made: made)
+    }
+    static func pullComment(_ id: String = "q", state: String = "open", text: String = "The export is ready.") -> String {
+        row(id, "pr_comment", #""pr":\#(pull),"body":"\#(text)","as":"octo""#, state: state)
+    }
+    static func pullReply(_ id: String = "y", line: String = "12", last: String = #"{"author":"ana","body":"Why a loop?"}"#) -> String {
+        row(id, "pr_reply", #""pr":\#(pull),"thread":{"id":"PRRT_1","path":"src/export.ts","line":\#(line),"last":\#(last)},"body":"It streams, so the file never sits in memory.","as":"octo""#)
+    }
 
     static func set(_ id: String = "c1", session: UUID? = nil, state: String = "open", title: String = "Split the checkout story", hash: String = "h1",
                     replaces: String? = nil, at: String = "2026-12-26T10:00:00.000Z", rows: [String] = [comment(), move()]) -> String {

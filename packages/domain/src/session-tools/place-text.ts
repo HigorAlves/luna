@@ -1,7 +1,7 @@
 // The pull requests, the Jira issues, the backlog and the cards as a session reads them (RFC 0018): what others wrote is between marks. Pure.
 import type { BacklogEntry, ChangeRow, ChangeRowState, ChangeSet, ChangeSetState, JiraFieldView, JiraIssueDetail, JiraIssueHit, JiraTransitionView, PrDetail, PrFilePatch, PullRequest } from "@hardness/contracts";
 
-import { type PlaceType, isEpic, nameOf } from "@domain/changes/index.ts";
+import { type PlaceType, isEpic, rowName } from "@domain/changes/index.ts";
 import { checksWords, line } from "./ticket-text.ts";
 import { cleanLine, cutText, listText, untrusted } from "./tool-text.ts";
 
@@ -95,7 +95,7 @@ const ROW_WORDS: Readonly<Record<ChangeRowState, string>> = { open: "waits", sen
 
 function changeRow(row: ChangeRow): string {
   const made = row.made && parts([row.made.key, row.made.ticket && `the ticket ${row.made.ticket}`]).replace(" · ", " and ");
-  return `${row.id}. ${row.kind.replaceAll("_", " ")} ${line(row.kind === "create" ? row.ref : nameOf(row.on))}: ${ROW_WORDS[row.state]}${made ? `. It made ${made}` : ""}${row.message ? `. ${line(row.message)}` : ""}`;
+  return `${row.id}. ${row.kind.replaceAll("_", " ")} ${line(rowName(row))}: ${ROW_WORDS[row.state]}${made ? `. It made ${made}` : ""}${row.message ? `. ${line(row.message)}` : ""}`;
 }
 
 /** What became of a proposal. */

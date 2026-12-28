@@ -57,14 +57,17 @@ public struct MachineCapabilities: Decodable, Equatable, Sendable {
         /// The Jira sites or GitHub accounts it has, as it names them.
         public let sites: [String]
         public let accounts: [String]
+        /// `agentMcp`: its MCP server also has the tools for the ticket that a session holds.
+        public let ownTicket: Bool
 
-        enum CodingKeys: String, CodingKey { case id, enabled, sites, accounts }
+        enum CodingKeys: String, CodingKey { case id, enabled, sites, accounts, ownTicket }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
             enabled = c.lenient(.enabled) ?? false
             sites = c.list(Named.self, .sites).map(\.id)
             accounts = c.list(Named.self, .accounts).map(\.id)
+            ownTicket = c.lenient(.ownTicket) ?? false
         }
     }
 

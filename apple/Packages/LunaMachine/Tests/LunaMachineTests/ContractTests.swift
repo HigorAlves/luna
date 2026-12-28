@@ -295,8 +295,9 @@ private func sent<T: Encodable>(_ value: T) throws -> WireValue { try WireValue(
     }
 
     @Test func theCapabilitiesReadWhateverNamesTheirSites() async throws {
-        let caps = try await Wire(200, #"{"version":"2.6.0","areas":[{"id":"jira","enabled":true,"sites":["a.atlassian.net",{"id":"b.atlassian.net"}]},{"id":"tickets","enabled":false},{"enabled":true}]}"#).client.capabilities()
-        #expect(caps.version == "2.6.0" && caps.areas.map(\.id) == ["jira", "tickets"])
+        let caps = try await Wire(200, #"{"version":"2.6.0","areas":[{"id":"jira","enabled":true,"sites":["a.atlassian.net",{"id":"b.atlassian.net"}]},{"id":"tickets","enabled":false},{"id":"agentMcp","enabled":true,"ownTicket":true},{"enabled":true}]}"#).client.capabilities()
+        #expect(caps.version == "2.6.0" && caps.areas.map(\.id) == ["jira", "tickets", "agentMcp"])
         #expect(caps.area("jira")?.sites == ["a.atlassian.net", "b.atlassian.net"] && caps.area("tickets")?.enabled == false)
+        #expect(caps.area("agentMcp")?.ownTicket == true && caps.area("jira")?.ownTicket == false, "one that doesn't say, doesn't serve it")
     }
 }

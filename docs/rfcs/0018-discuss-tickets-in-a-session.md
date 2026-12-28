@@ -42,12 +42,20 @@ A session gets a limited token. The machine keeps only its hash. The token opens
 
 ### Change sets
 
-A change set is a list of items: `edit`, `create`, `comment`, `move`, `archive`, `answer`, `send_back` and `approve_plan`. The machine stores it. Apply takes the ticked rows and a hash of what the card showed.
+A change set is a list of items: `edit`, `create`, `comment`, `move`, `archive`, `answer`, `send_back`, `approve_plan`, `hand_off`, `pr_open`, `pr_comment` and `pr_reply`. The machine stores it. Apply takes the ticked rows and a hash of what the card showed.
 
 - The machine checks every row before the first write. One row that is out of date stops the set, and nothing is sent.
 - Rows run in this order: edits, new tickets, links, comments, moves, archive, and then the gate's answer.
 - Each row keeps its result. A failed row can run again. A row with an unknown result is never sent again.
 - A set that edits a ticket's text cannot approve its plan, because the plan was made for the old text.
+
+### A session's own ticket
+
+A session can work a ticket. The machine's record says which ticket that is, and the session never says it. On that ticket alone, the session writes without a card: a comment, where the work stands, a tick on a subtask, and the ticket's own text, marked as the session's edit.
+
+- These tools do not approve, move or end a ticket, and they do not start work.
+- The hand-off to the machine's stages starts work, so it is a row of a change set. Its card shows the whole text that the stages start on, and what a session changed in it.
+- What a session writes on GitHub is also a row. The card names the account that writes.
 
 ### What a decision does
 
@@ -145,3 +153,19 @@ The first three change only the machine.
 - **The token is a variable's value.** Both CLIs read `LUNA_HARNESS_TOKEN` when they run, so no config file holds it (verified on Claude Code 2.1.352 and Codex 0.180.0).
 - **Codex needs one more line**, `tool_timeout_sec = 300`: `codex mcp add` has no option for it.
 - A terminal's token stays valid when Session tools go off. It ends after 90 days, or with Revoke.
+
+### 6. `feat/mcp-own-ticket`
+
+- `task_read`, `task_comment`, `task_status`, `task_check` and `task_update` are on the machine's server, in `packages/application/src/session-tools/own-ticket.ts`. A terminal's token does not list them, because a terminal holds no ticket.
+- `ticket_handoff` and `github_propose` became the rows `hand_off`, `pr_open`, `pr_comment` and `pr_reply`. `GET /capabilities` says `ownTicket: true` for `agentMcp`. Luna drops its own tools only when it reads that.
+- **`task_pr` stays in Luna.** It compares the pull request with the folder's branch and commit, and the machine cannot read the folder.
+- **The run on the Mac follows the calls.** Luna reads them in the session's own stream. A comment stops Luna's comment at the end of the turn, and a status changes the run. Neither is sent a second time.
+- **A status is not kept for later.** Luna's own tool put it in the outbox while the machine was away. The machine's tool fails, and the agent reads why.
+- **The text before a session's edit** is kept with the ticket's session record. No client gets it but the hand-off's card. A person's edit of the same field removes it. When an earlier session wrote the field, the text before is not known, and the card says only that a session changed it.
+- **A hand-off cannot be in one set with an edit of the same ticket's text.** The card would show a text that the stages do not start on.
+- **A hand-off fits one text and one holder.** The machine sends nothing when the text moved after the card was shown, or when another session holds the ticket.
+- **A GitHub row is held to the account that the card named.** A comment or a reply that may have gone is not sent again. A branch that has an open pull request gets no second one: the row gives the one that is there.
+- **The machine pushes nothing.** `pr_open` needs a branch that is on GitHub, and the new pull request is not a draft.
+- **A comment that is only `/ship` is refused**, because it is a command to the machine.
+- **A text that reads as a secret is refused** by the tools that write on the ticket.
+- `ticket_read` shows the subtasks with the ticket's text, because `task_check` names one by its number.

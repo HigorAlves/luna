@@ -3,10 +3,10 @@
 // pull request was merged is read from GitHub, never taken from its word.
 import { type HandoffInput, type ReleaseSessionInput, type SessionReportInput, type TakeSessionInput, type TaskSession, columnOf } from "@hardness/contracts";
 
-import { LocalSessionError, TransitionError } from "@hardness/domain/tasks";
+import { LocalSessionError, TEXT_FIELDS, TransitionError } from "@hardness/domain/tasks";
 import type { TaskRow } from "@hardness/domain/tasks";
 import type { Pipeline } from "@application/pipeline/pipeline.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, checkFresh } from "./refusal.ts";
 import type { SessionPrReader } from "./session-prs.ts";
 
 type Events = Array<{ kind: string; payload: Record<string, unknown> }>;
@@ -20,6 +20,12 @@ function held(task: TaskRow, by: { sessionId: string } | { force: true }): TaskS
   const session = task.state === "in_session" ? task.session : null;
   if (!session || ("sessionId" in by && session.sessionId !== by.sessionId)) throw mismatch();
   return session;
+}
+
+/** The ticket that a session holds now; null when it holds none. */
+export async function heldBy(pipeline: Pick<Pipeline, "list">, sessionId: string): Promise<TaskRow | null> {
+  const id = sessionId.toLowerCase();
+  return (await pipeline.list()).find((task) => task.state === "in_session" && task.session?.sessionId.toLowerCase() === id) ?? null;
 }
 
 /** The card no longer starts by itself: a ticket a session had starts by a click. Cleared as it is taken and as it is released, from the locked row: a writer
@@ -126,13 +132,14 @@ export class Sessions {
     return this.end(id, { type: "session_released" }, by, FREE, "session.released");
   }
 
-  /** The ticket goes to the pipeline, which starts it where a start enters. The release, the note and the promise to start are one transaction. */
-  async handoff(id: string, input: HandoffInput): Promise<TaskRow> {
+  /** The ticket goes to the pipeline, which starts it where a start enters. The release, the note and the promise to start are one transaction.
+   *  `ifMatch` is the ticket's `seq` as a person was shown its text: a text that changed since is a `StaleSeqError`. */
+  async handoff(id: string, input: HandoffInput, ifMatch: number | null = null): Promise<TaskRow> {
     const { branch, note, ...by } = input;
     held(await this.pipeline.get(id), by as ReleaseSessionInput);
     // Nothing to start in is said before the session loses its ticket.
     await this.pipeline.requireCheckout(id);
-    await this.end(id, { type: "session_released" }, by as ReleaseSessionInput, { ...FREE, handoff: { branch: branch ?? null, note: note ?? null, at: this.now().toISOString(), pending: true } }, "session.handed_off");
+    await this.end(id, { type: "session_released" }, by as ReleaseSessionInput, { ...FREE, handoff: { branch: branch ?? null, note: note ?? null, at: this.now().toISOString(), pending: true } }, "session.handed_off", ifMatch);
     return this.pipeline.startHandedOff(id);
   }
 
@@ -172,13 +179,14 @@ export class Sessions {
     });
   }
 
-  private end(id: string, event: { type: "session_released" } | { type: "session_finished" }, by: ReleaseSessionInput, patch: Partial<TaskRow>, kind: string): Promise<TaskRow> {
+  private end(id: string, event: { type: "session_released" } | { type: "session_finished" }, by: ReleaseSessionInput, patch: Partial<TaskRow>, kind: string, ifMatch: number | null = null): Promise<TaskRow> {
     return this.pipeline
       .sessionEvent(
         id,
         event,
         async (task) => {
           held(task, by);
+          checkFresh(task.fieldSeq, TEXT_FIELDS, ifMatch);
           return { ...patch, ...unstarted(task) };
         },
         [{ kind, payload: { by: "force" in by ? "person" : "session" } }],

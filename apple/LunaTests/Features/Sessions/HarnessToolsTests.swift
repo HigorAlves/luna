@@ -26,12 +26,45 @@ struct HarnessToolsTests {
     /// Two servers with the same tool would have the agent choose: what the Harness serves leaves Luna's list.
     @Test func lunasListDropsWhatTheHarnessServes() {
         let before = names(LunaMCPHost.tools(ticket: false, sessionTools: true, machineTools: true))
-        let after = names(LunaMCPHost.tools(ticket: false, sessionTools: true, machineTools: true, harness: true))
+        let after = names(LunaMCPHost.tools(ticket: false, sessionTools: true, machineTools: true, less: harness.serves))
         #expect(before.subtracting(after) == ["luna_search", "ticket_list", "ticket_read", "pr_list", "pr_read", "jira_search", "jira_read", "backlog_list",
                                               "ticket_propose", "jira_propose"])
-        #expect(after.isSubset(of: before) && after.isDisjoint(with: HarnessTools.names))
+        #expect(after.isSubset(of: before) && after.isDisjoint(with: HarnessTools.names.subtracting(SessionToolList.movedOwn)))
         #expect(after.isSuperset(of: ["inbox_read", "plan_read", "plan_write", "task_read", "task_update", "ticket_handoff", "github_propose", "ticket_start_work", "proposal_status"]))
-        #expect(names(LunaMCPHost.tools(ticket: false, harness: true)) == ["notify"], "off, nothing is added")
+        #expect(names(LunaMCPHost.tools(ticket: false, less: harness.serves)) == ["notify"], "off, nothing is added")
+    }
+
+    /// A machine that has the session's own ticket on its server too: what needs this Mac stays, and nothing else.
+    @Test func theTicketsOwnToolsGoWithAMachineThatHasThem() {
+        let own = HarnessTools(url: harness.url, token: harness.token, ownTicket: true)
+        for ticket in [true, false] {
+            let before = names(LunaMCPHost.tools(ticket: ticket, sessionTools: true, machineTools: true, less: harness.serves))
+            let after = names(LunaMCPHost.tools(ticket: ticket, sessionTools: true, machineTools: true, less: own.serves))
+            #expect(before.subtracting(after) == ["task_read", "task_comment", "task_status", "task_check", "task_update", "ticket_handoff", "github_propose"])
+            #expect(after.isSuperset(of: ["notify", "needs_you", "page_show", "inbox_read", "plan_read", "plan_write", "task_pr", "ticket_start_work", "proposal_status"]) && after.isDisjoint(with: HarnessTools.names))
+        }
+        #expect(names(LunaMCPHost.tools(ticket: true, less: own.serves)).contains("task_comment"), "turned off meanwhile, the ticket's run has Luna's own again")
+        #expect(own.fingerprint != harness.fingerprint, "a spare with the other list is not taken")
+    }
+
+    /// What it says of its ticket on the machine's server, this Mac's run follows: the thread's row carries it, for both agents.
+    @Test func aCallOnItsOwnTicketIsReadFromTheThread() {
+        func claude(_ tool: String, _ input: [String: Any]) -> TicketSaid? { ClaudeStream.record(id: "1", tool: tool, input: input).said }
+        #expect(claude("mcp__luna_harness__task_comment", ["body": "Half done."]) == .comment)
+        #expect(claude("mcp__luna_harness__task_status", ["state": "waitingOnYou", "reason": "Which index?", "phase": "plan"]) == .status(.waitingOnYou, reason: "Which index?", phase: "plan"))
+        #expect(claude("mcp__luna_harness__task_status", ["state": "asleep"]) == nil && claude("mcp__luna_harness__task_read", ["x": 1]) == nil)
+        #expect(claude("mcp__luna__task_comment", ["body": "Half done."]) == nil && claude("mcp__other__task_comment", ["body": "x"]) == nil, "Luna's own tool did it already; another server's says nothing")
+
+        func codex(_ server: String, _ tool: String, _ args: JSONValue) -> TicketSaid? {
+            var stream = CodexStream(threadId: "t")
+            let item: JSONValue = .object(["type": "mcpToolCall", "id": "1", "server": .string(server), "tool": .string(tool), "arguments": args])
+            let step = stream.receive(.notification(method: "item/started", params: ["threadId": "t", "item": item]))
+            guard case .toolStarted(let row)? = step.events.first else { return nil }
+            return row.said
+        }
+        #expect(codex("luna_harness", "task_comment", ["body": "Half done."]) == .comment)
+        #expect(codex("luna_harness", "task_status", ["state": "done"]) == .status(.done, reason: nil, phase: nil))
+        #expect(codex("luna", "task_comment", ["body": "x"]) == nil)
     }
 
     @Test func aCallOfWhatLeftIsRefusedByTheHost() async {

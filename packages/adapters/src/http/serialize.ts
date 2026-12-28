@@ -23,7 +23,7 @@ import { basename } from "node:path";
 import { actionsOf, movesOf } from "@hardness/domain/tasks";
 import { boardFactsOf } from "@hardness/domain/tasks";
 import { cardOf } from "@hardness/domain/shared";
-import { namesOf } from "@hardness/domain/tasks";
+import { namesOf, sessionView } from "@hardness/domain/tasks";
 import { jiraOf } from "@hardness/domain/jira";
 import type { ApprovalRow, ArtifactRow, EventRow, StageRunRow, TaskRow } from "@hardness/domain/tasks";
 
@@ -93,7 +93,7 @@ export const toTask = (
   failedCheck: glance?.card?.failedCheck ?? null,
   repo: row.repo ?? null,
   execution: row.execution ?? "pipeline",
-  session: row.session ?? null,
+  session: row.session ? sessionView(row.session) : null,
   editedBySession: Object.keys(row.editedBySession ?? {}).sort(),
   hold: glance?.hold ?? null,
   completedAt: isTerminal(row.state) ? iso(row.stateSince ?? row.updatedAt) : null,

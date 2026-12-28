@@ -1,7 +1,8 @@
 // Plain domain types for a task and everything attached to it. No TypeORM here — see
 // ../adapters/persistence/schemas.ts for the persistence mapping of these same shapes.
-import type { ArchiveReason, CardFields, ArtifactKind, EngineId, JiraLink, RunInfo, StageEngines, StageRunCase, TaskClassification, TaskRoute, TaskSource, TaskState, EvidencePack, TriageRecord, TaskExecution, TaskSession, TicketComments } from "@hardness/contracts";
+import type { ArchiveReason, CardFields, ArtifactKind, EngineId, JiraLink, RunInfo, StageEngines, StageRunCase, TaskClassification, TaskRoute, TaskSource, TaskState, EvidencePack, TriageRecord, TaskExecution, TicketComments } from "@hardness/contracts";
 
+import type { HeldSession } from "./session-text.ts";
 import type { Retries } from "./transition.ts";
 
 export interface Handoff {
@@ -71,7 +72,7 @@ export interface TaskRow {
   repo?: string | null;
   /** Who does the work: the machine's stages, or a session on someone's Mac. */
   execution?: TaskExecution;
-  session?: TaskSession | null;
+  session?: HeldSession | null;
   /** What a session left for the pipeline's first stage. `pending` until that start has been tried, so a machine that stops in between starts it on its next pass. */
   handoff?: Handoff | null;
   /** What a session wrote of it that no person has edited or approved since, field by field with when. */

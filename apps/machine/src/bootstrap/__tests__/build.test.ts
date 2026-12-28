@@ -646,7 +646,7 @@ describe("the MCP server for agents", () => {
 
   it("reads the machine's own tickets, and its token opens no other route", async () => {
     const { m, call } = await machine();
-    expect((await call("GET", "/capabilities")).body).toMatchObject({ areas: expect.arrayContaining([{ id: "agentMcp", enabled: true }]) });
+    expect((await call("GET", "/capabilities")).body).toMatchObject({ areas: expect.arrayContaining([{ id: "agentMcp", enabled: true, ownTicket: true }]) });
     const { id } = await m.pipeline.createTask({ title: "Login", description: `The key is ${API}`, repoPath: "/r/a" });
     await m.db.query("update tasks set state = 'awaiting_approval' where id = $1", [id]);
     const { token } = (await call("POST", "/agent/tokens", { label: "Codex" })).body as unknown as { token: string };
@@ -675,6 +675,30 @@ describe("the MCP server for agents", () => {
     }
     expect(tried).toBeGreaterThan(100);
     expect(opened).toEqual([]);
+  });
+
+  it("lets a session work the ticket it holds and hand it over, each on the machine's own record", async () => {
+    const { m, call } = await machine();
+    const { id } = await m.pipeline.createTask({ title: "Login", description: "A page", repoPath: "/r/a" });
+    const sessionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const { token } = (await call("POST", "/agent/tokens", { label: "Claude Code in a", session: sessionId })).body as unknown as { token: string };
+    expect(await tool(call, token, "task_read")).toMatchObject({ isError: true });
+    expect((await call("POST", `/tasks/${id}/session`, { sessionId, agent: "claude-code", client: "luna-notch" })).status).toBe(201);
+    await call("POST", `/tasks/${id}/subtasks`, { text: "The form" }, { "idempotency-key": "step-1" });
+
+    expect((await tool(call, token, "task_read")).content[0]!.text).toContain("0. [ ] The form");
+    for (const [name, args] of [["task_comment", { body: "The form is done" }], ["task_status", { state: "waitingOnYou", reason: "Pick a color" }], ["task_check", { index: 0 }], ["task_update", { description: "A page with a form" }]] as const) expect(await tool(call, token, name, args), name).toMatchObject({ isError: false });
+    const task = (await call("GET", `/tasks/${id}`)).body as unknown as { task: Record<string, unknown> };
+    expect(task.task).toMatchObject({ description: "A page with a form", session: { sessionId, stage: "Build", status: "waiting", summary: "Waiting on you: Pick a color" } });
+    expect(JSON.stringify(task)).not.toContain('"before"');
+    const { text } = (await tool(call, token, "task_read")).content[0]!;
+    for (const words of ["0. [x] The form", "The form is done", "Waiting on you: Pick a color"]) expect(text).toContain(words);
+
+    const set = await m.changes.propose({ title: "Hand it over", why: "The rest is routine", rows: [{ kind: "hand_off", note: "The form is done" }] }, { kind: "session", id: sessionId, label: "Claude Code in a" });
+    expect(set.rows[0]).toMatchObject({ kind: "hand_off", changed: [{ field: "description", before: "A page" }] });
+    expect((await call("POST", `/changes/${set.id}/apply`, { hash: set.hash, rows: ["1"] })).body).toMatchObject({ state: "applied" });
+    expect(await m.pipeline.get(id)).toMatchObject({ session: null, handoff: { note: "The form is done" } });
+    expect(await tool(call, token, "task_comment", { body: "Still here" })).toMatchObject({ isError: true });
   });
 
   it("keeps a proposal of a terminal for the person, and answers once they decided", async () => {

@@ -193,6 +193,7 @@ final class SessionEventReducer {
                    let url = SessionPullRequest.createdURL(command: tool.detail, output: output) {
                     sessions[idx].linkedPullRequest = url
                 }
+                if !isError, let said = sessions[idx].messages[m].tool?.said { store.onTicketSaid?(id, said) }
             }
         case .steer(let message, let delivered):
             guard let m = sessions[idx].messages.firstIndex(where: { $0.id == message }) else { break }
