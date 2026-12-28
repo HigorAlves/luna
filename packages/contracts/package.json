@@ -15,6 +15,10 @@
       "development": "./src/card/index.ts",
       "default": "./dist/card/index.mjs"
     },
+    "./changes": {
+      "development": "./src/changes/index.ts",
+      "default": "./dist/changes/index.mjs"
+    },
     "./compliance": {
       "development": "./src/compliance/index.ts",
       "default": "./dist/compliance/index.mjs"
@@ -107,6 +111,7 @@
       ".": "./dist/index.mjs",
       "./api": "./dist/api/index.mjs",
       "./card": "./dist/card/index.mjs",
+      "./changes": "./dist/changes/index.mjs",
       "./compliance": "./dist/compliance/index.mjs",
       "./config": "./dist/config/index.mjs",
       "./decisions": "./dist/decisions/index.mjs",

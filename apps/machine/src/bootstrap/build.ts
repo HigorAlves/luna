@@ -3,6 +3,7 @@
 import type { Config } from "../config.ts";
 import { buildAreas } from "./areas/index.ts";
 import { buildBase } from "./base.ts";
+import { buildChanges } from "./changes.ts";
 import { buildCompliance } from "./compliance.ts";
 import { buildDomains } from "./domains.ts";
 import { buildLive } from "./live.ts";
@@ -29,6 +30,7 @@ export async function buildMachine(config: Config, options: { seams?: Seams; bef
   Object.assign(m, await buildPacks(m));
   Object.assign(m, buildTickets(m));
   Object.assign(m, buildCompliance(m));
+  Object.assign(m, buildChanges(m));
   m.areas = buildAreas(m);
   return { m, domains: buildDomains(m) };
 }

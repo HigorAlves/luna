@@ -346,7 +346,7 @@ export const listIssueTypesRoute = createRoute({
   tags: TAGS,
   summary: "The types a project's issues can be created as",
   request: { params: ProjectParams },
-  responses: { 200: jsonContent(z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean() })) }).openapi("JiraIssueTypes"), "The types"), ...errorResponses(400, 404, 409, 422, 429, 502) },
+  responses: { 200: jsonContent(z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean(), level: z.number().int().optional().openapi({ description: "1 an epic, 0 a story, -1 a sub-task; absent when the site did not say" }) })) }).openapi("JiraIssueTypes"), "The types"), ...errorResponses(400, 404, 409, 422, 429, 502) },
 });
 
 export const listCreateFieldsRoute = createRoute({

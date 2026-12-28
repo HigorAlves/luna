@@ -140,7 +140,7 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     async createIssue(project, issueType, summary, description, more) {
       fail("createIssue");
       const key = `${project}-${fake.nextKey++}`;
-      issues.set(key, issueOf({ key, summary, description, issueType, ...(more?.labels ? { labels: more.labels } : {}), ...(more?.priority ? { priority: more.priority } : {}) }, site));
+      issues.set(key, issueOf({ key, summary, description, issueType, ...(more?.parent ? { parent: more.parent } : {}), ...(more?.labels ? { labels: more.labels } : {}), ...(more?.priority ? { priority: more.priority } : {}) }, site));
       fake.writes.push(["createIssue", project, issueType, summary, description, ...(more ? [more] : [])]);
       return { key, url: `${site}/browse/${key}` };
     },

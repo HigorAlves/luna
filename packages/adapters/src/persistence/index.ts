@@ -1,4 +1,5 @@
 export * from "./agents/pack-run-store.ts";
+export * from "./changes/change-set-store.ts";
 export * from "./data-source.ts";
 export * from "./economy/history-query.ts";
 export * from "./economy/metrics-query.ts";
@@ -63,6 +64,7 @@ export * from "./migrations/1796400000000-DropSlack.ts";
 export * from "./migrations/1796500000000-AddPlannerRolls.ts";
 export * from "./migrations/1796600000000-AddJiraActivity.ts";
 export * from "./migrations/1796700000000-AddGitHubActivity.ts";
+export * from "./migrations/1796800000000-AddChangeSets.ts";
 export * from "./migrations/index.ts";
 export * from "./ops/idempotency-store.ts";
 export * from "./ops/job-store.ts";

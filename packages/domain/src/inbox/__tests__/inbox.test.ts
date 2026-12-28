@@ -194,6 +194,22 @@ describe("what waits beside the tickets", () => {
     ]);
   });
 
+  it("a terminal's proposal waits until it is answered; a session's waits on its own card", () => {
+    const set = (id: string, over: Record<string, unknown> = {}) => ({ id, title: "Split the export", from: { kind: "terminal" as const, id: "t1", label: "Codex" }, state: "open" as const, hash: "h1", createdAt: "2026-10-28T08:00:00Z", rows: [{ state: "open" as const }, { state: "open" as const }], ...over });
+    const items = inboxItems(facts({ changes: [
+      set("a"),
+      set("b", { from: { kind: "session", id: "s1", label: "Export" } }),
+      set("c", { state: "applied" }),
+      set("d", { state: "applying" }),
+      set("e", { state: "partial", createdAt: "2026-10-28T09:00:00Z", rows: [{ state: "applied" }, { state: "failed" }, { state: "held" }] }),
+    ] }), now);
+    expect(items.map((i) => [i.key, i.split, i.kind, i.taskId, i.ref?.label, i.title, i.why, i.since, i.episode])).toEqual([
+      ["changes:a", "review", "changes", null, "Codex", "Split the export", "2 changes to look at", "2026-10-28T08:00:00Z", "h1|open"],
+      ["changes:e", "review", "changes", null, "Codex", "Split the export", "2 of 3 changes did not go through", "2026-10-28T09:00:00Z", "h1|partial"],
+    ]);
+    expect(items[0]!.actions, "it is answered on its card").toEqual([]);
+  });
+
   it("a ticket at a gate with a refused Jira transition is two items: one is answered here, the other in Jira", () => {
     const jira = { key: "P-1", url: "u", issueType: null, status: null, priority: null, dueAt: null, syncedAt: null, blocked: { wanted: "Done", current: null, why: "Jira refused", at: "2026-10-28T08:00:00Z" } };
     expect(inboxItems(facts({ tickets: [ticket("a", "awaiting_approval", { waiting: true, jira })] }), now).map((i) => [i.key, i.why])).toEqual([["task:a", "approve plan"], ["jira:a", "no transition to \"Done\" from \"unknown\": Jira refused"]]);

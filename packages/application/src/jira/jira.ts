@@ -141,6 +141,8 @@ export interface JiraIssueType {
   id: string;
   name: string;
   subtask: boolean;
+  /** 1 an epic, 0 a story, -1 a sub-task; absent when the site did not say. */
+  level?: number;
 }
 
 /** A comment as Jira took it. */

@@ -40,6 +40,7 @@ function world(options: WorldOptions = {}) {
     drafts: () => read("drafts", { ticketDrafts: facts.ticketDrafts ?? [], complianceDrafts: facts.complianceDrafts ?? [] }),
     bases: () => read("bases", facts.bases ?? []),
     mcp: () => read("mcp", facts.mcp ?? []),
+    changes: () => read("changes", facts.changes ?? []),
   };
   const store = options.store ?? memoryInboxStore();
   const said: string[] = [];
@@ -160,7 +161,7 @@ describe("pokes and the minute", () => {
     w.said.length = 0;
     w.clock.at += 21 * 60_000;
     await vi.advanceTimersByTimeAsync(60_060);
-    expect(w.reads.sort()).toEqual(["bases", "drafts", "mcp", "prs", "tickets"]);
+    expect(w.reads.sort()).toEqual(["bases", "changes", "drafts", "mcp", "prs", "tickets"]);
     expect(w.said).toEqual(["inbox"]);
     expect((await w.inbox.view()).items[0]).toMatchObject({ split: "stale" });
     await w.inbox.stop();
@@ -376,6 +377,20 @@ describe("the very first start", () => {
     w.broken.clear();
     await poke(w, "settings.changed");
     expect(await w.kinds()).toEqual([]);
+    await w.inbox.stop();
+  });
+});
+
+describe("the proposals of a terminal", () => {
+  it("are read again when one changed, and nothing else is", async () => {
+    const w = world();
+    await w.inbox.start();
+    w.reads.length = 0;
+    w.facts.changes = [{ id: "a", title: "Split the export", from: { kind: "terminal", id: "t1", label: "Codex" }, state: "open", hash: "h1", createdAt: T0.toISOString(), rows: [] }];
+    w.inbox.poke({ type: "changes.changed" });
+    expect((await w.inbox.view("review")).items.map((i) => i.key)).toEqual(["changes:a"]);
+    expect(w.reads).toEqual(["changes"]);
+    expect(await w.kinds(), "it is not said out loud").toEqual([]);
     await w.inbox.stop();
   });
 });

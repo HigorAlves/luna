@@ -2,7 +2,7 @@
 // by the minute, lays a person's marks over it, and makes the notices. It starts no model and writes to no service. Nothing depends on it.
 import type { ApproveAllResult, Digest, InboxActed, InboxHint, InboxItem, InboxSettings, InboxSplit, InboxState, InboxView, Notice, PullRequest, Task } from "@hardness/contracts";
 
-import { type ComplianceDraftFacts, type BaseFacts, type InboxEntry, type InboxFacts, type InboxMark, type TicketDraftFacts, type TicketFacts, digestOf, hiddenBy, inboxCounts, inboxItems, noFacts, undated } from "@hardness/domain/inbox";
+import { type ComplianceDraftFacts, type BaseFacts, type ChangeSetFacts, type InboxEntry, type InboxFacts, type InboxMark, type TicketDraftFacts, type TicketFacts, digestOf, hiddenBy, inboxCounts, inboxItems, noFacts, undated } from "@hardness/domain/inbox";
 import { type EndedTicket, type InboxSource, type JiraMove, type NoticeSubject, conditionsOf, markedBy, noticeWords, settle } from "@hardness/domain/inbox";
 import { TransitionError } from "@hardness/domain/tasks";
 import { type HintTarget, type InboxHints, HintNotAllowedError, hintTarget, runHint } from "./inbox-hints.ts";
@@ -20,6 +20,8 @@ export interface InboxReader {
   drafts(): Promise<{ ticketDrafts: TicketDraftFacts[]; complianceDrafts: ComplianceDraftFacts[] }>;
   bases(): Promise<BaseFacts[]>;
   mcp(): Promise<Array<{ server: string; loggedIn: boolean }>>;
+  /** The change sets that wait. */
+  changes(): Promise<ChangeSetFacts[]>;
 }
 
 /** The `*.changed` messages it sends: the stream's `invalidations(bus)` is one. */
@@ -73,7 +75,7 @@ export class StaleInboxItemError extends Error {
 /** Which source holds what a hint changes. */
 const HINT_SOURCE: Readonly<Record<HintTarget["kind"], InboxSource>> = { ticket_draft: "drafts", compliance_draft: "drafts", base: "bases", mcp: "mcp" };
 
-const SOURCES: readonly InboxSource[] = ["tickets", "prs", "drafts", "bases", "mcp"];
+const SOURCES: readonly InboxSource[] = ["tickets", "prs", "drafts", "bases", "mcp", "changes"];
 
 /** What to read: a source; the tickets only if their rows changed; or nothing, when what is kept changed in place. */
 type Read = InboxSource | "tickets if changed" | "nothing";
@@ -82,7 +84,7 @@ type Read = InboxSource | "tickets if changed" | "nothing";
 const POKED: Readonly<Record<string, readonly Read[]>> = {
   "task.updated": ["tickets if changed"], "task.deleted": ["tickets if changed"], "task.event": ["tickets if changed"], "budget.alert": ["tickets"], "budgets.changed": ["tickets"], "jira.changed": ["tickets if changed"],
   "github.prs": ["prs"],
-  "tickets.changed": ["drafts"], "compliance.changed": ["drafts"], "repos.changed": ["bases"], "credentials.changed": ["mcp"],
+  "tickets.changed": ["drafts"], "compliance.changed": ["drafts"], "repos.changed": ["bases"], "credentials.changed": ["mcp"], "changes.changed": ["changes"],
   "settings.changed": SOURCES,
 };
 
@@ -108,7 +110,7 @@ export class Inbox {
   private moves: JiraMove[] = [];
   private ended: EndedTicket[] = [];
   private signature: string | null = null;
-  private readonly ready: Record<InboxSource, boolean> = { tickets: false, prs: false, drafts: false, bases: false, mcp: false };
+  private readonly ready: Record<InboxSource, boolean> = { tickets: false, prs: false, drafts: false, bases: false, mcp: false, changes: false };
   private readonly failing = new Set<InboxSource>();
   private entries: InboxEntry[] = [];
   private shown: string | null = null;
@@ -296,6 +298,7 @@ export class Inbox {
       take("drafts", () => reader.drafts(), ({ ticketDrafts, complianceDrafts }) => Object.assign(this.facts, { ticketDrafts, complianceDrafts })),
       take("bases", () => reader.bases(), (bases) => (this.facts.bases = bases)),
       take("mcp", () => reader.mcp(), (mcp) => (this.facts.mcp = mcp)),
+      take("changes", () => reader.changes(), (changes) => (this.facts.changes = changes)),
     ]);
     const now = this.now();
     const made = await this.settle(now);

@@ -4,6 +4,9 @@ import { z } from "zod";
 
 import type { Column } from "../card/columns.ts";
 import type { TaskState } from "../index.ts";
+import { JIRA_TEXT_MAX, JiraKey } from "./jira-text.ts";
+
+export { JIRA_TEXT_MAX } from "./jira-text.ts";
 
 /** The linked issue as the machine last saw it (JiraWatch refreshes it every few minutes). */
 export interface JiraLink {
@@ -48,7 +51,7 @@ export interface TaskSla {
 
 /** `POST /tasks/:id/jira`: link an existing issue. */
 export const JiraLinkInput = z.object({
-  key: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/, "a Jira key like PLAT-123"),
+  key: JiraKey,
   /** The site the issue is on; optional while one site is configured, else 409 `site_required`. */
   site: z.string().min(1).max(255).optional(),
 });
@@ -202,9 +205,6 @@ export interface JiraTransitionView {
   hasScreen: boolean;
   fields: JiraFieldView[];
 }
-
-/** A comment's or a description's text, at most what Jira takes. */
-export const JIRA_TEXT_MAX = 32_767;
 
 /** `POST /jira/issues/{site}/{key}/comments`. */
 export const JiraCommentInput = z.object({ body: z.string().trim().min(1).max(JIRA_TEXT_MAX) }).strict();

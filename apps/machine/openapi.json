@@ -3963,6 +3963,24 @@
               "type",
               "id"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "changes.changed"
+                ]
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
           }
         ],
         "description": "One Server-Sent Event's `data:`, as JSON; the event's `event:` is its `type`. `ready` and `ping` events carry `{}` and are not StreamMessages."
@@ -18691,6 +18709,10 @@
                 },
                 "subtask": {
                   "type": "boolean"
+                },
+                "level": {
+                  "type": "integer",
+                  "description": "1 an epic, 0 a story, -1 a sub-task; absent when the site did not say"
                 }
               },
               "required": [
@@ -18891,6 +18913,1394 @@
           "seenAt"
         ]
       },
+      "ChangeSet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "session",
+                  "terminal"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "label"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "applying",
+              "partial",
+              "applied",
+              "dismissed",
+              "replaced"
+            ]
+          },
+          "hash": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeRow"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "why",
+          "from",
+          "state",
+          "hash",
+          "createdAt",
+          "decidedAt",
+          "replaces",
+          "rows"
+        ]
+      },
+      "ChangeRow": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "edit"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "title",
+                        "description",
+                        "criteria",
+                        "labels",
+                        "priority"
+                      ]
+                    },
+                    "before": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "after": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "before",
+                    "after"
+                  ]
+                }
+              },
+              "loses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "media": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "fields",
+              "loses",
+              "media"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "create"
+                ]
+              },
+              "ref": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "criteria": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "issue": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "site": {
+                    "type": "string"
+                  },
+                  "project": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "parent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "priority": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "site",
+                  "project",
+                  "type",
+                  "parent",
+                  "labels",
+                  "priority",
+                  "fields"
+                ]
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "linkTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "ref",
+              "title",
+              "description",
+              "criteria",
+              "issue",
+              "after",
+              "linkTo"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "listNew": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "body",
+              "listNew"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "move"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "from",
+              "to",
+              "fields"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "archive"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "not_needed",
+                  "split"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "reason"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "answer"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "answers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "question": {
+                      "type": "string"
+                    },
+                    "answer": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "question",
+                    "answer"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "send_back"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "note"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "sending",
+                  "applied",
+                  "failed",
+                  "held",
+                  "unknown",
+                  "skipped"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "made": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ticket": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "key",
+                  "url",
+                  "ticket"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "approve_plan"
+                ]
+              },
+              "on": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "column": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "label",
+                      "title",
+                      "column"
+                    ]
+                  },
+                  "issue": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "site": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "site",
+                      "key",
+                      "url",
+                      "title",
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "ticket",
+                  "issue"
+                ]
+              },
+              "plan": {
+                "type": "object",
+                "properties": {
+                  "brief": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "type": "integer"
+                  },
+                  "risk": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "brief",
+                  "steps",
+                  "risk"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "message",
+              "made",
+              "kind",
+              "on",
+              "plan"
+            ]
+          }
+        ]
+      },
+      "ApplyChangesInput": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "minItems": 1,
+            "maxItems": 40
+          },
+          "approver": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "hash",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
       "Inbox": {
         "type": "object",
         "properties": {
@@ -18969,7 +20379,8 @@
               "base",
               "budget",
               "jira",
-              "mcp"
+              "mcp",
+              "changes"
             ]
           },
           "taskId": {
@@ -24315,11 +25726,11 @@
           {
             "schema": {
               "type": "string",
-              "description": "Comma-separated areas to keep, of tasks, runs, planner, metrics, budgets, github, jira, inbox, notices, floor, backlog, tickets, compliance, economy, repos, settings, credentials, jobs, projects; `reset`, `ready` and `ping` always pass",
+              "description": "Comma-separated areas to keep, of tasks, runs, planner, metrics, budgets, github, jira, inbox, notices, floor, backlog, tickets, compliance, economy, repos, settings, credentials, jobs, projects, changes; `reset`, `ready` and `ping` always pass",
               "example": "tasks,runs,planner"
             },
             "required": false,
-            "description": "Comma-separated areas to keep, of tasks, runs, planner, metrics, budgets, github, jira, inbox, notices, floor, backlog, tickets, compliance, economy, repos, settings, credentials, jobs, projects; `reset`, `ready` and `ping` always pass",
+            "description": "Comma-separated areas to keep, of tasks, runs, planner, metrics, budgets, github, jira, inbox, notices, floor, backlog, tickets, compliance, economy, repos, settings, credentials, jobs, projects, changes; `reset`, `ready` and `ping` always pass",
             "name": "areas",
             "in": "query"
           },
@@ -52240,6 +53651,434 @@
           },
           "403": {
             "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/changes": {
+      "get": {
+        "operationId": "listChanges",
+        "tags": [
+          "Changes"
+        ],
+        "summary": "What sessions propose for your tickets",
+        "description": "A change set is what a session and a person agreed on about tickets: new texts, new tickets, comments, moves in Jira, an archive, an answer to a gate. It is one card, and nothing of it is written before `POST /changes/{id}/apply`. Newest first, 100 at most: the ones that wait for a person (`open`, `applying`, `partial`), or `state=all`. `session` keeps one session's. `changes.changed` on the stream says when to read one again. A set is kept for 90 days after it was decided.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "session",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "all"
+              ]
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change sets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChangeSet"
+                      }
+                    }
+                  },
+                  "required": [
+                    "sets"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/changes/{id}": {
+      "get": {
+        "operationId": "getChanges",
+        "tags": [
+          "Changes"
+        ],
+        "summary": "One change set",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The change set's id"
+            },
+            "required": true,
+            "description": "The change set's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/changes/{id}/apply": {
+      "post": {
+        "operationId": "applyChanges",
+        "tags": [
+          "Changes"
+        ],
+        "summary": "Apply the ticked rows",
+        "description": "A person's click. `hash` is the one of the card that was shown: another one is 409 `changes_moved` with `current`, and nothing is sent. Every ticked row is looked at again before the first write: when a text, a status, a column or a gate is not what the row was written against, the answer is 409 `changes_stale` with `current`, whose rows say which, and nothing is sent. Then the rows run in order: edits, new tickets, comments, moves, archives, and last the answer to a gate. A row that fails stops the ones after it (`held`), and the set is `partial`: apply it again with the same `hash` to do what is left. A row that was sent and whose answer never came is `unknown`, and is never sent again. A row that is not ticked is `skipped`, and cannot be applied later. A set that was applied answers itself again. 409 `changes_closed`: it was dismissed or replaced. 409 `changes_busy`: it is being applied. 400 `changes_invalid`: the ticked rows cannot go without the others.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The change set's id"
+            },
+            "required": true,
+            "description": "The change set's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyChangesInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The change set, with what became of each row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeSet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Understood, but refused (a secret in a draft, an invalid config, a failed run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many runs: the queue is full, a budget is spent, the engine is rate limited, or GitHub is (`github_rate_limited`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model gave no valid answer, or GitHub refused (`github_failed`, `github_unauthorized`, in GitHub's words), or Jira did (`jira_failed`, `jira_unauthorized`, `jira_forbidden`, `jira_unreachable`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/changes/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissChanges",
+        "tags": [
+          "Changes"
+        ],
+        "summary": "Put a change set away",
+        "description": "What it did already stays done, and it then reads as `applied`. 409 `changes_closed` for one that is over, `changes_busy` for one that is being applied.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The change set's id"
+            },
+            "required": true,
+            "description": "The change set's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
             "content": {
               "application/json": {
                 "schema": {

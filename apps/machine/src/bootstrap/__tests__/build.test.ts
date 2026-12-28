@@ -597,3 +597,41 @@ describe("the inbox, the floor and the jobs", () => {
     off();
   });
 });
+
+describe("the change sets", () => {
+  const terminal = { kind: "terminal", id: "t1", label: "Codex" } as const;
+
+  it("of a terminal wait in the inbox, and are written by an apply alone", async () => {
+    const { m, call } = await machine();
+    const said: string[] = [];
+    const off = m.bus.subscribe((message) => void said.push(message.type));
+    const { id } = await m.pipeline.createTask({ title: "Login", repoPath: "/r/a" });
+    const { rev } = m.settings.get("inbox");
+    await call("PATCH", "/settings/inbox", { enabled: true, values: { muted: [] } }, { "if-match": String(rev) });
+    const set = await m.changes.propose(
+      { title: "Not needed", why: "The new page has it", rows: [{ kind: "edit", on: { ticket: id }, title: "Login page" }, { kind: "comment", on: { ticket: id }, body: "The new page has it.", listNew: false }, { kind: "create", ref: "next", title: "Log out", description: "", criteria: [], after: [] }], of: { ticket: id } },
+      terminal,
+    );
+    await vi.waitFor(async () => expect((await call("GET", "/inbox")).body).toMatchObject({ items: [{ key: `changes:${set.id}`, kind: "changes", split: "review" }] }));
+    expect((await call("GET", "/changes")).body).toMatchObject({ sets: [{ id: set.id, state: "open" }] });
+    expect((await m.pipeline.get(id)).title).toBe("Login");
+    const applied = await call("POST", `/changes/${set.id}/apply`, { hash: set.hash, rows: ["1", "2", "3"] });
+    expect(applied).toMatchObject({ status: 200, body: { state: "applied", rows: [{ state: "applied" }, { state: "applied" }, { state: "applied" }] } });
+    expect((await m.pipeline.get(id)).title).toBe("Login page");
+    expect((await call("GET", `/tasks/${id}/comments`)).text).toContain("The new page has it.");
+    expect((await m.pipeline.list()).map((task) => [task.title, task.state, task.repoPath])).toContainEqual(["Log out", "draft", "/r/a"]);
+    await vi.waitFor(async () => expect((await call("GET", "/inbox")).body).toMatchObject({ items: [] }));
+    expect(said).toContain("changes.changed");
+    off();
+  });
+
+  it("that a stop cut off are settled at the next start", async () => {
+    const first = await machine();
+    const { id } = await first.m.pipeline.createTask({ title: "Login", repoPath: "/r/a" });
+    const set = await first.m.changes.propose({ title: "Note", why: "Agreed", rows: [{ kind: "comment", on: { ticket: id }, body: "Hello", listNew: false }] }, terminal);
+    await first.m.db.query("update change_sets set state = 'applying', value = jsonb_set(value, '{state}', '\"applying\"') where id = $1", [set.id]);
+    await first.stop();
+    const next = await machine({}, { keep: first.dir, fresh: false });
+    await vi.waitFor(async () => expect((await next.call("GET", `/changes/${set.id}`)).body).toMatchObject({ state: "open", rows: [{ state: "open" }] }));
+  });
+});

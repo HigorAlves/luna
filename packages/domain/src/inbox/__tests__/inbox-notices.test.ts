@@ -7,7 +7,7 @@ import type { InboxFacts } from "../inbox.ts";
 import { type InboxSource, type Open, conditionsOf, settle } from "../inbox-notices.ts";
 
 const now = new Date("2026-10-28T10:30:00Z");
-const READY = { tickets: true, prs: true, drafts: true, bases: true, mcp: true };
+const READY = { tickets: true, prs: true, drafts: true, bases: true, mcp: true, changes: true };
 
 /** The machine over several readings: what each one said. */
 function machine(options: { muted?: NoticeKind[] } = {}) {
@@ -144,7 +144,7 @@ describe("a ticket that reached Ship or ended", () => {
 
   it("a muted kind is not said, and both ids are kept as tickets' conditions", () => {
     expect(machine({ muted: ["shipped", "closed"] })(ship("awaiting_ship"), { ended: [{ id: "b", state: "closed", at: recent }] })).toEqual([]);
-    const settled = settle(new Map([["shipped|a", now], ["closed|b|x", now]]), [], { ready: { ...READY, prs: false, drafts: false, bases: false, mcp: false }, now, muted: [], silent: new Set() });
+    const settled = settle(new Map([["shipped|a", now], ["closed|b|x", now]]), [], { ready: { ...READY, prs: false, drafts: false, bases: false, mcp: false, changes: false }, now, muted: [], silent: new Set() });
     expect(settled.left.sort()).toEqual(["closed|b|x", "shipped|a"]);
   });
 });

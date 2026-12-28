@@ -3,7 +3,7 @@ import type { Context } from "hono";
 
 import { isFenced } from "@hardness/application/ops";
 import { JiraError, JiraFieldsError } from "@hardness/application/jira";
-import { BadCursorError, FieldsRequiredError, JiraOutcomeUnknownError, NoTransitionError, StaleTextError, jiraErrorCode } from "@hardness/application/jira";
+import { BadCursorError, FieldsRequiredError, NoTransitionError, StaleTextError, jiraErrorCode } from "@hardness/application/jira";
 import { SendConflictError, SendPendingError } from "@hardness/application/jira";
 import { NoIssueError } from "@hardness/application/jira";
 import { BadRequest, fail } from "../kit.ts";
@@ -34,12 +34,6 @@ export function jiraFailure(c: Context, error: unknown): Response | null {
       // A 400 is Jira's refusal of what was asked; anything else is Jira, not the request.
       return error.status === 400 ? fail(c, 422, "jira_refused", error.message) : fail(c, 502, code, error.message);
   }
-}
-
-/** Whether an error says that nothing was sent: Jira refused the call, or the machine did before it. Any other leaves the outcome unknown. */
-export function jiraRefused(error: unknown): boolean {
-  if (error instanceof JiraOutcomeUnknownError) return false;
-  return isFenced(error) || error instanceof JiraError || error instanceof NoTransitionError || error instanceof StaleTextError || error instanceof FieldsRequiredError || error instanceof NoIssueError;
 }
 
 /** For a router's `onError`: a Jira error's answer, anything else for the app's own. */

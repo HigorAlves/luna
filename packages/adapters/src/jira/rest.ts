@@ -67,7 +67,8 @@ const Fields = z
     summary: z.string().optional().nullable(),
     description: z.unknown().optional(),
     status: Status.optional().nullable(),
-    issuetype: Named.optional().nullable(),
+    issuetype: Named.extend({ hierarchyLevel: z.number().int().optional() }).optional().nullable(),
+    parent: z.object({ key: z.string() }).optional().nullable(),
     priority: Named.optional().nullable(),
     duedate: z.string().optional().nullable(),
     labels: z.array(z.string()).optional(),
@@ -105,7 +106,7 @@ const Transitions = z.object({
   transitions: z.array(z.object({ id: z.string(), name: z.string(), to: Status.optional(), hasScreen: z.boolean().optional(), fields: z.record(z.string(), FieldMeta).optional() })),
 });
 const Projects = z.object({ values: z.array(z.object({ id: z.string(), key: z.string(), name: z.string().default("") })).default([]), isLast: z.boolean().optional() });
-const IssueTypes = z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean().default(false) })).default([]), total: z.number().optional() });
+const IssueTypes = z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean().default(false), hierarchyLevel: z.number().int().optional() })).default([]), total: z.number().optional() });
 const CreateFields = z.object({ fields: z.array(FieldMeta.extend({ fieldId: z.string() })).default([]), total: z.number().optional() });
 const Text = z.object({ fields: Fields.pick({ summary: true, description: true, labels: true, priority: true }) });
 const LinkTypes = z.object({ issueLinkTypes: z.array(z.object({ id: z.string(), name: z.string(), inward: z.string().default(""), outward: z.string().default("") })).default([]) });
@@ -239,6 +240,8 @@ function toIssue(site: string, raw: z.infer<typeof Issue>): JiraIssue {
     status: f.status?.name ?? null,
     statusCategory: f.status?.statusCategory?.key ?? null,
     issueType: f.issuetype?.name ?? null,
+    ...(f.issuetype?.hierarchyLevel !== undefined ? { level: f.issuetype.hierarchyLevel } : {}),
+    ...(f.parent ? { parent: f.parent.key } : {}),
     priority: f.priority?.name ?? null,
     dueAt: f.duedate ?? null,
     labels: f.labels ?? [],
@@ -476,7 +479,7 @@ export function createJira(options: JiraRestOptions): Jira {
 
     async issueTypes(projectKey) {
       const a = await call("GET", `issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes`, IssueTypes, undefined, { maxResults: "200" });
-      return a.issueTypes;
+      return a.issueTypes.map(({ hierarchyLevel, ...type }) => ({ ...type, ...(hierarchyLevel !== undefined ? { level: hierarchyLevel } : {}) }));
     },
 
     async createFields(projectKey, issueTypeId) {

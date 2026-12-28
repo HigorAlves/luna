@@ -58,6 +58,7 @@ export function inboxOf(m: Machine) {
     pulls: m.pulls,
     tickets: m.ticketMachine,
     compliance: m.compliance.drafts,
+    changes: m.changes,
     repoHealth: repoHealth(m),
     repoOf: (path) => originSlugOf(path),
     mcp: { servers: () => mcp.mcp.servers(), loggedIn: (server) => mcp.loggedIn(server) },

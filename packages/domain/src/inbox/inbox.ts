@@ -4,7 +4,7 @@
 // On purpose:
 // - Stale counts from the last event of the ticket, not from `updated_at`, which any edit moves.
 // - A state that holds a stage or a gate (`awaiting_ship`, `reviewing_memory`) is in a split only while its gate is open, and a ship watch is idle.
-import { GateAuto, type DigestGroup, type InboxAction, type InboxCounts, type InboxItem, type InboxPr, InboxSplit, type PrSplit, type PullRequest, RUN_OR_GATE, type Task, isTerminal } from "@hardness/contracts";
+import { type ChangeSet, GateAuto, type DigestGroup, type InboxAction, type InboxCounts, type InboxItem, type InboxPr, InboxSplit, type PrSplit, type PullRequest, RUN_OR_GATE, type Task, isTerminal } from "@hardness/contracts";
 
 /** A running stage nobody has heard from for this long reads as stale. */
 export const STALE_MS = 20 * 60_000;
@@ -50,6 +50,9 @@ export interface BaseFacts {
   changed?: boolean;
 }
 
+/** What the inbox says of a change set (RFC 0018). */
+export type ChangeSetFacts = Pick<ChangeSet, "id" | "title" | "from" | "state" | "hash" | "createdAt"> & { rows: ReadonlyArray<Pick<ChangeSet["rows"][number], "state">> };
+
 export interface InboxFacts {
   tickets: TicketFacts[];
   prs: PullRequest[];
@@ -57,9 +60,10 @@ export interface InboxFacts {
   complianceDrafts: ComplianceDraftFacts[];
   bases: BaseFacts[];
   mcp: Array<{ server: string; loggedIn: boolean }>;
+  changes: ChangeSetFacts[];
 }
 
-export const noFacts = (): InboxFacts => ({ tickets: [], prs: [], ticketDrafts: [], complianceDrafts: [], bases: [], mcp: [] });
+export const noFacts = (): InboxFacts => ({ tickets: [], prs: [], ticketDrafts: [], complianceDrafts: [], bases: [], mcp: [], changes: [] });
 
 /** An item before a person's marks are laid over it. `episode` names what it stands at: a mark made on another one does not hold. */
 export type InboxEntry = Omit<InboxItem, "rev" | "seenAt" | "snoozedUntil" | "doneAt"> & { episode: string };
@@ -251,6 +255,21 @@ function draftEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
   ];
 }
 
+/** The proposals of an agent in a terminal, which has no card to show them on. A session's wait on its own. */
+function changeEntries(facts: InboxFacts): InboxEntry[] {
+  return facts.changes
+    .filter((set) => set.from.kind === "terminal" && (set.state === "open" || set.state === "partial"))
+    .map(({ id, title, from, state, hash, createdAt, rows }) => {
+      const left = rows.filter((row) => row.state === "failed" || row.state === "held").length;
+      return {
+        key: `changes:${id}`, kind: "changes", taskId: null, split: "review", title,
+        why: state === "partial" ? `${left} of ${rows.length} changes did not go through` : `${rows.length} ${rows.length === 1 ? "change" : "changes"} to look at`,
+        since: createdAt, overdue: false, priority: null, gate: null, actions: [], episode: `${hash}|${state}`,
+        ...noNames, ref: { label: from.label, repo: null, number: null, url: null, host: null },
+      };
+    });
+}
+
 function machineEntries(facts: InboxFacts): Array<Timed<InboxEntry>> {
   const base = { taskId: null, split: "machine" as const, overdue: false, priority: null, gate: null, since: null, ...noNames };
   return [
@@ -267,6 +286,7 @@ export function inboxItems(facts: InboxFacts, now: Date, firstSeen: ReadonlyMap<
     ...facts.tickets.flatMap((t) => [ticketEntry(t, now, facts.prs), ...besideTicket(t, facts.prs)]),
     ...facts.prs.map(prEntry),
     ...draftEntries(facts),
+    ...changeEntries(facts),
     ...machineEntries(facts),
   ].filter((entry) => entry !== null);
   return found

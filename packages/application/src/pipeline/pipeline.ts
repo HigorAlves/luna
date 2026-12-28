@@ -461,6 +461,8 @@ interface Extra {
   within?: (task: TaskRow, tx: TaskTx) => Promise<Partial<TaskRow> | void>;
   /** Events written in the same transaction as the move, after it: they exist only if the decision went through, and before the next stage reads them. */
   record?: Array<{ kind: string; payload: Record<string, unknown> }>;
+  /** Whoever asked for the move writes to the ticket's Jira issue itself: `JiraSync` leaves it alone. */
+  quiet?: boolean;
 }
 
 /** A stage run a restart found still running in its container: drive it from where it is. */
@@ -2351,13 +2353,20 @@ export class Pipeline {
     return this.get(id);
   }
 
-  async answer(id: string, answers: Record<string, string>): Promise<TaskRow> {
+  async answer(id: string, answers: Record<string, string>, { gate }: { gate?: string } = {}): Promise<TaskRow> {
+    if (gate !== undefined) await this.requireOpen(id, gate);
     await this.homeFromAnswer(id, answers);
     return this.dispatch(
       id,
       { type: "answered" },
-      { decision: { decision: "answered", response: { answers } } },
+      { decision: { decision: "answered", response: { answers }, ...(gate !== undefined ? { gate } : {}) } },
     );
+  }
+
+  /** An answer to a gate that is gone answers nothing. */
+  private async requireOpen(id: string, gate: string): Promise<void> {
+    const open = (await this.approvals(id)).find((a) => a.decision === null);
+    if (open?.id !== gate) throw new StaleGateError(id, open !== undefined);
   }
 
   /** Approves, requests changes (`changes_requested`, which is `sent_back` and stored as such) or rejects whatever the task is waiting on,
@@ -2373,11 +2382,7 @@ export class Pipeline {
     const asked = await this.get(id);
     if (asked.state === "in_session") throw new TransitionError(asked, { type: wanted === "approved" ? "approved" : "sent_back" });
     // First, before anything is written: an answer to a gate that is gone answers nothing.
-    if (options.gate !== undefined) {
-      await this.get(id);
-      const open = (await this.approvals(id)).find((a) => a.decision === null);
-      if (open?.id !== options.gate) throw new StaleGateError(id, open !== undefined);
-    }
+    if (options.gate !== undefined) await this.requireOpen(id, options.gate);
     if (options.edits) {
       if (wanted !== "approved") throw new ReviewEditError("edits_need_approval", "edits go only with an approval");
       await this.editReview(id, options.edits, options.gate);
@@ -2668,6 +2673,15 @@ export class Pipeline {
     await this.comment?.(id, splitNotice(parts, ticket), `split:${gateId}`).catch((error: unknown) => console.warn(`could not write the split of ${id} on its page`, error));
   }
 
+  /** The tickets of a split as its notice names them, each with the places of those it waits for. One that is gone since is left out. */
+  private async namedParts(ids: readonly string[]): Promise<Parameters<typeof splitNotice>[0]> {
+    const rows = await Promise.all(ids.map((part) => this.store.getTask(part)));
+    return rows.filter((row): row is TaskRow => row !== null).map((row) => {
+      const key = jiraOf(row)?.key;
+      return { title: row.title, dependsOn: (cardOf(row).dependsOn ?? []).map((on) => ids.indexOf(on) + 1).filter((n) => n > 0), ...(key ? { key } : {}) };
+    });
+  }
+
   /** A person approved the split the gate shows: the children are made (cards once each, under `split:<origin>:<n>`; or tickets through the port), then the origin ends `split`.
    *  Checked first against the repository's limits as they are now and against the way of splitting the gate was opened for. A failure midway archives nothing; the next approval goes on from the keys. */
   private async approveSplit(id: string, open: ApprovalRow, how: { reason?: string; approver?: string; approvers?: string[]; named?: string; gate: ApprovalRow | undefined }): Promise<TaskRow> {
@@ -2909,9 +2923,21 @@ export class Pipeline {
   /** Ends the task as archived, with a reason, from any state that has not ended (or only from
    *  `onlyFrom`, for a caller that decided on a listed row). The row ends first, under its lock;
    *  a running stage is then stopped and waited out; only then do the close steps run, so the
-   *  worktree is never removed under a container that still has it. */
-  async archive(id: string, reason: ArchiveReason, options: { onlyFrom?: ReadonlySet<TaskState>; decision?: DecisionRecord } = {}): Promise<TaskRow> {
-    const step = await this.apply(id, { type: "archive", reason }, { onlyFrom: options.onlyFrom, ...(options.decision ? { decision: options.decision } : {}) });
+   *  worktree is never removed under a container that still has it. `splitInto` names the tickets a person broke it into: they are tickets of their
+   *  own, not parts of this one, so none of them says `splitFrom`. */
+  async archive(id: string, reason: ArchiveReason, options: { onlyFrom?: ReadonlySet<TaskState>; decision?: DecisionRecord; quiet?: boolean; splitInto?: string[] } = {}): Promise<TaskRow> {
+    const { splitInto } = options;
+    const step = await this.apply(
+      id,
+      { type: "archive", reason },
+      {
+        onlyFrom: options.onlyFrom,
+        ...(options.decision ? { decision: options.decision } : {}),
+        ...(options.quiet ? { quiet: true } : {}),
+        ...(splitInto ? { within: async (task: TaskRow) => ({ card: { ...cardOf(task), splitInto } }), record: [{ kind: "card.split", payload: { children: splitInto.length, via: "changes" } }] } : {}),
+      },
+    );
+    if (splitInto?.[0]) await this.noteSplit(id, splitInto[0], await this.namedParts(splitInto), null);
     this.loops.get(id)?.abort();
     await this.store.updateTask(id, { queued: false });
     clearTimeout(this.resumeTimers.get(id));
@@ -4074,6 +4100,7 @@ export class Pipeline {
           ...(step.reason ? { reason: step.reason } : {}),
           // A state that holds a stage or a gate says which it is now: this step opened a gate.
           ...(step.effect.kind === "wait" ? { gate: true } : {}),
+          ...(extra.quiet ? { quiet: true } : {}),
         },
       });
       // The row says when it entered this state, stamped like the event, so the clocks need no event scan.

@@ -218,6 +218,8 @@ export class JiraSync {
       return;
     }
 
+    // A change set (RFC 0018) wrote to the issue what a person agreed on: its own comment and its own move.
+    if (event.payload.quiet === true) return;
     const to = event.payload.to as TaskState;
     const from = event.payload.from as TaskState;
     if (policy.comments !== "none") {

@@ -18,6 +18,8 @@ export * from "./openapi/schemas.ts";
 export * from "./openapi/task.schema.ts";
 export * from "./problem.ts";
 export * from "./routes/agents/mcp.openapi.ts";
+export * from "./routes/changes/changes.openapi.ts";
+export * from "./routes/changes/changes.routes.ts";
 export * from "./routes/compliance/compliance.openapi.ts";
 export * from "./routes/compliance/compliance.routes.ts";
 export * from "./routes/e2e/design.openapi.ts";

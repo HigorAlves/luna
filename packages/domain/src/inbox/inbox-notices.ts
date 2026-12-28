@@ -6,7 +6,7 @@ import type { Notice, NoticeKind } from "@hardness/contracts";
 
 import { type InboxFacts, type TicketFacts, lookOf, prKey, prNeedsYou, undated } from "./inbox.ts";
 
-export type InboxSource = "tickets" | "prs" | "drafts" | "bases" | "mcp";
+export type InboxSource = "tickets" | "prs" | "drafts" | "bases" | "mcp" | "changes";
 
 export interface Condition {
   id: string;

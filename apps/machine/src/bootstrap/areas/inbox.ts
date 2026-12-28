@@ -7,6 +7,7 @@ import type { Bus } from "@hardness/adapters/http";
 import { inboxErrors, inboxRoutes } from "@hardness/adapters/http";
 import { toTask } from "@hardness/adapters/http";
 import { PgInboxStore, PgTicketFacts } from "@hardness/adapters/persistence";
+import type { ChangeSets } from "@hardness/application/changes";
 import type { ComplianceDrafts } from "@hardness/application/compliance";
 import { Inbox, type InboxHints, type InboxNews, type InboxReader } from "@hardness/application/inbox";
 import type { InboxStore } from "@hardness/application/inbox";
@@ -32,6 +33,7 @@ export interface InboxAreaDeps {
   /** A checkout's `owner/name`; null for one with no GitHub remote. */
   repoOf(path: string): Promise<string | null>;
   mcp?: { servers(): readonly McpServerConfig[]; loggedIn(server: McpServerConfig): Promise<boolean> };
+  changes?: Pick<ChangeSets, "list">;
   /** What runs an item's hint; a part that is absent is off (503 `hint_off`). */
   hints?: InboxHints;
   /** The stream's `invalidations(bus)`. */
@@ -103,6 +105,7 @@ export function inboxReader(deps: InboxAreaDeps): InboxReader {
       ).flat();
     },
     mcp: async () => Promise.all((deps.mcp?.servers() ?? []).filter((s) => s.credential.kind === "oauth").map(async (s) => ({ server: s.name, loggedIn: await deps.mcp!.loggedIn(s) }))),
+    changes: async () => (await deps.changes?.list()) ?? [],
   };
 }
 
