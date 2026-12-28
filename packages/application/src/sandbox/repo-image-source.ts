@@ -4,13 +4,13 @@
 // A draft proof reads the same at the commit it names (`forCommit`), with the base of the text under proof (RFC 0019).
 // The machine's policy bounds the source: `images.devcontainer: deny` turns the reader off, `images.repo_base: deny` refuses its image.
 // The same answer feeds the image build, the approval gate, repo health and the container env of a repo's own commands.
-import { dirname, isAbsolute, join, posix } from "node:path";
+import { dirname, join } from "node:path";
 import type { MachinePolicy } from "@hardness/contracts";
 
 import { type FsPort } from "@application/shared/ports/fs.ts";
 import type { GitPort } from "@application/shared/ports/git.ts";
 import { safe } from "@hardness/domain/shared";
-import { devcontainerOf } from "@hardness/domain/sandbox";
+import { devcontainerBuildAt, devcontainerOf } from "@hardness/domain/sandbox";
 import { dockerfileKey } from "@hardness/domain/sandbox";
 
 /** A Dockerfile the repository's devcontainer.json builds from: read from the default branch's commit, with the key a person approves. */
@@ -66,7 +66,6 @@ const FILES = [".devcontainer/luna/devcontainer.json", ".devcontainer/devcontain
 const MEMO_MAX = 64;
 const MAX_BYTES = 256 * 1024;
 const DOCKERFILE_NOT_APPLIED = "devcontainer.json build.dockerfile: not applied:";
-const ARG_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const readFileOrNull = (fs: Pick<FsPort, "readRegularFile">) => async (path: string): Promise<string | null> => {
   try {
@@ -86,17 +85,12 @@ export function repoImageSource(deps: RepoImageSourceDeps): RepoImageSource {
   const memo = new Map<string, Loaded | null>();
   /** The Dockerfile and its context at `commit`; the path and context are relative to devcontainer.json's folder. */
   const dockerfileOf = async (repoPath: string, commit: string, dir: string, build: { dockerfile: string; context: string | null; args: Record<string, string> }): Promise<Dockerfile> => {
-    const leaves = (raw: string) => isAbsolute(raw) || raw.startsWith("/");
-    const relOf = (raw: string) => posix.normalize(posix.join(dir, raw)).replace(/(.)\/+$/, "$1");
-    const outside = (rel: string) => rel === ".." || rel.startsWith("../");
-    const path = relOf(build.dockerfile);
-    if (leaves(build.dockerfile) || outside(path)) return { ok: false, reason: "the Dockerfile leaves the repository (through .. or an absolute path)" };
-    const contextRel = relOf(build.context ?? ".");
-    if (leaves(build.context ?? ".") || outside(contextRel)) return { ok: false, reason: "the build context leaves the repository (through .. or an absolute path)" };
+    const at = devcontainerBuildAt(dir, build);
+    if (!at.ok) return at;
+    const { path, contextRel, args } = at;
     if (contextRel !== "." && (await deps.git.blobAt(repoPath, commit, contextRel, MAX_BYTES)).kind !== "tree") return { ok: false, reason: `the build context ${contextRel} is not a folder in the repository` };
     const file = await deps.git.blobAt(repoPath, commit, path, MAX_BYTES);
     if (file.kind !== "file") return { ok: false, reason: `the Dockerfile ${path} could not be read` };
-    const args = Object.fromEntries(Object.entries(build.args).filter(([name]) => ARG_NAME.test(name)));
     const ignoreFile = await deps.git.blobAt(repoPath, commit, `${path}.dockerignore`, MAX_BYTES);
     const ignore = ignoreFile.kind === "file" ? ignoreFile.text : undefined;
     const text = file.text;

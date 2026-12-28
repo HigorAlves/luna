@@ -109,7 +109,8 @@ export function setupRunner(deps: SetupDeps): StageRunner {
     } catch (error) {
       return failed(`the proposal's devcontainer is not one the machine can build: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const { config, text, devcontainer } = proposal;
+    const { config, text } = proposal;
+    let { devcontainer } = proposal;
 
     // What every state of the gate shows: the texts a person reads, and approves.
     const shown = (at: { branch: string; commit: string; key?: string }) => ({
@@ -138,8 +139,10 @@ export function setupRunner(deps: SetupDeps): StageRunner {
     if (signal.aborted) return { outcome: "fail", detail: { error: "aborted" } };
     // The gate shows the proposal's Dockerfile, and its approval approves a key. Both must be of the file that the machine would build at the commit:
     // a repository with a devcontainer that the machine reads first would have a person approve, and the machine build, a file the gate did not show.
-    const builds = scope.ok ? scope.dockerfile : scope.why === "blocked" ? scope.dockerfile : null;
-    const other = devcontainer && builds ? setupDockerfileMismatch(devcontainer, builds.path) : null;
+    const built = scope.ok || scope.why === "blocked" ? scope : null;
+    // An ignore file that the repository has beside the proposal's Dockerfile decides what the build sees, and the key covers it: the gate shows it too.
+    if (devcontainer && devcontainer.dockerignore === undefined && built?.dockerignore !== undefined) devcontainer = { ...devcontainer, dockerignore: built.dockerignore };
+    const other = devcontainer && built?.dockerfile ? setupDockerfileMismatch(devcontainer, built.dockerfile) : null;
     if (other) return failed(`the proposal's devcontainer is not the one the machine would use: ${other}`);
     if (!scope.ok && scope.why === "blocked") {
       const { path, key } = scope.dockerfile;

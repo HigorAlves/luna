@@ -107,10 +107,10 @@ export interface ProofImage {
 
 /** What a draft runs on, or why it does not run. */
 export type DraftScope =
-  /** `dockerfile` is the approved Dockerfile the image was built from, when it has one; `notes` say what the machine does not apply of the devcontainer; `image` says what the checks run in. */
-  | { ok: true; scope: ProofScope; bounds: string[]; notes: string[]; dockerfile: { path: string; key: string } | null; image: ProofImage }
+  /** `dockerfile` is the approved Dockerfile the image was built from, when it has one, and `dockerignore` its own ignore file, which the key covers; `notes` say what the machine does not apply of the devcontainer; `image` says what the checks run in. */
+  | { ok: true; scope: ProofScope; bounds: string[]; notes: string[]; dockerfile: { path: string; key: string } | null; dockerignore?: string; image: ProofImage }
   /** The Dockerfile has no approval: nothing was built. */
-  | { ok: false; why: "blocked"; dockerfile: { path: string; key: string } }
+  | { ok: false; why: "blocked"; dockerfile: { path: string; key: string }; dockerignore?: string }
   | { ok: false; why: "failed"; error: string };
 
 /** The scope of a draft (RFC 0019): the image and the container env of the devcontainer at its commit, and the policy of the config under proof. The base is
@@ -120,10 +120,11 @@ export async function draftScopeOf(parts: DraftParts, draft: { repoPath: string;
   const policy = machinePolicy ? boundedProof(config, machinePolicy).policy : policyOf(config);
   const from = await parts.source.forCommit(repoPath, commit, policy.factory.sandbox.image.base);
   const image = await parts.images.ensureFrom(repoPath, { base: from.base, dockerfile: from.dockerfile }, { ref: draft.ref ?? commit, toolchains: policy.toolchains, ...(signal ? { signal } : {}) });
+  const ignored = from.dockerfile?.ignore !== undefined ? { dockerignore: from.dockerfile.ignore } : {};
   if (!image.ok && image.why === "dockerfile_pending") {
     // The approval is refused for a repository the machine does not know, and no list shows it: the draft would wait for nobody.
     if (parts.known && !(await parts.known(repoPath))) return { ok: false, why: "failed", error: `link the repository in Luna first (Machine → Projects): a person approves an image only for a repository that the machine knows. Then prove again: the Dockerfile ${image.dockerfile.path} needs that approval` };
-    return { ok: false, why: "blocked", dockerfile: image.dockerfile };
+    return { ok: false, why: "blocked", dockerfile: image.dockerfile, ...ignored };
   }
   if (!image.ok) return { ok: false, why: "failed", error: noImage(image) };
   // As `ensureFrom` chose: a named base wins over a Dockerfile, and with neither the machine's image runs.
@@ -139,6 +140,7 @@ export async function draftScopeOf(parts: DraftParts, draft: { repoPath: string;
     bounds: from.bounds,
     notes: from.notes,
     dockerfile: from.dockerfile ? { path: from.dockerfile.path, key: from.dockerfile.key } : null,
+    ...ignored,
     image: { ...ran, notes: from.notes, warnings: image.warnings ?? [] },
   };
 }
@@ -260,7 +262,6 @@ export async function proveConfig(config: LunaConfig, options: ProveOptions): Pr
   const log: string[] = [];
   const refused: string[] = [];
   const budget = options.timeoutMs ?? PROOF_TIMEOUT_MS;
-  const deadline = Date.now() + budget;
   const { scope } = options;
   const selected = proofChecksOf(config, options);
   if (!selected.ok) throw new Error(`the config has no check named ${selected.unknown.join(", ")}`);
@@ -276,6 +277,8 @@ export async function proveConfig(config: LunaConfig, options: ProveOptions): Pr
     if (!refused.includes(at) && refused.length < REFUSED_MAX) refused.push(at);
   };
   const space = options.rig ? await options.rig.workspace(options.repoPath, { ...(options.commit ? { commit: options.commit } : {}), ...(scope ? { draft: true } : {}) }, options.signal) : null;
+  // From here: the clone is shared, and the wait for another proof of it can be as long as that proof's whole budget.
+  const deadline = Date.now() + budget;
   const cwd = space?.path ?? options.repoPath;
   let app: AppProof | null = null;
   let session: Awaited<ReturnType<NonNullable<ProofExec["session"]>>> | null = null;

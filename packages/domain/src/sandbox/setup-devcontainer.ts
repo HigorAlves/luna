@@ -1,6 +1,7 @@
 // The devcontainer a setup proposes (RFC 0019), as files of the repository. The proposal gives a folder and three texts. The machine names
 // the files, so a model's text never chooses a path.
-import { devcontainerOf } from "./devcontainer.ts";
+import { devcontainerBuildAt, devcontainerOf } from "./devcontainer.ts";
+import { dockerfileKey } from "./dockerfile-key.ts";
 
 /** The name the machine writes a proposed Dockerfile under, beside its devcontainer.json. */
 export const SETUP_DOCKERFILE = "Dockerfile";
@@ -31,13 +32,18 @@ export function setupDevcontainerProblem(proposed: ProposedDevcontainer): string
 }
 
 /**
- * Why the Dockerfile that the machine would build at the proposal's commit (`builds`, a path from the repository root) is not the proposal's own;
- * null when it is. The gate shows the proposal's file and its approval approves a key, so the two must be one file. The machine reads
- * `.devcontainer/luna/devcontainer.json` first: a repository that has one keeps a proposal in `.devcontainer` unread.
+ * Why the Dockerfile that the machine would build at the proposal's commit (`builds`) is not the proposal's own; null when it is. The gate shows the
+ * proposal's texts and its approval approves a key, so the whole key is compared: the file's text, the args, the context and the ignore file. The
+ * machine reads `.devcontainer/luna/devcontainer.json` first, and a repository that has one can build the proposal's Dockerfile with its own args and
+ * context.
  */
-export function setupDockerfileMismatch(proposed: Pick<ProposedDevcontainer, "dir">, builds: string): string | null {
+export function setupDockerfileMismatch(proposed: ProposedDevcontainer, builds: { path: string; key: string }): string | null {
   const own = `${proposed.dir}/${SETUP_DOCKERFILE}`;
-  if (builds === own) return null;
-  const other = builds.replace(/\s+/g, " ").slice(0, 200);
-  return `the machine would build ${other}, not the proposal's ${own}: the repository has a devcontainer that the machine reads first (.devcontainer/luna/devcontainer.json comes before .devcontainer/devcontainer.json). Write the proposal's devcontainer in that folder (dir: ".devcontainer/luna"), or leave the devcontainer out to keep the repository's own`;
+  const read = "the repository has a devcontainer that the machine reads first (.devcontainer/luna/devcontainer.json comes before .devcontainer/devcontainer.json)";
+  const change = `Write the proposal's devcontainer in that folder (dir: ".devcontainer/luna"), or leave the devcontainer out to keep the repository's own`;
+  if (builds.path !== own) return `the machine would build ${builds.path.replace(/\s+/g, " ").slice(0, 200)}, not the proposal's ${own}: ${read}. ${change}`;
+  const parsed = devcontainerOf(proposed.json);
+  const build = parsed.ok && parsed.dockerfile ? devcontainerBuildAt(proposed.dir, parsed.dockerfile) : null;
+  if (build?.ok && builds.key === dockerfileKey({ text: proposed.dockerfile, args: build.args, context: build.contextRel, ignore: proposed.dockerignore })) return null;
+  return `the machine would build ${own} with build args, a context or an ignore file that the proposal does not have: ${read}. ${change}`;
 }

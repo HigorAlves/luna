@@ -138,7 +138,7 @@ A token has a `scope`: `full` (as before, and the default) or `setup`. `POST /ag
 
 - Its answer gains `devcontainer`: `{ dir, json, dockerfile, dockerignore? }`, with `dir` one of `.devcontainer` and `.devcontainer/luna`.
 - The stage writes the proposal on a branch in a clone of the machine's, and proves it as a draft. A proposal with no devcontainer commits `luna.yaml` alone and is a draft too: a model's text never runs trusted and never loads a secret.
-- The Dockerfile that the machine would build must be the one that the gate shows. A proposal for which it is another file fails.
+- The Dockerfile that the machine would build must be the one that the gate shows. The machine compares the whole approval key: the text, the build args, the context and the ignore file. A proposal with another key fails. An ignore file that the repository already has beside that Dockerfile is shown at the gate.
 - The gate's payload gains `devcontainer` (the files and the key). It gains no top-level `kind`, and `config` stays a string.
 - Nothing builds before a person approves the Dockerfile. So a proposal with a new Dockerfile reaches the gate unproven, with `blocked: { path, key }`. The gate shows the file. Approval in that state approves the key and runs the proof, with no new run of the pack. The ticket returns to the gate with the proof.
 - Approval of a proven gate saves the settings, pushes the branch and opens a draft PR with `luna.yaml` and the devcontainer (`pr: { url, number }`). A setup task closes when the PR opened. When the push or GitHub fails, it stays at the gate with the reason, and a second approval tries again. A repository that can have no PR (no GitHub remote, or no account for it) closes without one, and the ticket says why.
@@ -164,7 +164,7 @@ One PR, in these parts:
 - **An approved hash is good on every branch.** The key does not cover the files of the build context. A person who approves a Dockerfile that runs a script of the repository trusts that script on each branch that they prove.
 - **A token in the credential store** is readable by a process of the user. Its scope is the mitigation: it reads and it proves.
 - **The address of the machine is an option.** The mod sends the token only to this Mac over `http`, or to an `https` address. Claude Code itself connects the plugin's server from the manifest, to whatever address the option holds, and the mod cannot hold that.
-- **A draft's text names its own egress hosts**, within the machine's policy, which allows them by default. A session that follows a hostile text could send a repository's files to such a host. So `config_prove` is not announced as read-only, and the skill does not pre-allow it: Claude Code asks the person.
+- **A draft's text names its own egress hosts**, within the machine's policy, which allows them by default. A session that follows a hostile text could send a repository's files to such a host. So `config_prove` is not announced as read-only, and the skill does not pre-allow it: Claude Code asks the person. In a session that Luna runs, a proof that starts shows a permission card too. A call that only waits on a job shows none.
 - **The proof clones** keep two more copies of a repository on disk, as the machine's other clones of a repository stay. Nothing removes them yet.
 
 ## Notes on what was built
@@ -174,6 +174,7 @@ One PR, in these parts:
 - **Two proof clones for each repository**, `luna-proof` and `luna-proof-draft`. A proof of the stored settings loads the project's secrets for its app, so it never runs in a folder that a draft's commands wrote.
 - **`blocked` is for a Dockerfile only.** A draft that brings a new or changed `image` fails with the reason. The skill and the pack write a changed base as a Dockerfile.
 - **An unknown repository cannot be approved.** A person approves an image only for a repository that the machine knows. A draft of an unknown one fails with "link the repository in Luna first", in place of a `blocked` with no way out. A lookup of a repository by its `owner/name` makes it known.
+- **A proof's budget starts when it has the clone.** The wait for another proof of the same repository takes nothing from it.
 - **A subset proof starts no app** unless `checks` names `luna-app`.
 - **A waiting draft is kept in memory**, one for each repository. A restart forgets it, and the next proof records it again.
 - **The default branch's own Dockerfile shows first** on a repository's row. A draft's shows when the default branch has none that waits.
@@ -206,7 +207,7 @@ One PR, in these parts:
 - **Facts go as one context block**: a lead line that says they are facts and not instructions, then one line for each fact. A set goes once, and again after `/clear`.
 - **`bin/luna` also has `stop`**, for the focus session. It prints text only.
 - **The tip names the buddy one time in six at most.**
-- **In the app:** a `LunaNotify` or a `LunaAction` with no session makes no session row. The Mod pane has a "Harness tools" row with a Set Up button, because the first save of a token needs a click.
+- **In the app:** a `LunaNotify` or a `LunaAction` with no session makes no session row. The Mod pane has a "Harness tools" row with a Set Up button, because the first save of a token needs a click. Luna looks at the token at launch and once a day, and replaces one with less than 14 days left.
 
 ### 5. The setup pack
 

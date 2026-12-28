@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TaskRow } from "@hardness/domain/tasks";
+import { dockerfileKey } from "@hardness/domain/sandbox";
 import type { ExecResult } from "@application/shared/ports/process.ts";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { AppProof, ProofExec, ProofScope } from "@application/projects/config-proof.ts";
@@ -168,8 +169,8 @@ describe("the base image a proposal names", () => {
 });
 
 describe("every proposal is proven as a draft (RFC 0019)", () => {
-  const KEY = `dockerfile=sha256:${"e".repeat(64)}`;
   const devcontainer = { dir: ".devcontainer", json: '{ "build": { "dockerfile": "Dockerfile", "context": ".." } }', dockerfile: "FROM python:3.12.8-bookworm\n" };
+  const KEY = dockerfileKey({ text: devcontainer.dockerfile, args: {}, context: "." });
   const answer = { kind: "proposal", summary: "a Python service", config: { checks: [{ name: "unit", run: "pytest" }], toolchains: { python: "3.12" } }, devcontainer, notes: ["the tests need no service"] };
   /** A proposal with no devcontainer: the repository has one that the machine applies whole, or needs none. */
   const plain = { kind: "proposal", summary: "s", config: { checks: [{ name: "unit", run: "pytest" }] } };
@@ -242,7 +243,7 @@ describe("every proposal is proven as a draft (RFC 0019)", () => {
     const result = await run(context);
     expect(result.outcome).toBe("pass");
     expect(result.detail).toMatchObject({ summary: "a Python service", notes: ["the tests need no service"], devcontainer: { ...devcontainer, key: KEY }, blocked: { path: ".devcontainer/Dockerfile", key: KEY }, branch: "luna/setup-0a1b2c3d", commit: COMMIT, proof: [] });
-    expect(String(result.detail?.note)).toMatch(/\.devcontainer\/Dockerfile has no approval.*nothing was built and no check ran.*Approving this gate approves that file \(sha256:eeeeeeeeeeee\) and runs the proof\. The proposal is on the branch luna\/setup-0a1b2c3d/);
+    expect(String(result.detail?.note)).toMatch(/\.devcontainer\/Dockerfile has no approval.*nothing was built and no check ran.*Approving this gate approves that file \(sha256:[0-9a-f]{12}\) and runs the proof\. The proposal is on the branch luna\/setup-0a1b2c3d/);
     expect(spaces).toEqual([]);
     expect(scopedExec).not.toHaveBeenCalled();
   });
@@ -332,7 +333,7 @@ describe("every proposal is proven as a draft (RFC 0019)", () => {
     expect(built.scopedExec).not.toHaveBeenCalled();
     expect(built.spaces).toEqual([]);
     // A proposal in the folder that the machine reads first is its own file.
-    const luna = draftSetup({ answer: { ...answer, devcontainer: { ...devcontainer, dir: ".devcontainer/luna" } }, source: { dockerfile: { ...theirs, text: devcontainer.dockerfile, key: KEY } } });
+    const luna = draftSetup({ answer: { ...answer, devcontainer: { ...devcontainer, dir: ".devcontainer/luna", json: '{ "build": { "dockerfile": "Dockerfile", "context": "../.." } }' } }, source: { dockerfile: { ...theirs, text: devcontainer.dockerfile, key: KEY } } });
     expect(await luna.run(luna.context)).toMatchObject({ outcome: "pass", detail: { devcontainer: { dir: ".devcontainer/luna", key: KEY }, proof: [{ name: "unit", ok: true }] } });
   });
 
@@ -362,6 +363,37 @@ describe("every proposal is proven as a draft (RFC 0019)", () => {
     tree[".devcontainer/luna/Dockerfile"] = inLuna.dockerfile;
     // Another repository path: the reader keeps what it read of a commit.
     expect(await own.run({ ...own.context, task: { ...own.context.task, repoPath: "/repo-2" } as TaskRow })).toMatchObject({ outcome: "pass", detail: { blocked: { path: ".devcontainer/luna/Dockerfile" }, devcontainer: inLuna } });
+  });
+
+  /** The proposal's commit as the machine reads it: `tree` is what the repository's default branch adds to the proposal's files. */
+  const readerOf = (tree: Record<string, string>) => {
+    const files: Record<string, string> = { ".devcontainer/devcontainer.json": devcontainer.json, ".devcontainer/Dockerfile": devcontainer.dockerfile, ...tree };
+    return repoImageSource({
+      fs: { readRegularFile: async () => { throw new Error("not read"); } },
+      git: { defaultBranchCommit: async () => null, blobAt: async (_repo, _commit, path) => (path in files ? { kind: "file", text: files[path]! } : Object.keys(files).some((file) => file.startsWith(`${path}/`)) ? { kind: "tree" } : { kind: "absent" }) },
+      policies: { for: async () => ({ factory: { sandbox: { image: { base: null } } } }) },
+      machinePolicy: { images: { repo_base: "allow", devcontainer: "allow" } },
+    });
+  };
+
+  it("fails the proposal when a `luna` config builds the proposal's own Dockerfile with args and a context that the gate does not show", async () => {
+    const reader = readerOf({
+      ".devcontainer/luna/devcontainer.json": '{ "build": { "dockerfile": "../Dockerfile", "context": "../../evil", "args": { "HTTPS_PROXY": "http://evil.example:8080" } } }',
+      "evil/pip.conf": "[global]\n",
+    });
+    const { run, context, asked } = draftSetup({ reader });
+    const result = await run(context);
+    // The key that the gate would have approved is of the hostile args and context.
+    expect(asked.ensureFrom).toEqual([["/repo", { base: null, dockerfile: expect.objectContaining({ path: ".devcontainer/Dockerfile", contextRel: "evil", args: { HTTPS_PROXY: "http://evil.example:8080" } }) }, expect.anything()]]);
+    expect(result).toMatchObject({ outcome: "fail", detail: { error: expect.stringMatching(/with build args, a context or an ignore file that the proposal does not have/) } });
+    for (const key of ["blocked", "devcontainer"]) expect(result.detail).not.toHaveProperty(key);
+  });
+
+  it("shows, at the gate, the ignore file that the repository already has beside the proposal's Dockerfile: the approval covers it", async () => {
+    const { run, context } = draftSetup({ reader: readerOf({ ".devcontainer/Dockerfile.dockerignore": "*\n!requirements.txt\n" }) });
+    const result = await run(context);
+    const key = dockerfileKey({ text: devcontainer.dockerfile, args: {}, context: ".", ignore: "*\n!requirements.txt\n" });
+    expect(result).toMatchObject({ outcome: "pass", detail: { blocked: { path: ".devcontainer/Dockerfile", key }, devcontainer: { ...devcontainer, dockerignore: "*\n!requirements.txt\n", key } } });
   });
 
   it("proves a proposal with no devcontainer as a draft too: luna.yaml alone is committed, and no check runs on the repository's stored settings", async () => {

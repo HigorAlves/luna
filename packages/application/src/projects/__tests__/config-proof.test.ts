@@ -46,6 +46,24 @@ function sessionExec(over: { open?: () => Promise<void>; run?: (args: string[]) 
   return { exec, plain, inSession, opened, order };
 }
 
+describe("the budget of a proof", () => {
+  it("starts when the clone is the proof's: the wait for another proof of the repository takes nothing from it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { rig } = recordingRig();
+      const clone = rig.workspace;
+      // The proof before it held the clone for its whole budget.
+      rig.workspace = async (...at) => (vi.setSystemTime(Date.now() + 30 * 60_000), clone(...at));
+      const exec = vi.fn<ProofExec>(async () => ok);
+      const proven = await proveConfig(validateLunaConfig({ checks: [{ name: "unit", run: "pnpm test" }] }), { exec, rig, repoPath: "/r", signal: never, stage: "setup" });
+      expect(proven.proof).toEqual([{ name: "unit", cmd: "pnpm test", ok: true, tail: "ok" }]);
+      expect(exec.mock.calls[0]![2].timeoutMs).toBe(30 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("a proof's checks share one session", () => {
   const file = validateLunaConfig({ checks: [{ name: "unit", run: "pnpm test" }, { name: "lint", run: "pnpm lint" }], services: { db: { image: "postgres:16" } }, sandbox: { egress: { allow: ["index.crates.io"] } }, verify: { e2e: { start: { command: "pnpm dev" } } } });
 
