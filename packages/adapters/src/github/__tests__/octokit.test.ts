@@ -4,7 +4,7 @@ import { GitHubError } from "@hardness/application/shared";
 import { OctokitGitHub, type OctokitLike, checkRunState, createGitHub, slugFromRepositoryUrl } from "../octokit.ts";
 
 /** An Octokit-shaped stub: each endpoint answers from `answers`, every call is recorded. */
-function stub(answers: Record<string, unknown>, now?: () => Date) {
+function stub(answers: Record<string, unknown>, now?: () => Date, actionsToken = false) {
   const calls: Array<[string, unknown]> = [];
   const endpoint = (name: string) =>
     vi.fn(async (params: unknown) => {
@@ -67,7 +67,7 @@ function stub(answers: Record<string, unknown>, now?: () => Date) {
       return answers[String(method)] as unknown[];
     }),
   } as unknown as OctokitLike;
-  return { github: new OctokitGitHub(octokit, now), calls };
+  return { github: new OctokitGitHub(octokit, now, undefined, actionsToken), calls };
 }
 
 const item = (repo: string, number: number) => ({ number, repository_url: `https://api.github.com/repos/${repo}`, updated_at: "t" });
@@ -820,6 +820,7 @@ describe("OctokitGitHub: publishing evidence", () => {
     const PUT = "PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{identifier}";
     const RESERVE = "POST /repositories/{repository_id}/pulls/{pull_number}/artifacts/attachment-uploads";
     const UPLOAD = "POST https://uploads.github.com/user-attachments/assets{?name,content_type,repository_id,upload_token}";
+    const UPLOAD_DIRECT = "POST https://uploads.github.com/user-attachments/assets{?name,content_type,repository_id}";
     const headers = { "x-github-api-version": "2026-03-10" };
 
     it("lists them with the address of each page", async () => {
@@ -834,8 +835,15 @@ describe("OctokitGitHub: publishing evidence", () => {
       expect(calls[0]).toEqual([PUT, { owner: "o", repo: "a", pull_number: 3, identifier: "Evidence", type: "generic", body: "## Results", commit_oid: "abc", headers }]);
     });
 
-    it("uploads a file with the token GitHub gave for that file", async () => {
-      const { github, calls } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: { upload_token: "tok" }, [UPLOAD]: { url: "https://github.com/user-attachments/assets/be9b3920" } });
+    it("uploads a file with a person's token directly, with no permit call", async () => {
+      const { github, calls } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: Object.assign(new Error("Not Found"), { status: 404 }), [UPLOAD_DIRECT]: { url: "https://github.com/user-attachments/assets/be9b3920" } });
+      const data = Buffer.from("png");
+      expect(await github.uploadPrMedia("o/a", 3, "a.png", data, "image/png")).toEqual({ url: "https://github.com/user-attachments/assets/be9b3920" });
+      expect(calls.slice(1)).toEqual([[UPLOAD_DIRECT, { name: "a.png", content_type: "image/png", repository_id: 99, data, headers: { "content-type": "application/octet-stream", "content-length": 3 } }]]);
+    });
+
+    it("uploads a file with the token GitHub gave for that file, when the token is of GitHub Actions", async () => {
+      const { github, calls } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: { upload_token: "tok" }, [UPLOAD]: { url: "https://github.com/user-attachments/assets/be9b3920" } }, undefined, true);
       const data = Buffer.from("png");
       expect(await github.uploadPrMedia("o/a", 3, "a.png", data, "image/png")).toEqual({ url: "https://github.com/user-attachments/assets/be9b3920" });
       expect(calls.slice(1)).toEqual([
@@ -844,15 +852,27 @@ describe("OctokitGitHub: publishing evidence", () => {
       ]);
     });
 
-    it("sends the bytes to GitHub's upload host, as the real client writes the call", async () => {
+    /** The real client over a fetch that records each call and answers the next of `answers`. */
+    const recorded = (answers: unknown[], actionsToken: boolean) => {
       const sent: Array<{ method: string; url: string; body: unknown; headers: Headers }> = [];
-      const answers = [{ base: { repo: { id: 99 } } }, { upload_token: "t/k" }, { url: "https://github.com/user-attachments/assets/be9b3920" }];
       const github = createGitHub("secret", (async (url: string, init: RequestInit) => {
         sent.push({ method: init.method!, url, body: init.body, headers: new Headers(init.headers) });
         return new Response(JSON.stringify(answers[sent.length - 1]), { status: 200, headers: { "content-type": "application/json" } });
-      }) as unknown as typeof fetch);
-      const data = Buffer.from("png");
-      expect(await github.uploadPrMedia("o/a", 3, "a b.png", data, "image/png")).toEqual({ url: "https://github.com/user-attachments/assets/be9b3920" });
+      }) as unknown as typeof fetch, undefined, { actionsToken });
+      return { github, sent };
+    };
+
+    it("sends the bytes to GitHub's upload host, as the real client writes the call", async () => {
+      const { github, sent } = recorded([{ base: { repo: { id: 99 } } }, { url: "https://github.com/user-attachments/assets/be9b3920" }], false);
+      expect(await github.uploadPrMedia("o/a", 3, "a b.png", Buffer.from("png"), "image/png")).toEqual({ url: "https://github.com/user-attachments/assets/be9b3920" });
+      expect(sent.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://api.github.com/repos/o/a/pulls/3", "POST https://uploads.github.com/user-attachments/assets?name=a%20b.png&content_type=image%2Fpng&repository_id=99"]);
+      expect(Buffer.from(sent[1]!.body as Uint8Array).toString()).toBe("png");
+      expect(sent[1]!.headers.get("content-type")).toBe("application/octet-stream");
+    });
+
+    it("asks for the permit first with a token of GitHub Actions, as the real client writes the calls", async () => {
+      const { github, sent } = recorded([{ base: { repo: { id: 99 } } }, { upload_token: "t/k" }, { url: "https://github.com/user-attachments/assets/be9b3920" }], true);
+      expect(await github.uploadPrMedia("o/a", 3, "a b.png", Buffer.from("png"), "image/png")).toEqual({ url: "https://github.com/user-attachments/assets/be9b3920" });
       expect(sent.map((c) => `${c.method} ${c.url}`)).toEqual([
         "GET https://api.github.com/repos/o/a/pulls/3",
         "POST https://api.github.com/repositories/99/pulls/3/artifacts/attachment-uploads",
@@ -865,7 +885,7 @@ describe("OctokitGitHub: publishing evidence", () => {
     });
 
     it("carries GitHub's refusal and its status, and never the upload token", async () => {
-      const { github } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: { upload_token: "tok-secret" }, [UPLOAD]: Object.assign(new Error("size is too large"), { status: 422 }) });
+      const { github } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: { upload_token: "tok-secret" }, [UPLOAD]: Object.assign(new Error("size is too large"), { status: 422 }) }, undefined, true);
       const refused = await github.uploadPrMedia("o/a", 3, "a.mp4", Buffer.from("x"), "video/mp4").catch((e: unknown) => e as GitHubError);
       expect(refused).toMatchObject({ name: "GitHubError", status: 422 });
       expect((refused as Error).message).toMatch(/a\.mp4.*size is too large/);
