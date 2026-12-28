@@ -1,6 +1,6 @@
 ---
 name: playwright-qa
-description: The Playwright driver of browser-qa, a plain Node script, and the files it writes
+description: The Playwright driver of browser-qa, a spec for each scenario, and the files of the run
 when_to_use: Use when browser-qa chooses Playwright.
 ---
 
@@ -12,48 +12,72 @@ Each command here is one simple command on the allow-list of the stage: no `cd`,
 
 - `command -v node` and `command -v npx` must succeed. Else write `Playwright unavailable (node missing)` in `steps.md` and return `fallback`. Do not install Node.
 - Do not install Playwright or a browser: the image has them. Do not write in the worktree.
+- Do not write a Playwright config. The image has one: `/usr/local/lib/qa-playwright.config.mjs`. It sets the browser, the proxy, the video, the trace and the screenshot.
 
-## 1. Write the script
+## 1. Write the specs
 
-Write one script with the Write tool: `/out/files/qa/pw/run.mjs`. It runs with plain `node`, not with `npx playwright test`.
+Write one spec for each approved scenario with the Write tool: `/out/files/qa/pw/<n>-<slug>.spec.ts`.
 
-```js
-import { createRequire } from "node:module";
-const { chromium } = createRequire(import.meta.url)("/opt/luna/lib/node_modules/playwright");
-const proxy = process.env.HTTPS_PROXY;
-const bypass = (process.env.NO_PROXY ?? "").split(",").map((n) => n.trim()).filter(Boolean).join(",");
-const browser = await chromium.launch({ executablePath: "/usr/local/bin/chromium-qa", ...(proxy ? { proxy: { server: proxy, ...(bypass ? { bypass } : {}) } } : {}) });
-const context = await browser.newContext({ baseURL: "<base URL>", recordVideo: { dir: "/out/files/qa/pw/video" }, recordHar: { path: "/out/files/qa/network.har" } });
+- `<n>` is the number of the scenario in the order of the prompt. The first one is 1.
+- `<slug>` is the scenario title in lowercase letters, digits and `-`. Use 60 characters at most.
+
+```ts
+import { test, expect } from "/opt/luna/lib/node_modules/playwright/test";
+
+test.use({ baseURL: "<base URL>" });
+
+test("<scenario title>", async ({ page }) => {
+  await page.goto("/cart");
+  await page.getByLabel("Coupon").fill("SAVE10");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByTestId("total")).toHaveText("$90.00");
+});
 ```
 
-- Write one async function for each approved scenario, in the order of the prompt. Give it the scenario title, copied without a change.
-- Give each scenario its own page. Write its console messages to `/out/files/qa/console-<n>.log`.
-- Take `/out/files/qa/scenario-<n>-<slug>.png` at the moment the scenario shows its result.
-- Start a trace when each scenario starts: `await context.tracing.start({ screenshots: true, snapshots: true })`. Stop it when the scenario ends: `await context.tracing.stop({ path: "/out/files/qa/trace-<n>.zip" })`.
-- Catch the failure of each scenario: write the error and go on to the next one.
+- Write one `test()` in each file. Its title is the scenario title, copied without a change.
+- Prove the `then` of the scenario with `expect`. A spec with no `expect` proves nothing.
+- Find an element by its role, its label or its test id. Use a CSS selector only when the page gives nothing else.
+- End the test at the moment that shows the result. The config takes the screenshot of the scenario there.
 - For a login, read the credential from `process.env.<VARIABLE>`, as the prompt says.
-- At the end, close the context and the browser, so the videos and the HAR are written.
+- Do not use `test.skip`, `test.fixme`, `test.fail` or `.only`. Do not put an assertion in a `try` or in a helper function.
 
-## 2. Run the script
+## 2. Run the specs
 
-Run `node /out/files/qa/pw/run.mjs`. When a scenario fails because of the script (a locator, a wait), correct the script and run it again. Correct each scenario at most 3 times. A scenario that still fails is `fail`.
+Run `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. It runs each spec once, in the order of the numbers.
 
-When the app is wrong and not the script, the scenario is `fail`. Write what happens in its `note`.
+Then read `/out/files/qa/pw/results.json`. For each scenario it has `status`, `error`, `screenshot`, `trace` and `start`.
+
+When a scenario fails because of the spec (a locator, a wait), correct the spec and run the command again.
+
+- Change only how the spec finds an element and how long it waits. Do not change, add or remove an `expect`.
+- Correct each scenario at most 3 times. A scenario that still fails is `fail`.
+- The last run must be a run of all the specs, so the files hold each scenario.
+
+When the app is wrong and not the spec, the scenario is `fail`. Write what happens in its `note`.
 
 ## 3. The recording
 
-Join the scenario videos, in the order of the scenarios, into `/out/files/qa/qa-recording.webm`. Write the list of videos with the Write tool to `/out/files/qa/pw/list.txt`. Then run `ffmpeg -f concat -safe 0 -i /out/files/qa/pw/list.txt -c copy /out/files/qa/qa-recording.webm`.
+The run joins the videos of the scenarios into `/out/files/qa/qa-recording.webm`. Do not run `ffmpeg` for it.
 
-The `start` of each chapter is the sum of the lengths of the videos before it.
+- `recording` in `results.json` is the file name of the joined recording.
+- `start` of a scenario is the second where it starts. Copy it into the `start` of its chapter.
+- When `recording` is `null`, write no `video` in the manifest. Say in `steps.md` that the run left no recording.
 
 ## 4. Files of this driver
 
+The run writes these files:
+
 - `qa-recording.webm`, the joined recording.
-- For each scenario: `scenario-<n>-<slug>.png`, `trace-<n>.zip` and `console-<n>.log`.
-- `network.har`.
-- `steps.md` with one `### Scenario <n> — <title>` section for each scenario, `steps.jsonl` and `qa-manifest.json`, as the prompt says.
-- In a manifest row, `evidence[]` holds the file names `qa-recording.webm` and `trace-<n>.zip`. The chapter's `start` gives the time.
+- For each scenario: `scenario-<n>-<slug>.png` and `trace-<n>.zip`. The trace holds the console and the network of the scenario.
+- `pw/results.json`.
+
+You write these files:
+
+- The specs under `pw/`.
+- `steps.md` with one `### Scenario <n> — <title>` section for each scenario, `steps.jsonl` and `qa-manifest.json`, as the prompt says. Write the rows of `steps.jsonl` from the actions of each spec.
+
+In a manifest row, `evidence[]` holds the file names `qa-recording.webm`, `trace-<n>.zip` and `scenario-<n>-<slug>.png`. The chapter's `start` gives the time.
 
 ## 5. Fallback
 
-When the script cannot start (Playwright cannot be loaded, the browser does not start), return `fallback` with the reason. The run goes on with `agent-browser`.
+When the run cannot start (the config is missing, Playwright cannot be loaded, the browser does not start), return `fallback` with the reason. The run goes on with `agent-browser`.
