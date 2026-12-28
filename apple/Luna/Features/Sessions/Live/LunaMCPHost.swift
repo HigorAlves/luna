@@ -329,7 +329,7 @@ final class LunaMCPHost: @unchecked Sendable {
     }
 
     private func listed() async -> [[String: Any]] {
-        Self.tools(ticket: hasTicket, sessionTools: await sessionTools(), machineTools: await machineTools(), role: role, harness: harness != nil)
+        Self.tools(ticket: hasTicket, sessionTools: await sessionTools(), machineTools: await machineTools(), role: role, less: harness?.serves ?? [])
     }
 
     private static func reply(_ id: Any, result: [String: Any]) -> String {
@@ -351,9 +351,9 @@ final class LunaMCPHost: @unchecked Sendable {
 
     /// What a run lists: the ticket tools for a ticket's run, `notify`, and
     /// with the session tools (Labs) what an agent may ask of you, and with
-    /// the machine's tickets what it may read, report and propose. `harness`: less what
-    /// the Harness's own server, in the same run, has.
-    static func tools(ticket: Bool, sessionTools: Bool = false, machineTools: Bool = false, role: Role = .none, harness: Bool = false) -> [[String: Any]] {
+    /// the machine's tickets what it may read, report and propose. `less`: what
+    /// the Harness's own server, in the same run, has (`HarnessTools.serves`).
+    static func tools(ticket: Bool, sessionTools: Bool = false, machineTools: Bool = false, role: Role = .none, less served: Set<String> = []) -> [[String: Any]] {
         var tools: [[String: Any]] = []
         // With the machine's tickets any session may come to hold one, so its tools are always there.
         if ticket || machineTools {
@@ -386,11 +386,12 @@ final class LunaMCPHost: @unchecked Sendable {
                       "inputSchema": ["type": "object", "required": ["message"],
                                       "properties": ["message": ["type": "string", "description": "What the user should read in the notch."]]]])
         if sessionTools { tools += askTools + LivePages.tools }
-        if machineTools { tools += SessionToolList.tools.filter { !harness || !SessionToolList.moved.contains($0["name"] as? String ?? "") } }
+        if machineTools { tools += SessionToolList.tools }
         // A coordinator's tools, or a thread's (`CoordinatorTools`): by its role, only with the session tools.
         if sessionTools, role == .coordinator { tools += CoordinatorTools.coordinatorTools }
         if sessionTools, role == .thread { tools += CoordinatorTools.threadTools }
-        return tools
+        // Turned off in the middle of a run, that server is gone: Luna's own are back.
+        return machineTools ? tools.filter { !served.contains($0["name"] as? String ?? "") } : tools
     }
 
     /// Every tool Luna may list, whatever the run: none of them asks for a permission card.

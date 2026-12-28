@@ -104,9 +104,9 @@ struct SessionToolsScanTests {
     /// Exactly these, file by file: another method, another singleton, one kept under another name, fails.
     @Test func eachFileReachesExactlyThis() throws {
         let allowed: [String: Set<String>] = [
-            "ChangeDesk.swift": ["ChangeWords.blocked", "ChangeWords.isStale", "ChangeWords.said", "ChangeWords.told", "ProposalDesk.say", "ProposalDesk.send", "ProposalDesk.turn", "SessionToolDesk.isOn", "isOn()", "now()", "watch()", ".send",
+            "ChangeDesk.swift": ["ChangeWords.blocked", "ChangeWords.isStale", "ChangeWords.said", "ChangeWords.told", "ProposalDesk.say", "ProposalDesk.send", "ProposalDesk.turn", "runs().handedOver", "SessionToolDesk.isOn", "isOn()", "now()", "watch()", ".send",
                                  "store().sessions.first", "store().watch", "now().timeIntervalSince"],
-            "HarnessTools.swift": ["SHA256.hash"],
+            "HarnessTools.swift": ["HarnessTools.server", "SHA256.hash"],
             "OutsideTools.swift": ["HookServer.taskId", "LunaMCPHost.same", "ModBridge.json", "PeerProcess.folder", "forgetAll()", "prune()", "take()", "AgentSessionStore.shared.sessions.contains", "BoardNavigator.shared.show", "desk().call"],
             "ProposalDesk.swift": ["HookServer.isTestHost", "HookServer.taskId", "ProposalDesk.isWorking", "ProposalDesk.say", "ProposalDesk.send", "ProposalDesk.ticketName", "ProposalDesk.turn", "SessionToolDesk.isOn", "SessionToolDesk.off", "isOn()", "now()", "port()", "watchClosing()", ".act", ".dismiss", ".send", ".start", "AgentSessionStore.shared.send", "AgentSessionStore.shared.sessions.first", "AgentSessionStore.shared.turn", "AgentSessionStore.shared.watch", "IslandState.shared.tasks.first",
                                    "BoardStore.shared.refuse", "BoardStore.shared.tickets?.planner.projects.visible", "FeatureFlags.shared.onChange", "HookServer.shared.send", "OutsideTools.shared.agentSession", "PlanSay.shared.say",

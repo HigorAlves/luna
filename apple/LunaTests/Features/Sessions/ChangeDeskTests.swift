@@ -19,6 +19,7 @@ struct ChangeDeskTests {
         var isClosed = false
         var told: [(UUID, String)] = []
         var said: [String] = []
+        var handedOver: [(UUID, UUID)] = []
         init() { session = AgentSession(id: UUID(), kind: .claudeCode, cwd: URL(fileURLWithPath: "/w/checkout"), title: "Checkout"); session.status = .working }
         /// The session's own call, waiting.
         func calls(_ title: String = "Split the checkout story", finished: Bool = false) {
@@ -33,7 +34,7 @@ struct ChangeDeskTests {
     private func rig(_ sets: String...) -> ChangeDesk {
         let world = world
         let desk = ChangeDesk(isOn: { world.on }, session: { $0 == world.session.id && !world.isClosed ? world.session : nil }, turn: { _ in world.turn },
-                              tell: { world.told.append(($0, $1)) }, say: { world.said.append($0) }, now: { world.now })
+                              tell: { world.told.append(($0, $1)) }, say: { world.said.append($0) }, handedOver: { world.handedOver.append(($0, $1)) }, now: { world.now })
         source.sets = sets.map(ChangeJSON.read)
         desk.take(source)
         return desk
@@ -65,6 +66,18 @@ struct ChangeDeskTests {
         #expect(world.told.isEmpty && desk.refusals.isEmpty, "its own call hears it")
         await desk.apply("c1", shown: card, rows: ["r1", "r2"])
         #expect(source.applied.count == 1, "it is over")
+    }
+
+    /// The machine ends the binding: this Mac's run of it ends too, once it went through and not before.
+    @Test func aTicketHandedOverEndsItsRunHere() async {
+        let ticket = UUID(), desk = rig(ChangeJSON.set(session: session, rows: [ChangeJSON.handOff(ticket: ticket), ChangeJSON.pullComment()]))
+        source.answer = { [session] _ in ChangeJSON.read(ChangeJSON.set(session: session, state: "partial", rows: [ChangeJSON.handOff(ticket: ticket, state: "failed"), ChangeJSON.pullComment(state: "applied")])) }
+        read(desk)
+        await desk.apply("c1", shown: desk.cards(of: session)[0], rows: ["h", "q"])
+        #expect(world.handedOver.isEmpty)
+        source.answer = { [session] _ in ChangeJSON.read(ChangeJSON.set(session: session, state: "applied", rows: [ChangeJSON.handOff(ticket: ticket, state: "applied"), ChangeJSON.pullComment(state: "applied")])) }
+        await desk.apply("c1", shown: desk.cards(of: session)[0], rows: ["h"])
+        #expect(world.handedOver.map(\.0) == [ticket] && world.handedOver.map(\.1) == [session])
     }
 
     /// Under a pointer that was clicking something else, or a second click on what came in its place.

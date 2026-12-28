@@ -78,6 +78,7 @@ final class RunController {
         self.harness = harness ?? { setup.choices(facts: setup.liveFacts()) }
         sessions.onStatusChange = { [weak self] session, before in self?.sessionChanged(session, from: before) }
         sessions.onClosed = { [weak self] session in self?.sessionClosed(session) }
+        sessions.onTicketSaid = { [weak self] session, said in self?.heard(said, from: session) }
     }
 
     // MARK: - Reading
@@ -668,19 +669,7 @@ final class RunController {
             commented.insert(run)
             store().comment(on: task.id, BoardComment(author: .agent, name: name, body: Self.cut(text, limit: 8000), kind: .summary, runId: run))
         case .status(let state, let reason, let phase):
-            let phases = recipe(for: task).phases
-            store().edit(task.id) { t in
-                guard let i = t.runs.lastIndex(where: { $0.id == run }) else { return }
-                Self.markWaiting(&t.runs[i], waiting: BoardLogic.isWaitingOnYou(state))
-                t.runs[i].state = state
-                t.runs[i].waitingReason = BoardLogic.isWaitingOnYou(state) ? reason : nil
-                if let phase {
-                    t.runs[i].phase = phase
-                    t.runs[i].phaseIndex = phases.firstIndex(of: phase).map { $0 + 1 }
-                    t.runs[i].totalPhases = phases.isEmpty ? nil : phases.count
-                }
-                if !BoardLogic.isOpen(state) { t.runs[i].endedAt = Date() }
-            }
+            stand(task, run: run, state, reason: reason, phase: phase)
             var line = state.label
             if let phase { line += " · \(phase)" }
             if let reason, !reason.isEmpty { line += ": \(reason)" }
@@ -689,6 +678,32 @@ final class RunController {
         case .check(let index, let done):
             guard task.checklist.indices.contains(index) else { throw ReportError.badValue("no subtask \(index)") }
             store().edit(task.id) { $0.checklist[index].done = done }
+        }
+    }
+
+    /// Where a run says it stands.
+    private func stand(_ task: BoardTask, run: UUID, _ state: RunState, reason: String?, phase: String?) {
+        let phases = recipe(for: task).phases
+        store().edit(task.id) { t in
+            guard let i = t.runs.lastIndex(where: { $0.id == run }) else { return }
+            Self.markWaiting(&t.runs[i], waiting: BoardLogic.isWaitingOnYou(state))
+            t.runs[i].state = state
+            t.runs[i].waitingReason = BoardLogic.isWaitingOnYou(state) ? reason : nil
+            if let phase {
+                t.runs[i].phase = phase
+                t.runs[i].phaseIndex = phases.firstIndex(of: phase).map { $0 + 1 }
+                t.runs[i].totalPhases = phases.isEmpty ? nil : phases.count
+            }
+            if !BoardLogic.isOpen(state) { t.runs[i].endedAt = Date() }
+        }
+    }
+
+    /// Said on the machine's own server: the ticket has it already, so this Mac's run follows and tells nothing.
+    private func heard(_ said: TicketSaid, from session: UUID) {
+        guard let task = task(forSession: session) else { return }
+        switch said {
+        case .comment: commented.insert(session)
+        case .status(let state, let reason, let phase): stand(task, run: session, state, reason: reason, phase: phase)
         }
     }
 
@@ -769,6 +784,11 @@ final class RunController {
         // As it was read, or not at all.
         guard store().tickets?.version(of: MachineBoardMap.wire(taskId)) == seq else { throw BindError.refused("The ticket changed since it was read.") }
         try await machine.handOff(taskId, id, branch, note)
+        handedOver(taskId, from: id)
+    }
+
+    /// The binding ended at the machine: from the card above, or by a set of changes that it applied (`ChangeDesk`).
+    func handedOver(_ taskId: UUID, from id: UUID) {
         store().edit(taskId) { t in
             guard let i = t.runs.lastIndex(where: { $0.id == id }) else { return }
             t.runs[i].state = .done

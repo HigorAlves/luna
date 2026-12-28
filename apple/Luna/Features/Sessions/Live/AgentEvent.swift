@@ -82,6 +82,8 @@ struct ToolRecord: Equatable, Sendable, Identifiable {
     var exitCode: Int? = nil
     /// The text a Write, an Edit, a plan or the task list carried.
     var write: DocWrite? = nil
+    /// What the call says of the session's own ticket, on the Harness's server.
+    var said: TicketSaid? = nil
 
     /// How long it ran, once it has ended.
     var duration: TimeInterval? {

@@ -127,6 +127,18 @@ struct MachineChangesTests {
         #expect(machine.count("DELETE /agent/tokens/k1") == 0, "a run still going has it")
     }
 
+    /// Only one that says so has the tools for the ticket that a session holds: with an older one Luna's own stay.
+    @Test func theMachineSaysWhetherItHasTheTicketsOwnTools() async throws {
+        let domain = rig()
+        machine.answer("GET /capabilities", 200, #"{"version":"2.7.0","areas":[{"id":"agentMcp","enabled":true,"ownTicket":true}]}"#)
+        try await live(domain)
+        machine.answer("POST /agent/tokens", 201, token("k1"))
+        #expect(await domain.tools(session: session, label: "l")?.ownTicket == true)
+        machine.answer("GET /capabilities", 200, #"{"version":"2.6.0","areas":[{"id":"agentMcp","enabled":true}]}"#)
+        try await domain.readAfterReady(nil)
+        #expect(await domain.tools(session: session, label: "l")?.ownTicket == false)
+    }
+
     @Test func aMachineThatRefusesOneLeavesTheSessionWithout() async throws {
         let domain = rig()
         try await live(domain)

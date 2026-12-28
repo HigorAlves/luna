@@ -28,8 +28,8 @@ private final class Script: MachineTransport, @unchecked Sendable {
         let set: ChangeSet = try read(fixture())
         #expect(set.title == "Split the checkout story" && set.state == .partial && set.hash == "h1" && set.replaces != nil && set.decidedAt != nil)
         #expect(set.from.kind == .session && set.from.label == "Claude Code in Checkout" && set.isWhole)
-        #expect(set.rows.map(\.id) == ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"])
-        #expect(set.rows.map(\.state) == [.applied, .applied, .open, .failed, .held, .unknown, .skipped, .sending, .open])
+        #expect(set.rows.map(\.id) == (1...13).map { "r\($0)" })
+        #expect(set.rows.map(\.state) == [.applied, .applied, .open, .failed, .held, .unknown, .skipped, .sending, .open, .open, .applied, .open, .open])
 
         guard case .edit(let on, let edit) = set.rows[0].what else { Issue.record("no edit"); return }
         #expect(on.ticket?.label == "LUNA-14" && on.issue?.key == "PLAT-12" && on.issue?.status == "To Do")
@@ -56,6 +56,34 @@ private final class Script: MachineTransport, @unchecked Sendable {
         #expect(planned.ticket?.label == "LUNA-16" && plan.brief == "Export as CSV" && plan.steps == 4 && plan.risk == "low")
     }
 
+    /// A session's own ticket back to the machine's stages, and what it writes on GitHub.
+    @Test func aHandOffAndTheGitHubRowsRead() throws {
+        let set: ChangeSet = try read(fixture())
+        guard case .handOff(let on, let hand) = set.rows[9].what else { Issue.record("no hand-off"); return }
+        #expect(on.ticket?.label == "LUNA-17" && hand.title == "Import a file" && hand.description == "CSV only." && hand.criteria == ["Reads a CSV"])
+        #expect(hand.changed.map(\.field) == [.description, .criteria] && hand.changed[0].before == .text("Any file.") && hand.changed[1].before == nil)
+        #expect(hand.branch == "feat/import" && hand.note == "The parser is done.")
+
+        guard case .openPull(let new) = set.rows[10].what else { Issue.record("no new pull request"); return }
+        #expect(new.repo == "acme/app" && new.branch == "feat/import" && new.base == "main" && new.title == "feat: import a file" && new.body == "Reads a CSV." && new.writer == "octo")
+        #expect(set.rows[10].made?.key == "acme/app#43" && set.rows[10].made?.url == "https://github.com/acme/app/pull/43")
+
+        guard case .pullComment(let pull, let body, let writer) = set.rows[11].what else { Issue.record("no comment"); return }
+        #expect(pull.name == "acme/app#42" && pull.title == "Export" && body == "The export is ready." && writer == "octo")
+        guard case .pullReply(let replied, let thread, let words, let by) = set.rows[12].what else { Issue.record("no reply"); return }
+        #expect(replied.number == 42 && thread.path == "src/export.ts" && thread.line == 12 && thread.last?.author == "ana" && thread.last?.body == "Why a loop?")
+        #expect(words == "It streams." && by == "octo")
+    }
+
+    /// A hand-off with a part that this build can't read would start the machine on a text nobody saw.
+    @Test func aHandOffThatCannotBeReadWholeIsNotOneClickAway() throws {
+        let set: ChangeSet = try read(fixture().replacingOccurrences(of: #""changed": [{ "field": "description""#, with: #""changed": [{ "field": "estimate""#))
+        #expect(set.rows[9].what == .unreadable && !set.isWhole && set.tickable.isEmpty)
+        // An account left out: nobody would know who writes.
+        let nobody: ChangeSet = try read(fixture().replacingOccurrences(of: #""body": "It streams.", "as": "octo""#, with: #""body": "It streams.""#))
+        #expect(nobody.rows[12].what == .unreadable && nobody.tickable.isEmpty)
+    }
+
     /// What a newer machine proposes and this build can't show is never one click away.
     @Test func aRowThisBuildCannotReadIsKeptAndSaysSo() throws {
         let set: ChangeSet = try read(#"{"id":"s","title":"t","why":"w","from":{"kind":"robot","id":"x","label":"l"},"state":"open","hash":"h","createdAt":"c","rows":[{"id":"r1","state":"open","kind":"merge","on":{}},{"id":"r2","state":"open","kind":"edit"},{"oops":1}]}"#)
@@ -69,7 +97,7 @@ private final class Script: MachineTransport, @unchecked Sendable {
     /// What one more click may send: what was never sent, and what did not go through.
     @Test func whatMayBeTicked() throws {
         let partial: ChangeSet = try read(fixture())
-        #expect(partial.tickable == ["r3", "r4", "r5", "r9"] && partial.waits)
+        #expect(partial.tickable == ["r3", "r4", "r5", "r9", "r10", "r12", "r13"] && partial.waits)
         for (state, waits) in [("open", true), ("applying", true), ("applied", false), ("dismissed", false), ("replaced", false), ("folded", false)] {
             let set: ChangeSet = try read(fixture().replacingOccurrences(of: #""state": "partial""#, with: #""state": "\#(state)""#))
             #expect(set.waits == waits && set.tickable.isEmpty == (state != "open"), "\(state)")

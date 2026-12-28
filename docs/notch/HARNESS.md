@@ -112,11 +112,12 @@ Labs: Session tools, both on, the direct build (`SessionToolList`, `SessionToolD
 A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its own, `POST /agent/mcp` (RFC 0018). Luna gives it to every Claude Code and Codex session that it runs, as a second server named `luna_harness` (`HarnessTools`, `ChangeDesk.tools(for:)`).
 
 - The tools that the machine serves leave Luna's own list for that run: `luna_search`, `ticket_list`, `ticket_read`, `pr_list`, `pr_read`, `jira_search`, `jira_read`, `backlog_list`, `ticket_propose` and `jira_propose`. With an older machine, Luna's list stays as it was.
+- A machine that says `ownTicket` has the tools for the session's own ticket too. Then `task_read`, `task_comment`, `task_status`, `task_check`, `task_update`, `ticket_handoff` and `github_propose` also leave Luna's list. `task_pr` stays, because it reads the folder. The routes on `luna.sock` stay as they are.
 - The machine adds `work_status`, `jira_options`, `changes_propose` and `changes_status`.
 - Each session has a limited token of its own. It opens `/agent/mcp` and nothing else. Luna asks for it at the first run, makes a new one before it ends, and revokes it when the session closes or Session tools go off. The machine's own token never reaches a session.
 - A side question does not get this server.
 
-**A change set** is what a session proposes for tickets: edits, new tickets, comments, moves, an archive, and an answer to a gate. The machine keeps it, and Luna draws it as one card with a row for each change (`ChangeCard`, `docs/design/plan/session-changes.html`).
+**A change set** is what a session proposes for tickets: edits, new tickets, comments, moves, an archive, an answer to a gate, the hand-off of its own ticket, and what goes on GitHub (a new pull request, a comment, a reply). The machine keeps it, and Luna draws it as one card with a row for each change (`ChangeCard`, `docs/design/plan/session-changes.html`).
 
 - **Nothing is applied until your click on Apply** (`ChangeDesk.apply`, called by the card's button alone; `SessionToolsScanTests` pins it). No tool of the server applies a set. The button names what it does, such as "Apply 4 and approve the plan".
 - Your click sends the ticked rows and the hash of what the card showed. If the set changed, the machine sends nothing and the card is drawn again.
@@ -125,6 +126,10 @@ A machine that serves `agentMcp` (`GET /capabilities`) has an MCP server of its 
 - A card takes no click in its first second. A ticked row whose text has characters that nobody sees blocks Apply.
 - A set of a session goes with the session. The session is told how many rows were applied, failed or left out, and the set's id.
 - A set that a terminal proposes waits in the window's Inbox, with the same card.
+- A hand-off shows the whole ticket as the machine's stages get it, and marks what a session changed. The button says "Hand LUNA-14 over", because that starts work. When it went through, the run on this Mac ends.
+- A GitHub row names the account that writes. The branch of a new pull request must be on GitHub already.
+
+**On its own ticket** a session writes without a card, as it did with Luna's tools: a comment, where it stands, a tick on a subtask, and the ticket's text, marked as its edit. The machine's record says which ticket that is. Luna reads the same calls in the session's stream (`TicketSaid`, `RunController`), so the run and its frame follow, and the end of the turn does not repeat the comment. While the machine is away these tools fail and say so; nothing is kept for later.
 
 **Discuss** opens a new session on a ticket or on a Jira issue (`BoardNavigator.discuss`, `TicketTalk`). It is in a card's menu on the board, in the ticket sidebar, on the ticket page, in a Jira row's menu and in the Jira inspector.
 

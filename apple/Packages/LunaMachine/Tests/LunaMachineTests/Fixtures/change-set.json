@@ -39,6 +39,18 @@
       "on": { "ticket": { "id": "t2", "label": "LUNA-15", "title": "Search", "column": "Plan" }, "issue": null }, "note": "Use the product index." },
     { "id": "r9", "state": "open", "message": null, "made": null, "kind": "approve_plan",
       "on": { "ticket": { "id": "t3", "label": "LUNA-16", "title": "Export", "column": "Plan" }, "issue": null },
-      "plan": { "brief": "Export as CSV", "steps": 4, "risk": "low" } }
+      "plan": { "brief": "Export as CSV", "steps": 4, "risk": "low" } },
+    { "id": "r10", "state": "open", "message": null, "made": null, "kind": "hand_off",
+      "on": { "ticket": { "id": "t4", "label": "LUNA-17", "title": "Import a file", "column": "Build" }, "issue": null },
+      "title": "Import a file", "description": "CSV only.", "criteria": ["Reads a CSV"],
+      "changed": [{ "field": "description", "before": "Any file." }, { "field": "criteria", "before": null }],
+      "branch": "feat/import", "note": "The parser is done." },
+    { "id": "r11", "state": "applied", "message": null, "made": { "key": "acme/app#43", "url": "https://github.com/acme/app/pull/43", "ticket": null }, "kind": "pr_open",
+      "repo": "acme/app", "branch": "feat/import", "base": "main", "title": "feat: import a file", "body": "Reads a CSV.", "as": "octo" },
+    { "id": "r12", "state": "open", "message": null, "made": null, "kind": "pr_comment",
+      "pr": { "repo": "acme/app", "number": 42, "title": "Export", "url": "https://github.com/acme/app/pull/42" }, "body": "The export is ready.", "as": "octo" },
+    { "id": "r13", "state": "open", "message": null, "made": null, "kind": "pr_reply",
+      "pr": { "repo": "acme/app", "number": 42, "title": "Export", "url": "https://github.com/acme/app/pull/42" },
+      "thread": { "id": "PRRT_1", "path": "src/export.ts", "line": 12, "last": { "author": "ana", "body": "Why a loop?" } }, "body": "It streams.", "as": "octo" }
   ]
 }

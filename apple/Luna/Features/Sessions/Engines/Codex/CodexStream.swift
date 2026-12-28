@@ -275,7 +275,8 @@ struct CodexStream {
             let label = [item["server"]?.string, item["tool"]?.string].compactMap { $0 }.joined(separator: " · ")
             // Luna's own plan is one of the session's Docs.
             let plan = item["server"]?.string == "luna" && item["tool"]?.string == "plan_write" ? item["arguments"]?["markdown"]?.string : nil
-            return CodexStep(events: [.toolStarted(ToolRecord(id: id, kind: .other, label: plan == nil ? label : "Plan", detail: "", write: plan.map(DocWrite.plan)))])
+            let said = item["server"]?.string == HarnessTools.server ? TicketSaid(item["tool"]?.string ?? "") { item["arguments"]?[$0]?.string } : nil
+            return CodexStep(events: [.toolStarted(ToolRecord(id: id, kind: .other, label: plan == nil ? label : "Plan", detail: "", write: plan.map(DocWrite.plan), said: said))])
         case "dynamicToolCall":
             return CodexStep(events: [.toolStarted(ToolRecord(id: id, kind: .other, label: item["tool"]?.string ?? "Tool", detail: ""))])
         case "webSearch":

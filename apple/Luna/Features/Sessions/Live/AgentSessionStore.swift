@@ -42,6 +42,8 @@ final class AgentSessionStore {
     /// Told each time a session's status changes, with the one it had: the
     /// board follows its runs through this, never by watching `sessions`.
     @ObservationIgnored var onStatusChange: ((AgentSession, AgentStatus) -> Void)?
+    /// Told what a session said of its own ticket on the Harness's server, once it went through.
+    @ObservationIgnored var onTicketSaid: ((UUID, TicketSaid) -> Void)?
     /// Told when a session is closed from the window: no status change says so,
     /// and the board's Start queue frees the slot it held.
     @ObservationIgnored var onClosed: ((AgentSession) -> Void)?

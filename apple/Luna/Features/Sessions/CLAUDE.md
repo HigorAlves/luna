@@ -83,7 +83,7 @@ Agent sessions Luna runs (Claude Code, Codex, OpenCode, Apple Intelligence), ter
 
 ### Live/SessionTools/
 - `ChangeDesk.swift` — what sessions propose on the machine's own server: a session's cards, a terminal's, `apply` the one way out
-- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address and the session's limited token; a terminal's (`luna-terminal`) is off in Luna's sessions
+- `HarnessTools.swift` — the machine's own MCP server as a run reaches it: its address, the session's limited token and what it serves; a terminal's (`luna-terminal`) is off in Luna's sessions; + `TicketSaid`: what a call there says of the session's own ticket
 - `OutsideTools.swift` — the mod's: a capability a session
 - `ProposalDesk.swift` — cards held, accept the one way out
 - `ProposalPort.swift` — every write there is
@@ -317,10 +317,11 @@ Moved from the root CLAUDE.md, which keeps a pointer.
   carries the machine's token; a Claude Code run launched with the tools on is denied `~/.config/hardness`, one launched without has none of
   them. A run's MCP token is in no argv (a 0600 file, gone once read) and its server answers only the process it was started for (`PeerProcess`). Off, the tools are exactly as before.
 - The machine's own MCP server (Labs `sessionTools`, direct build, RFC 0018; docs/notch/HARNESS.md §2a): with a machine that serves
-  `agentMcp`, each run gets it as a second server, `luna_harness` (`HarnessTools`), and `SessionToolList.moved` leaves Luna's list. The session
+  `agentMcp`, each run gets it as a second server, `luna_harness` (`HarnessTools`), and `SessionToolList.moved` leaves Luna's list (`movedOwn` too, from one that says `ownTicket`: the ticket the session holds, its hand-off, GitHub). What it says of that ticket there
+  only moves the run here (`TicketSaid`, `RunController.heard`): Luna never tells or posts it a second time. The session
   gets a limited token that opens that server alone, never the machine's; it is revoked when the session closes or the flag goes off, is
   in no argv, log or tool answer, and is matched on a digest. There a session may propose a move, an archive or a gate's answer
-  (answers, a send back, the plan's approval), and only the user's click applies them: `ChangeDesk.apply`, called by `ChangeCard`'s button
+  (answers, a send back, the plan's approval), its own ticket's hand-off or a pull request, a comment or a reply on GitHub, and only the user's click applies them: `ChangeDesk.apply`, called by `ChangeCard`'s button
   alone (`SessionToolsScanTests` pins it), sends the ticked rows and the hash of what was shown. Merge, close, delete, abort and review have
   no row. No key applies a set; a card takes no click in its first second; text with unseen characters blocks it. A session's sets are
   dismissed as it closes. A terminal's wait in the window's Inbox. A side question does not get the server.

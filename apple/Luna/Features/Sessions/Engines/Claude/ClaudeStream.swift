@@ -79,7 +79,8 @@ enum ClaudeStream {
                               detail: input["prompt"] as? String ?? "")
         default:
             let detail = input["pattern"] as? String ?? input["query"] as? String ?? input["command"] as? String ?? path
-            return ToolRecord(id: id, kind: .other, label: detail.isEmpty ? tool : "\(tool) · \(detail.prefix(60))", detail: detail)
+            return ToolRecord(id: id, kind: .other, label: detail.isEmpty ? tool : "\(tool) · \(detail.prefix(60))", detail: detail,
+                              said: TicketSaid(claude: tool) { input[$0] as? String })
         }
     }
 

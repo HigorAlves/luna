@@ -43,6 +43,8 @@ final class ChangeDesk {
     @ObservationIgnored private let turn: @MainActor (UUID) -> Int?
     @ObservationIgnored private let tell: @MainActor (UUID, String) -> Void
     @ObservationIgnored private let say: @MainActor (String) -> Void
+    /// A session's ticket went back to the machine's stages.
+    @ObservationIgnored private let handedOver: @MainActor (_ ticket: UUID, _ session: UUID) -> Void
     @ObservationIgnored private let now: () -> Date
     /// When each card came on screen.
     @ObservationIgnored private var drawn: [String: Date] = [:]
@@ -58,7 +60,8 @@ final class ChangeDesk {
          flags: FeatureFlags = .shared, session: (@MainActor (UUID) -> AgentSession?)? = nil,
          turn: @escaping @MainActor (UUID) -> Int? = ProposalDesk.turn,
          tell: @escaping @MainActor (UUID, String) -> Void = ProposalDesk.send,
-         say: @escaping @MainActor (String) -> Void = ProposalDesk.say, now: @escaping () -> Date = Date.init) {
+         say: @escaping @MainActor (String) -> Void = ProposalDesk.say, runs: @escaping @autoclosure () -> RunController = .shared,
+         handedOver: (@MainActor (_ ticket: UUID, _ session: UUID) -> Void)? = nil, now: @escaping () -> Date = Date.init) {
         self.watches = watches
         self.isOn = isOn
         self.store = store
@@ -67,6 +70,7 @@ final class ChangeDesk {
         self.turn = turn
         self.tell = tell
         self.say = say
+        self.handedOver = handedOver ?? { runs().handedOver($0, from: $1) }
         self.now = now
     }
 
@@ -122,6 +126,7 @@ final class ChangeDesk {
         let call = call(for: set)
         do {
             guard let now = try await source.applyChanges(id, hash: set.hash, rows: sent) else { return }
+            if let session = Self.owner(now) { for ticket in Self.handedOver(now) { handedOver(ticket, session) } }
             told(now, call)
         } catch {
             // Out of date: the rows say why, and the session can propose it anew.
@@ -153,6 +158,13 @@ final class ChangeDesk {
         source?.putAway(id)
         refusals[id] = nil
         drawn[id] = nil
+    }
+
+    private static func handedOver(_ set: ChangeSet) -> [UUID] {
+        set.rows.compactMap { row in
+            guard row.state == .applied, case .handOff(let on, _) = row.what else { return nil }
+            return on.ticket.flatMap { UUID(uuidString: $0.id) }
+        }
     }
 
     private static func words(_ error: any Error) -> String { (error as? MachineError)?.message ?? error.localizedDescription }

@@ -115,6 +115,9 @@ struct SessionToolsSnapshot {
             ChangeJSON.row("a", "answer", #"\#(on),"answers":[{"question":"Which index does search read?","answer":"The product index. The order index comes later."}]"#),
             ChangeJSON.row("p", "approve_plan", #"\#(on),"plan":{"brief":"Writes the CSV in a job, and mails a link when it is ready.","steps":4,"risk":"low"}"#),
         ]), ChangeJSON.set("c2", session: id, title: "Something newer", rows: [#"{"id":"x","state":"open","kind":"later"}"#]))
+        try changes("hand-off", ChangeJSON.set(session: id, title: "Hand the import over", rows: [ChangeJSON.handOff()]))
+        try changes("github", ChangeJSON.set(session: id, title: "Open the import, answer the export", rows: [ChangeJSON.newPull(), ChangeJSON.pullComment(), ChangeJSON.pullReply()]),
+                    ChangeJSON.set("c2", session: id, state: "applied", title: "Open the import", rows: [ChangeJSON.newPull(state: "applied", made: #"{"key":"acme/app#43","url":"https://github.com/acme/app/pull/43","ticket":null}"#)]))
         // In the Inbox's side panel.
         try changes("terminal", ChangeJSON.set(title: "Close the retry ticket", rows: [ChangeJSON.comment(text: "The new payment gateway retries failed calls by itself."), ChangeJSON.move(), ChangeJSON.archive(reason: "not_needed")]), width: 368)
     }

@@ -21,6 +21,8 @@ enum SessionToolList {
     nonisolated static let moved: Set<String> = [
         "luna_search", "ticket_list", "ticket_read", "pr_list", "pr_read", "jira_search", "jira_read", "backlog_list", "ticket_propose", "jira_propose",
     ]
+    /// What leaves too with a machine that has the session's own ticket on its server: `task_pr` stays, as it reads the folder.
+    nonisolated static let movedOwn: Set<String> = own.subtracting(["task_pr"]).union(["ticket_handoff", "github_propose"])
     /// What the machine's tickets add: the four ticket tools and `notify` are listed as they always were.
     nonisolated static var added: Set<String> { names.subtracting(["task_read", "task_comment", "task_status", "task_check"]) }
 
