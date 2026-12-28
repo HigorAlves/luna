@@ -58,3 +58,21 @@ describe("the QA login helper", () => {
     for (const prompt of ["e2e", "a11y_audit"]) expect(readFileSync(join(machineDir, "..", "factory", "prompts", `${prompt}.md`), "utf8"), prompt).toContain("{{> qa-credential}}");
   });
 });
+
+describe("the Playwright Test driver of the QA image", () => {
+  const qa = readFileSync(join(machineDir, "runner-qa", "Dockerfile"), "utf8");
+  const skill = readFileSync(join(machineDir, "..", "factory", "plugin", "skills", "playwright-qa", "SKILL.md"), "utf8");
+  const config = readFileSync(join(machineDir, "runner-qa", "qa-playwright.config.mjs"), "utf8");
+
+  it("has its config and its reporter where the skill and the config name them", () => {
+    expect(qa).toContain("COPY qa-playwright.config.mjs /usr/local/lib/qa-playwright.config.mjs");
+    expect(qa).toContain("COPY qa-reporter.mjs /usr/local/lib/qa-reporter.mjs");
+    expect(skill).toContain("npx playwright test --config /usr/local/lib/qa-playwright.config.mjs");
+    expect(config).toContain('["/usr/local/lib/qa-reporter.mjs"]');
+  });
+
+  it("starts the browser through chromium-qa and loads Playwright from the image, as the skill's spec does", () => {
+    expect(config).toContain('executablePath: "/usr/local/bin/chromium-qa"');
+    for (const text of [config, skill]) expect(text).toContain("/opt/luna/lib/node_modules/playwright/test");
+  });
+});
