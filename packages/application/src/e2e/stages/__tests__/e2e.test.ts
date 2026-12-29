@@ -1267,6 +1267,12 @@ describe("the browser run of an API on its Swagger page (RFC 0020)", () => {
     expect(rendered.extras[0]).toMatchObject({ apiDocs: "/docs" });
   });
 
+  it("records that the run was on the Swagger page only when no rendered file changed: else the scenarios can be of the repository's own pages", async () => {
+    expect((await harness().run()).detail).toMatchObject({ apiDocs: "/docs" });
+    expect((await harness({ web: true, changed: ["server/orders.ts"] }).run()).detail).toMatchObject({ apiDocs: "/docs" });
+    expect((await harness({ web: true, changed: ["src/App.tsx"] }).run()).detail).not.toHaveProperty("apiDocs");
+  });
+
   it("keeps \"no web surface\" in each reason of a skip of a repository with no web package: Evidence reads it", async () => {
     for (const h of [harness({ policy: yaml("    api:\n      docs: /docs\n") }), harness({ cases: [layered[1]] })]) {
       expect(String((await h.run()).detail?.reason)).toMatch(/^no web surface detected: the repository has a Swagger page, but /);

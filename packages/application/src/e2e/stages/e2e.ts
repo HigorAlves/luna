@@ -238,7 +238,8 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       }
     }
     const settle = ([pack, preview, note]: [StageResult, { kind: string; url: string } | null, string | null]): StageResult => {
-      const extra = { ...(preview ? { preview } : {}), ...(note ? { note } : {}) };
+      // Evidence's format decision reads where the run was. With a rendered file in the change, a scenario can be of the repository's own pages: then nothing is said.
+      const extra = { ...(preview ? { preview } : {}), ...(note ? { note } : {}), ...(apiRun.run && !rendered ? { apiDocs: apiRun.docs } : {}) };
       if (pack.outcome !== "pass") return { ...pack, detail: { ...pack.detail, step: "e2e", ...extra } };
       const answer = (pack.detail?.answer ?? {}) as Record<string, unknown>;
       const verdict = typeof answer.verdict === "string" ? answer.verdict : undefined;
