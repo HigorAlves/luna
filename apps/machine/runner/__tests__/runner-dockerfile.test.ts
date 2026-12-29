@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -65,10 +65,16 @@ describe("the Playwright Test driver of the QA image", () => {
   const config = readFileSync(join(machineDir, "runner-qa", "qa-playwright.config.mjs"), "utf8");
 
   it("has its config and its reporter where the skill and the config name them", () => {
-    expect(qa).toContain("COPY qa-playwright.config.mjs /usr/local/lib/qa-playwright.config.mjs");
-    expect(qa).toContain("COPY qa-reporter.mjs /usr/local/lib/qa-reporter.mjs");
+    for (const file of ["qa-playwright.config.mjs", "qa-reporter.mjs"]) {
+      expect(qa).toMatch(new RegExp(`^COPY ${file.replace(/\./g, "\\.")} /usr/local/lib/${file.replace(/\./g, "\\.")}$`, "m"));
+      expect(existsSync(join(machineDir, "runner-qa", file)), file).toBe(true);
+    }
     expect(skill).toContain("npx playwright test --config /usr/local/lib/qa-playwright.config.mjs");
     expect(config).toContain('["/usr/local/lib/qa-reporter.mjs"]');
+  });
+
+  it("is part of the QA image's build key, as each file of the image's folder is", () => {
+    expect(readFileSync(join(machineDir, "runner", "build.sh"), "utf8")).toContain('qa_key="$(key_of <(echo "$key") "${qa_inputs[@]}")"');
   });
 
   it("starts the browser through chromium-qa and loads Playwright from the image, as the skill's spec does", () => {

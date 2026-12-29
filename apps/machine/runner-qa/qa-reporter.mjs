@@ -1,9 +1,9 @@
 // The Playwright Test reporter of the QA image (RFC 0020). The e2e agent writes one spec for each scenario, `<n>-<slug>.spec.ts`; this code
 // decides what the run leaves, so the packet has the same names on each run: `trace-<n>.zip`, `scenario-<n>-<slug>.png`, the videos joined in
 // scenario order as `qa-recording.webm`, and `pw/results.json` with each scenario's status, its error and the second where it starts in the
-// recording. The agent reads that file to write the manifest; it does not measure a video or copy a file itself.
+// recording. The agent reads that file to write the manifest; it does not measure a video or copy a file itself. Playwright's own copies go.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export const QA_DIR = process.env.QA_DIR ?? "/out/files/qa";
@@ -75,8 +75,8 @@ export default class QaReporter {
     // One video with no length would shift every chapter after it: then there is no joined recording, and the agent says so in the manifest.
     let recording = null;
     if (rows.length > 0 && lengths.every((s) => s !== null)) {
-      const list = join(this.dir, "pw", "list.txt");
-      mkdirSync(join(this.dir, "pw"), { recursive: true });
+      const list = join(this.dir, "pw", "results", "list.txt");
+      mkdirSync(join(this.dir, "pw", "results"), { recursive: true });
       writeFileSync(list, rows.map((row) => `file '${row.video.replace(/'/g, "'\\''")}'\n`).join(""));
       const joined = this.run("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", join(this.dir, "qa-recording.webm")], { encoding: "utf8" });
       if (joined.status === 0) recording = "qa-recording.webm";
@@ -85,5 +85,11 @@ export default class QaReporter {
     const scenarios = rows.map(({ video: _video, ...row }, i) => ({ ...row, start: chapters[i]?.start ?? null }));
     mkdirSync(join(this.dir, "pw"), { recursive: true });
     writeFileSync(join(this.dir, "pw", "results.json"), `${JSON.stringify({ recording, scenarios }, null, 2)}\n`);
+  }
+
+  /** Playwright's own folder (the config's `outputDir`) holds each picture, video and trace a second time. Evidence reads every picture of the
+   *  packet and publishes the first ones by name: those copies would take the places of the scenarios' own. Playwright writes there until `onEnd` is over. */
+  onExit() {
+    rmSync(join(this.dir, "pw", "results"), { recursive: true, force: true });
   }
 }

@@ -48,7 +48,10 @@ else
 fi
 
 if [ "$qa" = 1 ]; then
-  qa_key="$(key_of <(echo "$key") "$here/../runner-qa/Dockerfile")"
+  # The Dockerfile copies the folder's helpers into the image: an edit of one is a new image.
+  qa_inputs=()
+  while IFS= read -r f; do qa_inputs+=("$f"); done < <(tree_files apps/machine/runner-qa)
+  qa_key="$(key_of <(echo "$key") "${qa_inputs[@]}")"
   if [ "${REBUILD:-}" != 1 ] && [ "$(current_key "$runner-qa:dev")" = "$qa_key" ]; then
     echo "$runner-qa:dev is up to date (factory $key)"
   else

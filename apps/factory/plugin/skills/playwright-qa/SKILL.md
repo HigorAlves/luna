@@ -38,14 +38,23 @@ test("<scenario title>", async ({ page }) => {
 - Prove the `then` of the scenario with `expect`. A spec with no `expect` proves nothing.
 - Find an element by its role, its label or its test id. Use a CSS selector only when the page gives nothing else.
 - End the test at the moment that shows the result. The config takes the screenshot of the scenario there.
+- For a design capture, import `capture` from `/usr/local/lib/qa-capture.mjs`. Call it in the test at the moment that shows the state, as the prompt says.
 - For a login, read the credential from `process.env.<VARIABLE>`, as the prompt says.
 - Do not use `test.skip`, `test.fixme`, `test.fail` or `.only`. Do not put an assertion in a `try` or in a helper function.
 
 ## 2. Run the specs
 
-Run `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. It runs each spec once, in the order of the numbers.
+Run `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. It runs each spec once, in the order of the file names: `10-…` runs before `2-…`.
+
+- A spec starts from its own first step. It never needs what another spec did.
+- A file with another name does not run. "No tests found" means that a name is wrong.
 
 Then read `/out/files/qa/pw/results.json`. For each scenario it has `status`, `error`, `screenshot`, `trace` and `start`.
+
+- The paths under `pw/results/` that Playwright prints are gone when the run ends. Use the files that `results.json` names.
+- `passed` is the result `pass` in the manifest.
+- `failed` and `timedOut` are the result `fail`.
+- Another status, or no row for a scenario, is the result `partial`. Give the reason in `note`.
 
 When a scenario fails because of the spec (a locator, a wait), correct the spec and run the command again.
 
