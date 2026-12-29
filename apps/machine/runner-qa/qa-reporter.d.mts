@@ -9,4 +9,5 @@ export default class QaReporter {
   printsToStdio(): boolean;
   onTestEnd(test: ReporterTest, result: ReporterResult): void;
   onEnd(): void;
+  onExit(): void;
 }
