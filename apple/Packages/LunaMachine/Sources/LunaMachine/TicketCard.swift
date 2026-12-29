@@ -287,13 +287,16 @@ public struct TicketCard: Decodable, Equatable, Sendable {
 
 /// What shows a change does what the ticket asked (`EvidencePack`).
 public struct TicketEvidence: Decodable, Equatable, Sendable {
-    public struct Scenario: Decodable, Equatable, Sendable { public let text: String; public let test: String?; public let result: String }
+    /// `healed`: the Harness repaired this scenario's browser test before it passed (RFC 0020); an older pack has none.
+    public struct Scenario: Decodable, Equatable, Sendable { public let text: String; public let test: String?; public let result: String; public let healed: Bool? }
     public struct Media: Decodable, Equatable, Sendable { public let kind: String; public let label: String; public let url: String }
     public struct Finding: Decodable, Equatable, Sendable { public let id: String; public let title: String; public let severity: String; public let resolution: String? }
     public struct Fix: Decodable, Equatable, Sendable { public let sha: String; public let scope: String; public let summary: String; public let at: String }
     public let summary: String
     public let format: String?
     public let scenarios: [Scenario]
+    /// The passes that came after a repair of the test: a person looks at how that test finds its elements.
+    public var repaired: Int { scenarios.count { $0.result == "pass" && $0.healed == true } }
     public let findings: [String]
     public let findingsDetail: [Finding]
     public let outOfMap: [String]

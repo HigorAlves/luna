@@ -59,6 +59,10 @@ public struct ProjectSettings: Equatable, Sendable {
         self[path] = n.map { $0.rounded() == $0 && abs($0) < 1e15 ? .int(Int($0)) : .double($0) }
     }
     public mutating func setInt(_ n: Int?, _ path: String...) { self[path] = n.map(WireValue.int) }
+    /// A typed number as a whole one inside `range`: 9 for a key that takes 0 to 5 is 5, and a number too large for an Int (1e30) does not trap.
+    public static func whole(_ n: Double?, in range: ClosedRange<Int>) -> Int? {
+        n.map { Int(min(Double(range.upperBound), max(Double(range.lowerBound), $0))) }
+    }
     public mutating func setBool(_ b: Bool?, _ path: String...) { self[path] = b.map(WireValue.bool) }
     public mutating func setStrings(_ list: [String]?, _ path: String...) {
         let kept = (list ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -125,14 +129,24 @@ public struct ProjectSettings: Equatable, Sendable {
         "ship", "review", "qa_targets", "evidence", "design", "compliance",
     ]
 
-    /// The sections the Advanced editor holds: the other factory sections and any key this build doesn't know.
-    public var advanced: [String: WireValue] { values.filter { !Self.tabKeys.contains($0.key) } }
+    /// The keys a tab owns inside a section that is the Advanced editor's: the QA tab's two keys of `verify.e2e`. A key has one editor, so a text
+    /// that Advanced read earlier cannot put an old value back.
+    public static let tabPaths: [[String]] = [["verify", "e2e", "api", "docs"], ["verify", "e2e", "heal_rounds"]]
 
-    /// The same settings with the Advanced part replaced by `sections` (whose tab keys are ignored).
+    /// The sections the Advanced editor holds: the other factory sections and any key this build doesn't know, without the tabs' own paths.
+    public var advanced: [String: WireValue] {
+        var rest = ProjectSettings(values: values.filter { !Self.tabKeys.contains($0.key) })
+        for path in Self.tabPaths { rest[path] = nil }
+        return rest.values
+    }
+
+    /// The same settings with the Advanced part replaced by `sections` (whose tab keys are ignored); the tabs' own paths keep their values.
     public func replacingAdvanced(_ sections: [String: WireValue]) -> ProjectSettings {
         var next = values.filter { Self.tabKeys.contains($0.key) }
         for (key, value) in sections where !Self.tabKeys.contains(key) { next[key] = value }
-        return ProjectSettings(values: next)
+        var out = ProjectSettings(values: next)
+        for path in Self.tabPaths { out[path] = self[path] }
+        return out
     }
 
     /// The Advanced part as text a person edits: JSON, its keys sorted, two spaces.
@@ -154,6 +168,8 @@ public struct ProjectSettings: Equatable, Sendable {
         guard case .object(let o) = value else { return .failure(TextProblem(words: "The text must be one object, its sections as keys.")) }
         let owned = o.keys.filter { tabKeys.contains($0) }.sorted()
         guard owned.isEmpty else { return .failure(TextProblem(words: "Set \(owned.joined(separator: ", ")) in its tab, not here.")) }
+        let read = ProjectSettings(values: o)
+        if let path = tabPaths.first(where: { read[$0] != nil }) { return .failure(TextProblem(words: "Set \(path.joined(separator: ".")) in its tab, not here.")) }
         return .success(o)
     }
 

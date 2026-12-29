@@ -50,7 +50,7 @@ struct TicketEvidenceTab: View {
             if total > 0 {
                 Image(systemName: passed == total ? "checkmark.circle" : "xmark.circle").font(.system(size: 13)).foregroundStyle(passed == total ? InspectorInk.added : InspectorInk.removed)
                 Text("\(passed) of \(total)").font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                Text("scenarios passed").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Text(e.repaired > 0 ? "scenarios passed, \(e.repaired) after a test repair" : "scenarios passed").font(.system(size: 12.5)).foregroundStyle(.secondary)
                 BenchMeter(fraction: Double(passed) / Double(total), color: passed == total ? Bench.state(.finished) : Bench.state(.error), height: 6).frame(width: 160)
             } else {
                 Text(e.published ? "Published" : "Not published yet").font(.system(size: 12.5)).foregroundStyle(.secondary)

@@ -247,7 +247,8 @@ enum ProjectTab: String, CaseIterable, Identifiable, Hashable {
     /// rounds); every other path goes by its first key.
     static func owning(path: [String]) -> ProjectTab? {
         guard let first = path.first else { return nil }
-        if path.starts(with: ["verify", "e2e", "api"]) || path.starts(with: ["verify", "e2e", "heal_rounds"]) { return .qa }
+        // `verify.e2e.api` itself too: the Harness names it when `api` is not an object.
+        if path == ["verify", "e2e", "api"] || ProjectSettings.tabPaths.contains(where: { path.starts(with: $0) }) { return .qa }
         return owning(first)
     }
 

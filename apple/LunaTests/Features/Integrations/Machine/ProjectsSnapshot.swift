@@ -23,6 +23,7 @@ struct ProjectsWordsTests {
         #expect(ProjectTab.owning("checks") == .checks && ProjectTab.owning("sla") == .clocks && ProjectTab.owning("triage") == .advanced && ProjectTab.owning("x_newer") == .advanced)
         // The QA tab edits two keys of `verify.e2e` (the Swagger page, the spec repair rounds); the rest of `verify` is Advanced's.
         #expect(ProjectTab.owning(path: ["verify", "e2e", "api", "docs"]) == .qa && ProjectTab.owning(path: ["verify", "e2e", "heal_rounds"]) == .qa)
+        #expect(ProjectTab.owning(path: ["verify", "e2e", "api"]) == .qa && ProjectTab.owning(path: ["verify", "e2e", "api", "other"]) == .advanced && ProjectTab.owning(path: ["verify", "e2e"]) == .advanced)
         #expect(ProjectTab.owning(path: ["verify", "e2e", "start", "command"]) == .advanced && ProjectTab.owning(path: ["verify"]) == .advanced && ProjectTab.owning(path: ["checks", "0", "run"]) == .checks && ProjectTab.owning(path: []) == nil)
         #expect(ProjectTab.allCases.count == 9, "1–9 pick them")
         #expect(Set(ProjectTab.allCases.flatMap { t in ProjectSettings.tabKeys.filter { ProjectTab.owning($0) == t } }) == ProjectSettings.tabKeys)

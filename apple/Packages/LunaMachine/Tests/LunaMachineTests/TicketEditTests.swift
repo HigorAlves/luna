@@ -66,7 +66,15 @@ struct TicketCardTests {
         #expect(card.record?.priority == "P1" && card.record?.editedFields == ["size"] && card.jira?.blocked?.wanted == "Done")
         #expect(card.clocks?.gate?.overdue == true && card.clocks?.stage == nil)
         #expect(card.evidence?.scenarios.first?.result == "pass" && card.evidence?.media.first?.kind == "screenshot")
+        // No mark of the spec healer in an older pack: no scenario is repaired.
+        #expect(card.evidence?.repaired == 0)
         #expect(card.merged == ["m1"] && card.rolledCount == 2 && card.actualSeconds == 90 && card.lastRoll?.onto == "b")
+    }
+
+    /// A pass after the Harness repaired the browser test (`healed`) is counted, so the Evidence tab can say so beside "passed".
+    @Test func theEvidenceCountsThePassesThatCameAfterARepairOfTheTest() {
+        let card = TicketFixture.ticket(["evidence": ["summary": "Works", "scenarios": [["text": "a", "test": nil, "result": "pass", "healed": true], ["text": "b", "test": nil, "result": "fail", "healed": true], ["text": "c", "test": nil, "result": "pass"]]]]).card
+        #expect(card.evidence?.scenarios.map(\.healed) == [true, true, nil] && card.evidence?.repaired == 1)
     }
 
     /// One part a newer machine writes another way takes only itself.
