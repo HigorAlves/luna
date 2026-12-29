@@ -545,6 +545,20 @@ describe("evidenceStage", () => {
     });
   });
 
+  it("films the first eight browser scenarios of a big ticket, and lists every one with a word on those that it does not show", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ title: `browser ${i + 1}`, criterion: null, approach: "x", layer: "e2e" }));
+    browserRun({ acceptance: many.map((c) => row(c.title)) });
+    const video = vi.fn(async () => ({ ok: false as const, reason: "no film", degrade: "captures" as const, usage: { turns: 0, costUsd: 0 } }));
+    const { run } = stage({ videoImage: async () => true, video, decideFormat: async () => ({ format: { choice: "video", confidence: 0.9 } }) });
+    const base = taskContext();
+    await run({ ...base, approvals: [{ ...base.approvals[0]!, requested: { ...(base.approvals[0] as unknown as { requested: object }).requested, cases: many } }] } as unknown as StageContext);
+    const input = (video.mock.calls[0] as unknown as [unknown, { scenarios: Array<{ title: string }>; checklist: Array<{ text: string; state: string; note?: string }> }])[1];
+    expect(input.scenarios.map((s) => s.title)).toEqual(many.slice(0, 8).map((c) => c.title));
+    expect(input.checklist).toHaveLength(11);
+    expect(input.checklist.filter((x) => x.note === "not filmed").map((x) => x.text)).toEqual(["browser 9", "browser 10", "browser 11"]);
+    expect(input.checklist.every((x) => x.state === "pass")).toBe(true);
+  });
+
   it("gives the film every scenario of the ticket with its recorded result, those that no browser ran included", async () => {
     browserRun({ acceptance: [row(scenarios[0]!.title)] });
     const layered = [{ ...scenarios[0]!, layer: "e2e" }, { ...scenarios[1]!, layer: "unit" }, { title: "The export is a file", criterion: null, approach: "x", layer: "unit" }, { title: "Nobody judged this one", criterion: null, approach: "x", layer: "unit" }];

@@ -25,6 +25,22 @@ const pack = (over: Partial<EvidencePack> = {}): EvidencePack => ({
   ...over,
 });
 
+describe("a film that its critic would still improve", () => {
+  const video = { file: "walkthrough.mp4", durationS: 48, verdict: "one_more_pass" as const, scores: { hook: 8, clarity: 6 }, rounds: 2, defects: [{ priority: "P1" as const, t: 8, scene: "a", element: "cart", symptom: "The picture | stands still.", fix: "f" }, { priority: "P2" as const, t: 9, scene: "a", element: null, symptom: "small", fix: "f" }] };
+  const media = [{ kind: "video" as const, label: "walkthrough.mp4", url: "https://github.com/user-attachments/assets/abc" }];
+
+  it("says so beside the film, and lists the critic's points in the details", () => {
+    const text = renderEvidenceSection(pack({ video, media }));
+    expect(text).toContain("critic: asks for one more pass, 7.0/10");
+    expect(text).toMatch(/\*\*What the critic would still improve in the film\*\*\n- 0:08 The picture \\?\| stands still\.\n- 0:09 small/);
+    expect(text).not.toContain("Degraded");
+  });
+
+  it("lists nothing for a film that the critic passed", () => {
+    expect(renderEvidenceSection(pack({ video: { ...video, verdict: "ship" }, media }))).not.toContain("would still improve");
+  });
+});
+
 describe("a scenario whose spec the healer repaired (RFC 0020)", () => {
   it("says so beside its result, so a person looks at how the spec finds its elements", () => {
     const text = renderEvidenceSection(pack({ scenarios: [{ text: "Total shows", test: "trace-1.zip", result: "pass", healed: true }, { text: "Empty cart", test: null, result: "pass" }] }));

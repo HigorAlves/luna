@@ -24,10 +24,11 @@ function mediaLine(pack: EvidencePack, m: EvidencePack["media"][number]): string
   if (m.kind !== "video" || !pack.video) return `- ${base}`;
   const scores = Object.values(pack.video.scores);
   const mean = scores.length ? `${(scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)}/10` : null;
-  return `- ${base} · ${duration(pack.video.durationS)} · critic: ${pack.video.verdict}${mean ? `, ${mean}` : ""}`;
+  return `- ${base} · ${duration(pack.video.durationS)} · critic: ${pack.video.verdict === "one_more_pass" ? "asks for one more pass" : pack.video.verdict}${mean ? `, ${mean}` : ""}`;
 }
 
 const FINDINGS_SHOWN = 20;
+const CRITIC_POINTS_SHOWN = 5;
 const layerCell = (n: { passed: number; total: number } | null | undefined, empty = "none"): string => (n ? `${n.passed}/${n.total}` : empty);
 
 /** The results by layer on one line; nothing when the pack has none (a pack from before wave 8). */
@@ -90,6 +91,9 @@ export function renderEvidenceSection(pack: EvidencePack, options: SectionOption
         ? ["", "| Scenario | Proof | Result |", "|---|---|---|", ...shown.map((sc) => `| ${safe(sc.text, true)} | ${sc.test ? safe(sc.test, true) : "none"} | ${sc.result === "not_run" ? "judged by Verify" : sc.result}${sc.result === "pass" && sc.healed ? " (spec repaired)" : ""} |`), ...(hidden > 0 ? [`| … ${hidden} more | | |`] : [])]
         : []),
       ...(pack.findings.length || pack.findingsDetail?.length ? ["", "**Findings**", ...findingLines(pack)] : []),
+      ...(pack.video?.verdict === "one_more_pass" && pack.video.defects.length && pack.media.some((m) => m.kind === "video")
+        ? ["", "**What the critic would still improve in the film**", ...pack.video.defects.slice(0, CRITIC_POINTS_SHOWN).map((d) => `- ${duration(d.t)} ${safe(d.symptom, true).slice(0, 200)}`)]
+        : []),
       ...(pack.fixes?.length ? ["", "**Changes after review**", ...pack.fixes.map((f) => `- \`${f.sha.slice(0, 7)}\` ${safe(f.summary)}`)] : []),
       ...(pack.outOfMap.length ? ["", "**Outside the plan's map**", ...pack.outOfMap.map((o) => `- ${safe(o)}`)] : []),
     ];
