@@ -376,6 +376,11 @@ describe("an evidence context", () => {
     expect(renderEvidence(evidence as never)).not.toContain("Checks run by");
   });
 
+  it("says that the browser run was on the Swagger page of the API when the context says, and nothing when it does not (RFC 0020)", () => {
+    expect(renderEvidence({ ...evidence, apiDocs: true } as never)).toContain("\nSwagger page: the browser run drove the scenarios of the API on the Swagger page of the app\n");
+    expect(renderEvidence(evidence as never)).not.toContain("Swagger");
+  });
+
   it("says why e2e did not run and that there is no surface", () => {
     const text = renderEvidence({ record: null, risk: null, webSurface: false, e2e: { ran: false, verdict: null, hasVideo: false, hasSteps: false, scenarios: 0, skippedReason: "no web surface" }, videoImage: true } as never);
     expect(text).toContain("Web surface: no");

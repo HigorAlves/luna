@@ -967,10 +967,10 @@ const FRAME_PRIVACY_QUESTIONS: QuestionSet = {
 const EVIDENCE_FORMAT_QUESTIONS: QuestionSet = {
   format: {
     type: "choice",
-    instructions: "Which format shows this change to the person who approves it? Judge from the record, the surface, what the browser run left (a recording or replayable steps) and whether the video image exists.",
+    instructions: "Which format shows this change to the person who approves it? Judge from the record, the surface, what the browser run left (a recording or replayable steps), whether it was on the Swagger page of an API, and whether the video image exists.",
     criteria: {
-      video: "a UI or flow change a person should watch happen, and the browser run left a recording or replayable steps, and the video image is present",
-      screenshots_or_terminal: "an API or CLI change, or a UI change when a film is not possible: a terminal capture of the API or CLI, or screenshots of the UI",
+      video: "a UI or flow change a person should watch happen, or an API change that the browser run drove on the Swagger page of the app; and the browser run left a recording or replayable steps, and the video image is present",
+      screenshots_or_terminal: "an API or CLI change that no browser run drove on a Swagger page, or a change with a browser run when a film is not possible: a terminal capture of the API or CLI, or screenshots of the run",
       text_only: "nothing a person could watch or run: CI/CD, config, infrastructure or a pure refactor",
     },
   },

@@ -362,6 +362,7 @@ export function renderEvidence(evidence: EvidenceContext): string {
     `Risk: ${evidence.risk ?? "unknown"}`,
     `Web surface: ${evidence.webSurface ? "yes" : "no"}`,
     `E2E: ${run}`,
+    ...(evidence.apiDocs ? ["Swagger page: the browser run drove the scenarios of the API on the Swagger page of the app"] : []),
     `Video image: ${evidence.videoImage ? "present" : "absent"}`,
     ...(evidence.checks !== undefined ? [`Checks run by the verifying stage: ${evidence.checks}`] : []),
     ...bullets("Changed files", evidence.changed),

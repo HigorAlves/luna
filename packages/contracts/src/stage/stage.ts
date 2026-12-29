@@ -1459,6 +1459,8 @@ export const EvidenceContext = z.object({
   changed: z.array(z.string()).max(200).optional(),
   /** How many checks Verify ran (an API or CLI change is shown by their output). */
   checks: z.number().int().min(0).optional(),
+  /** The repository names the Swagger page of its app (`verify.e2e.api.docs`) and the browser run ran: a scenario of the API was driven on that page (RFC 0020). */
+  apiDocs: z.literal(true).optional(),
 });
 export type EvidenceContext = z.infer<typeof EvidenceContext>;
 
