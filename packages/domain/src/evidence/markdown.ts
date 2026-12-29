@@ -77,15 +77,17 @@ export function renderEvidenceSection(pack: EvidencePack, options: SectionOption
     // (the scenario table, the fixes after review, the files outside the plan) is folded away: the PRs were walls of "not run" rows.
     const counted = { pass: 0, fail: 0, not_run: 0 } as Record<string, number>;
     for (const sc of pack.scenarios) counted[sc.result] = (counted[sc.result] ?? 0) + 1;
+    // A pass after a repair of the spec (RFC 0020) is said here, in the line a person reads first: the table is folded, and a long section cuts its rows.
+    const repaired = pack.scenarios.filter((sc) => sc.result === "pass" && sc.healed).length;
     const proven = pack.scenarios.length
-      ? `${pack.scenarios.length} scenario${pack.scenarios.length === 1 ? "" : "s"}: ${[counted.pass ? `${counted.pass} proven by a test` : "", counted.fail ? `${counted.fail} failing` : "", counted.not_run ? `${counted.not_run} judged by Verify` : ""].filter(Boolean).join(", ")}`
+      ? `${pack.scenarios.length} scenario${pack.scenarios.length === 1 ? "" : "s"}: ${[counted.pass ? `${counted.pass} proven by a test${repaired ? ` (${repaired} after a spec repair)` : ""}` : "", counted.fail ? `${counted.fail} failing` : "", counted.not_run ? `${counted.not_run} judged by Verify` : ""].filter(Boolean).join(", ")}`
       : "no scenarios";
     const open = (pack.findingsDetail ?? []).filter((f) => !f.resolution);
     const folded = [
       ...(pack.results ? [resultsLine(pack.results)] : []),
       ...((pack.diffSummary ? changeLine(pack.diffSummary) : null) ? ["", changeLine(pack.diffSummary!)!] : []),
       ...(shown.length
-        ? ["", "| Scenario | Proof | Result |", "|---|---|---|", ...shown.map((sc) => `| ${safe(sc.text, true)} | ${sc.test ? safe(sc.test, true) : "none"} | ${sc.result === "not_run" ? "judged by Verify" : sc.result}${sc.healed ? " (spec repaired)" : ""} |`), ...(hidden > 0 ? [`| … ${hidden} more | | |`] : [])]
+        ? ["", "| Scenario | Proof | Result |", "|---|---|---|", ...shown.map((sc) => `| ${safe(sc.text, true)} | ${sc.test ? safe(sc.test, true) : "none"} | ${sc.result === "not_run" ? "judged by Verify" : sc.result}${sc.result === "pass" && sc.healed ? " (spec repaired)" : ""} |`), ...(hidden > 0 ? [`| … ${hidden} more | | |`] : [])]
         : []),
       ...(pack.findings.length || pack.findingsDetail?.length ? ["", "**Findings**", ...findingLines(pack)] : []),
       ...(pack.fixes?.length ? ["", "**Changes after review**", ...pack.fixes.map((f) => `- \`${f.sha.slice(0, 7)}\` ${safe(f.summary)}`)] : []),

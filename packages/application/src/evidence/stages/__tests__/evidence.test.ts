@@ -328,6 +328,21 @@ describe("evidenceStage", () => {
     expect(pack.note).toMatch(/no manifest row/);
   });
 
+  it("saves the spec healer's mark in the pack, from the Verify Report's row and from the browser run's own row (RFC 0020)", async () => {
+    browserRun();
+    const mark = (source: "report" | "manifest") => {
+      const rows = scenarios.map((sc, i) => ({ scenario: `S${i + 1}`, title: sc.title, criterion: null, result: "pass", seen: "ok", artifacts: [], ...(i === 0 ? { healed: true } : {}) }));
+      const report = { prNumber: 3, headSha: "abc1234def", findings: [], tests: { passed: 2, total: 2 }, coverageDelta: null, e2e: { verdict: "pass", scenarios: [], artifacts: [], rows }, envReproduction: null, overrides: [], version: 2 };
+      return source === "report" ? { latestFinish: async (_id: string, name: string) => (name === "ci_watch" ? { runId: "ci", detail: { report } } : (finishes[name] ?? null)) } : { latestE2e: async () => ({ runId: "e2e-run", detail: { manifest: rows } }) };
+    };
+    for (const source of ["report", "manifest"] as const) {
+      const { run, saved } = stage(mark(source));
+      await run(taskContext());
+      const pack = (saved[0]![1] as { evidence: { scenarios: { healed?: boolean }[] } }).evidence;
+      expect(pack.scenarios.map((x) => x.healed ?? false), source).toEqual([true, false]);
+    }
+  });
+
   it("hands the decision the record, the risk from the approval, the surface, the browser run and the changed files", async () => {
     browserRun();
     const { run, asked } = stage({ videoImage: async () => true });
