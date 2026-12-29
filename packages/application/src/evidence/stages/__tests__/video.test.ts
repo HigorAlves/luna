@@ -77,7 +77,10 @@ function harness(opts: { scripts?: unknown[]; critics?: unknown[]; reports?: ("p
       if (opts.recorder === "inside-link") symlinkSync(join(stateDir, "runs", sub.runId, "files", "video", "timing.json"), join(stateDir, "runs", sub.runId, "files", "video", "recording.webm"));
       return { outcome: "pass", usage, detail: { answer: { timing: { marks }, recordingPath: "/out/files/video/recording.webm", scenesRecorded: ["add", "total"] } } };
     }
-    if (pack === "video_qa") return { outcome: "pass", usage, detail: { answer: critics.length > 1 ? critics.shift() : critics[0] } };
+    if (pack === "video_qa") {
+      const critic = critics.length > 1 ? critics.shift() : critics[0];
+      return critic === "limit" ? { outcome: "fail", rateLimited: true, usage, detail: {} } : { outcome: "pass", usage, detail: { answer: critic } };
+    }
     throw new Error(`unexpected pack ${pack}`);
   };
   const sandbox = async (run: SandboxRun): Promise<SandboxResult> => {
@@ -351,9 +354,33 @@ describe("videoPipeline", () => {
       expect(existsSync(`${out.jobDir}-kept`)).toBe(false);
     });
 
-    it("keeps that round too when the fixer gives up, or a later tool fails", async () => {
+    it("keeps the round that the critic liked better, when both could be published", async () => {
+      const lower = { ...rejectAnswer, scores: { ...rejectAnswer.scores, sync: 2 } };
+      const h = harness({ critics: [rejectAnswer, lower] });
+      expect(await h.pipeline(h.context(), h.input())).toMatchObject({ ok: true, video: { rounds: 1, scores: rejectAnswer.scores } });
+      const better = harness({ critics: [lower, rejectAnswer] });
+      expect(await better.pipeline(better.context("run-better"), better.input())).toMatchObject({ ok: true, video: { rounds: 2, scores: rejectAnswer.scores } });
+      const three = harness({ config: { regenerate: 2 }, critics: [rejectAnswer, lower, serious] });
+      expect(await three.pipeline(three.context("run-three"), three.input())).toMatchObject({ ok: true, video: { rounds: 1, scores: rejectAnswer.scores } });
+    });
+
+    it("keeps that round too when the fixer gives up, or the next critic hits a usage limit", async () => {
       const gaveUp = harness({ critics: [rejectAnswer], scripts: [timeline(), { nonsense: true }, { nonsense: true }] });
       expect(await gaveUp.pipeline(gaveUp.context("run-gave-up"), gaveUp.input())).toMatchObject({ ok: true, video: { verdict: "one_more_pass", rounds: 1 } });
+      const limited = harness({ critics: [rejectAnswer, "limit"] });
+      expect(await limited.pipeline(limited.context("run-limited"), limited.input())).toMatchObject({ ok: true, video: { verdict: "one_more_pass", rounds: 1 } });
+      // With no round to keep, a limit is still a reason to try the stage again.
+      const first = harness({ critics: ["limit"] });
+      expect(await first.pipeline(first.context("run-first"), first.input())).toMatchObject({ ok: false, rateLimited: true });
+      for (const run of ["run-gave-up", "run-limited", "run-first"]) for (const left of ["-kept", "-worse"]) expect(existsSync(join(stateDir, "runs", `${run}-video${left}`)), run + left).toBe(false);
+    });
+
+    it("publishes nothing for a person who stopped the stage", async () => {
+      const h = harness({ critics: [rejectAnswer], scripts: [timeline(), { nonsense: true }, { nonsense: true }] });
+      const stopped = new AbortController();
+      const context = { ...h.context(), signal: stopped.signal, note: async (text: string) => void (text.includes("video_fix") && stopped.abort()) } as unknown as StageContext;
+      expect(await h.pipeline(context, h.input())).toMatchObject({ ok: false });
+      expect(existsSync(join(stateDir, "runs", "run-1-video-kept"))).toBe(false);
     });
 
     it("is never published with a serious defect, a failed measurement, or a secret on screen", async () => {

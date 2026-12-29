@@ -488,15 +488,17 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
         howToVerify,
         now: now(),
       });
-      const filmed = browserCases(approvedCases(context.approvals));
-      const unseen = new Set(filmed.slice(FILM_DEMOS).map((c) => c.title));
+      const cases = approvedCases(context.approvals);
+      const filmed = browserCases(cases);
+      // By place and not by title: two scenarios of a plan can have the same one.
+      const unseen = new Set(filmed.slice(FILM_DEMOS).map((c) => cases.indexOf(c)));
       const out = await deps.video(context, {
         // The film shows what a browser can show: the browser run's scenarios. The rest are proven by their tests (the site card's 25 scenarios,
         // 22 of them checked by tests or by reading, asked for 25 demo scenes and fell back to captures).
-        // A big ticket shows its first ones: with more, each has too little time to be seen, or the film does not fit its limit and there is none.
+        // A big ticket shows its first ones. With more, each has too little time to be seen, or there is no film because it does not fit its limit.
         scenarios: filmed.slice(0, FILM_DEMOS),
         // The last card names every scenario of the ticket, those of the tests and of the review too, from the results on record.
-        checklist: scenarioInputs.map((x) => ({ text: x.text, state: x.result === "pass" ? ("pass" as const) : x.result === "fail" ? ("fail" as const) : ("open" as const), ...(x.provenBy === "verify" ? { note: "judged by Verify" } : unseen.has(x.text) ? { note: "not filmed" } : x.result === "partial" || x.result === "skipped" ? { note: x.result } : {}) })),
+        checklist: scenarioInputs.map((x, i) => ({ text: x.text, state: x.result === "pass" ? ("pass" as const) : x.result === "fail" ? ("fail" as const) : ("open" as const), ...(x.provenBy === "verify" ? { note: "judged by Verify" } : unseen.has(i) ? { note: "not filmed" } : x.result === "partial" || x.result === "skipped" ? { note: x.result } : {}) })),
         record: task.record ?? null,
         pack: { summary: facts_.summary, howToVerify: facts_.howToVerify, risk: facts_.risk, commitSha },
         e2eDir: facts.qaDir,

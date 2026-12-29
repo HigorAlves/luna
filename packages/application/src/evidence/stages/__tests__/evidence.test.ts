@@ -557,6 +557,12 @@ describe("evidenceStage", () => {
     expect(input.checklist).toHaveLength(11);
     expect(input.checklist.filter((x) => x.note === "not filmed").map((x) => x.text)).toEqual(["browser 9", "browser 10", "browser 11"]);
     expect(input.checklist.every((x) => x.state === "pass")).toBe(true);
+    // Two scenarios with one title: only the one past the limit is not filmed.
+    const twins = many.map((c, i) => (i === 9 ? { ...c, title: "browser 1" } : c));
+    video.mockClear();
+    await run({ ...base, approvals: [{ ...base.approvals[0]!, requested: { ...(base.approvals[0] as unknown as { requested: object }).requested, cases: twins } }] } as unknown as StageContext);
+    const again = (video.mock.calls[0] as unknown as [unknown, { checklist: Array<{ note?: string }> }])[1];
+    expect(again.checklist.map((x) => x.note === "not filmed")).toEqual(twins.map((_, i) => i >= 8));
   });
 
   it("gives the film every scenario of the ticket with its recorded result, those that no browser ran included", async () => {
