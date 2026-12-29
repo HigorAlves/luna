@@ -26,13 +26,15 @@ const commit = (files: Record<string, string>): string => {
   git("commit", "-qm", "change");
   return git("rev-parse", "HEAD");
 };
+/** What the machine blanks in each container (`BLANKED_ENV` in adapters/docker): Semgrep stops on an empty SSL_CERT_FILE. */
+const BLANK = ["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"];
 let n = 0;
 function scan(input: { head: string; base?: string }, data = db): { code: number | null; tools: Partial<Record<Tool, ToolState>>; findings: ScanFinding[]; text: string } {
   const [i, o] = [join(dir, `in-${++n}`), join(dir, `out-${n}`)];
   mkdirSync(i);
   mkdirSync(o);
   writeFileSync(join(i, "stage.json"), JSON.stringify({ ...input, salt: "smoke" }));
-  const ran = spawnSync("docker", ["run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=512m", "--cap-drop", "ALL", "--user", `${process.getuid!()}:${process.getgid!()}`, "-e", "HOME=/tmp", "-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*", "-v", `${join(repo, ".git")}:/git:ro`, "-v", `${data}:/db:ro`, "-v", `${i}:/in:ro`, "-v", `${o}:/out`, image], { encoding: "utf8" });
+  const ran = spawnSync("docker", ["run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=512m", "--cap-drop", "ALL", "--user", `${process.getuid!()}:${process.getgid!()}`, "-e", "HOME=/tmp", ...BLANK.flatMap((name) => ["-e", `${name}=`]), "-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*", "-v", `${join(repo, ".git")}:/git:ro`, "-v", `${data}:/db:ro`, "-v", `${i}:/in:ro`, "-v", `${o}:/out`, image], { encoding: "utf8" });
   if (ran.status !== 0) return { code: ran.status, tools: {}, findings: [], text: ran.stderr };
   assert.deepEqual(readdirSync(o), ["report.json"], "nothing but the report is left behind");
   const text = readFileSync(join(o, "report.json"), "utf8");
