@@ -72,6 +72,7 @@ The specs of a run stay in the run's folder on the machine's disk, under `<state
 - An error is a page's text. The prompt renders it as data, like every declared-foreign variable.
 - The next browser run of a card starts from the specs of its last one. The machine reads them from the files that it ingested of that run (`<state>/runs/<run>/files/qa/pw/`), copies them into the new run's folder and lists them in the prompt.
 - A spec is carried over only while the plan still has its scenario under its number, with the same title. A plan that was approved again can give a number to another scenario.
+- A spec that the guard refused is not carried over, and no spec of a heal that ended with no verdict is.
 - A re-run after an environment flake keeps the specs of the attempt that failed.
 - The film replay gets the specs of the browser run read-only (see "The film").
 - The worktree is not changed. Nothing after Verify may change it.
@@ -130,7 +131,7 @@ The rule for a repository with a web package does not change: the change must to
 
 ### The evidence format
 
-`evidence_format` stays a typed decision. Its state gets one fact, `apiDocs`: true when the repository has the key and the browser run ran. The `video` criterion names two cases: a UI or flow change, and an API change that the browser run drove on the Swagger page.
+`evidence_format` stays a typed decision. Its state gets one fact, `apiDocs`: true when the browser run was only for the Swagger page. The browser run records it. The `video` criterion names two cases: a UI or flow change, and an API change that the browser run drove on the Swagger page.
 
 A changed question needs new baselines. `pnpm eval --pack evidence_format --engine <engine> --save-baseline` runs on each engine of `decision-defaults.json`, then `pnpm eval scorecard`. The defaults file changes only from that scorecard.
 
@@ -186,7 +187,7 @@ One PR for this RFC, then one or more for each part. Each PR passes the checks a
 - **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. A new name that holds a fixed value can become the subject of an assertion. The skill forbids a helper, and the spec has one `test()` in one file, but the rule itself does not run the code.
 - **A healed spec can find the wrong element.** The assertions are the same, so the scenario still proves its `then`. The mark on the row tells a person to look.
 - **A Swagger page that loads its script from a CDN.** The page of this repository's own machine does. In the sandbox that host must be in `sandbox.egress.allow`, or the page stays empty.
-- **A token on the film.** A Swagger page prints a token in the field of the Authorize dialog. After "Execute" it prints the token again in its "Curl" and "Request URL" blocks. The style rule of the skill hides the three. One run on this repository's own page confirmed it with a test token (2026-12-29). The frames still go through the pattern check and `frame_privacy`. The trace of a run records what a spec fills, as it did before this RFC.
+- **A token on the film.** A Swagger page prints a token in the field of the Authorize dialog. After "Execute" it prints the token again in its "Curl" and "Request URL" blocks. The style rule of the skill hides the three. On the film, the machine also looks for each secret value that it gave the app. One run on this repository's own page confirmed it with a test token (2026-12-29). The frames still go through the pattern check and `frame_privacy`. The trace of a run records what a spec fills, as it did before this RFC.
 - **The upload address is not a documented API.** GitHub's own `gh-pr-artifact` extension uses it the same way. A change on GitHub's side makes the upload fall back to the release target, as it does today.
 - **A second app session costs time.** Evidence starts the app, the services and the seed again for the film. `MACHINE_MAX_PER_STAGE` can hold Evidence to one card at a time where the video image is built.
 - **A changed decision question.** The baseline of `evidence_format` is not valid for the new question until `pnpm eval` measures it again.
@@ -199,14 +200,15 @@ One PR for this RFC, then one or more for each part. Each PR passes the checks a
 | 1 | #328 | Built. One real upload on #328 confirmed it. |
 | 2 | #329 (the guard), #330 (the config, the reporter, the skill), #331 (the healer, `verify.e2e.heal_rounds`), #334 (the mark in Evidence), #337 (the kept specs of the next browser run) | Built |
 | 3 | #332 (the Swagger run), #336 (the `apiDocs` fact and the new baselines) | Built |
-| 4 | #338 | Built |
+| 4 | #338, and #339 for three defects that stopped each film | Built |
 | 5 | #333 | Built |
 
 What differs from the first text of this RFC, and what is open:
 
-- **The defaults of `evidence_format`.** The new baselines are saved, and `decision-defaults.json` is not changed. The rule now proposes `codex:luna` on a tie in cost. A person decides.
+- **The default of `evidence_format`** is now `codex:luna`, with `claude:haiku` as its fallback. The owner decided it on the new baselines.
 - **A preview gets no film.** A repository with `verify.e2e.deploy` has a browser run on its preview, which is no QA target of `luna.yaml`. Only a start command, or a QA target, gives a film.
 - **The recorder copies from a kept spec; it does not run it.** The demo spec stays a plain Node script with the narration fixture.
 - **Luna.** The QA tab is the one editor of the two keys: the Advanced tab does not show them and refuses them in its text.
 - **The `e2e` eval passed 4 of 4 with the new driver** (2026-12-29). Its first run passed too, but by the fallback driver: the path guard of the stage had refused the run of the specs. A pass of this eval does not say which driver ran, so read the packet.
-- **No model ran the healer, the kept specs or the film on a real card.**
+- **A real run on a sample repository** (2026-12-29) used the machine's own stages, real models and real containers. The healer repaired a wrong locator, and the guard accepted it. The second browser run of the card used the specs of the first and wrote none.
+- **No film passed its critic yet.** The film is made whole and measures clean, but the critic asked for one more pass each time, so Evidence published captures. No real card has run any of this.
