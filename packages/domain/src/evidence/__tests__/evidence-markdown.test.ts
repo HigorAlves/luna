@@ -25,6 +25,28 @@ const pack = (over: Partial<EvidencePack> = {}): EvidencePack => ({
   ...over,
 });
 
+describe("a scenario whose spec the healer repaired (RFC 0020)", () => {
+  it("says so beside its result, so a person looks at how the spec finds its elements", () => {
+    const text = renderEvidenceSection(pack({ scenarios: [{ text: "Total shows", test: "trace-1.zip", result: "pass", healed: true }, { text: "Empty cart", test: null, result: "pass" }] }));
+    expect(text).toContain("| Total shows | trace-1.zip | pass (spec repaired) |");
+    expect(text).toContain("| Empty cart | none | pass |");
+  });
+
+  it("counts the repaired passes in the first line, which a person reads without opening the table and which a long section keeps", () => {
+    const scenarios = [{ text: "Total shows", test: "trace-1.zip", result: "pass" as const, healed: true }, { text: "Empty cart", test: null, result: "pass" as const }, { text: "Coupon", test: null, result: "pass" as const, healed: true }];
+    expect(renderEvidenceSection(pack({ scenarios }))).toContain("3 scenarios: 3 proven by a test (2 after a spec repair) ·");
+    expect(renderEvidenceSection(pack({ scenarios: [scenarios[0]!] }), { maxChars: 400 })).toContain("1 proven by a test (1 after a spec repair)");
+    expect(renderEvidenceSection(pack({ scenarios: [scenarios[1]!] }))).toContain("1 scenario: 1 proven by a test ·");
+  });
+
+  it("marks only a pass: a repaired spec that still fails is a failure, and Verify's own verdict is not the spec's", () => {
+    const text = renderEvidenceSection(pack({ scenarios: [{ text: "Total shows", test: null, result: "fail", healed: true }, { text: "Empty cart", test: null, result: "not_run", healed: true }] }));
+    expect(text).toContain("| Total shows | none | fail |");
+    expect(text).toContain("| Empty cart | none | judged by Verify |");
+    expect(text).not.toContain("spec repair");
+  });
+});
+
 describe("renderEvidenceSection", () => {
   it("sits between the markers and has every section", () => {
     const text = renderEvidenceSection(pack());
