@@ -52,7 +52,7 @@ The `playwright-qa` skill changes from one Node script to Playwright Test.
 
 - The agent writes `/out/files/qa/pw/<n>-<slug>.spec.ts`, one file and one `test()` for each approved scenario. The test title is the scenario title, copied without a change.
 - The QA image owns the config, `/usr/local/lib/qa-playwright.config.mjs`: video, trace and screenshot on, the proxy from `HTTPS_PROXY`, the browser `/usr/local/bin/chromium-qa`, one worker, no retry and no `.only`.
-- The agent runs `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. The command list of the `e2e` pack already allows it.
+- The agent runs `qa-playwright`, a command of the image that runs the specs with that config. The command lists of `e2e` and `e2e_heal` have it. A stage may name no path outside its roots, so the agent cannot name the config itself.
 - A spec has no helper function. No assertion is in a `try`. No test has `test.skip`, `test.fixme`, `test.fail` or `.only`. The skill states these rules, and the guard of the healer relies on them.
 - The config runs only a file with the name `<n>-<slug>.spec.ts`. The specs run in the order of their file names, so a spec never needs what another spec did.
 - The QA image owns a reporter, `/usr/local/lib/qa-reporter.mjs`. It copies each scenario's trace and screenshot under the names of the packet, joins the videos into `qa-recording.webm`, and writes `pw/results.json`: each scenario's status, its error and the second where it starts in the recording.
@@ -70,7 +70,10 @@ The specs of a run stay in the run's folder on the machine's disk, under `<state
 - For a heal, it clears the run's folder and writes the specs back. The healer starts from the specs alone, and edits them as files.
 - The prompt carries only the name of each spec, its scenario and the error of the last run (`context.qaSpecs`). The text of a spec does not ride in the prompt.
 - An error is a page's text. The prompt renders it as data, like every declared-foreign variable.
-- The next attempt of a card, and the film replay, get the specs of the card's last browser run in the same way. This needs the id of that run from the pipeline.
+- The next browser run of a card starts from the specs of its last one. The machine reads them from the files that it ingested of that run (`<state>/runs/<run>/files/qa/pw/`), copies them into the new run's folder and lists them in the prompt.
+- A spec is carried over only while the plan still has its scenario under its number, with the same title. A plan that was approved again can give a number to another scenario.
+- A re-run after an environment flake keeps the specs of the attempt that failed.
+- The film replay gets the specs of the browser run read-only (see "The film").
 - The worktree is not changed. Nothing after Verify may change it.
 
 ### The healer
@@ -127,9 +130,11 @@ The rule for a repository with a web package does not change: the change must to
 
 ### The evidence format
 
-`evidence_format` stays a typed decision. Its state gets one fact, `apiDocs`: true when the repository has the key. The `video` criterion names two cases: a UI or flow change, and an API change that the browser run showed on the Swagger page.
+`evidence_format` stays a typed decision. Its state gets one fact, `apiDocs`: true when the repository has the key and the browser run ran. The `video` criterion names two cases: a UI or flow change, and an API change that the browser run drove on the Swagger page.
 
 A changed question needs new baselines. `pnpm eval --pack evidence_format --engine <engine> --save-baseline` runs on each engine of `decision-defaults.json`, then `pnpm eval scorecard`. The defaults file changes only from that scorecard.
+
+The eval runs in the stage image, and that image holds the factory code. Build an image from the branch first and pass it with `--image`, or the run measures the old question.
 
 ### The film
 
@@ -137,7 +142,8 @@ An API change that gets `video` goes through the same pipeline as a UI change: `
 
 - When the repository has `verify.e2e.start`, Evidence opens a new app session for the replay with `openApp`: the install, the services, the seed and the app in its own container. The network of the `recording` sub-run joins the network of the app. Evidence closes the session after the replay.
 - The film no longer needs a QA target when a start command exists. A target with `reentrant: false` still gets no film.
-- The `recording` pack gets the kept spec as the source of its steps. It adds the narration fixture to it. It does not write a second spec from `steps.jsonl`.
+- The `recording` pack gets the kept specs read-only at `/evidence/qa-specs`, and their names in its prompt. It takes the actions and the locators of a scene from the spec of its scenario, and adds the narration fixture. The steps of `steps.jsonl` are the fallback for a scenario with no spec.
+- The app is started again for each recording, and closed after it. An app that does not start makes the film fall back to captures, with the reason on the pack.
 
 ### Posting
 
@@ -190,15 +196,17 @@ One PR for this RFC, then one or more for each part. Each PR passes the checks a
 | Part | PR | State |
 |---|---|---|
 | 0 | #327 | This RFC |
-| 1 | #328 | Built |
-| 2 | #329 (the guard), #330 (the config, the reporter, the skill), #331 (the healer, `verify.e2e.heal_rounds`), #334 (the mark in Evidence) | Built, but for the kept specs of the next attempt |
-| 3 | #332 | Built, but for the `apiDocs` fact of `evidence_format` |
-| 4 | none | Not built |
+| 1 | #328 | Built. One real upload on #328 confirmed it. |
+| 2 | #329 (the guard), #330 (the config, the reporter, the skill), #331 (the healer, `verify.e2e.heal_rounds`), #334 (the mark in Evidence), #337 (the kept specs of the next browser run) | Built |
+| 3 | #332 (the Swagger run), #336 (the `apiDocs` fact and the new baselines) | Built |
+| 4 | #338 | Built |
 | 5 | #333 | Built |
 
-What differs from the text above:
+What differs from the first text of this RFC, and what is open:
 
-- **Kept specs.** The healer gets the specs of the failed run. The next attempt of a card and the film replay do not get them yet: no code reads the id of the card's last browser run.
-- **The evidence format.** `evidence_format` has no `apiDocs` fact yet. A passing run on the Swagger page reaches the decision as a browser run with a video, so the decision can still choose `video`.
-- **The film.** Evidence opens no app session of its own. A repository that needs `verify.e2e.start` with services gets the film only through a QA target.
+- **The defaults of `evidence_format`.** The new baselines are saved, and `decision-defaults.json` is not changed. The rule now proposes `codex:luna` on a tie in cost. A person decides.
+- **A preview gets no film.** A repository with `verify.e2e.deploy` has a browser run on its preview, which is no QA target of `luna.yaml`. Only a start command, or a QA target, gives a film.
+- **The recorder copies from a kept spec; it does not run it.** The demo spec stays a plain Node script with the narration fixture.
 - **Luna.** The QA tab is the one editor of the two keys: the Advanced tab does not show them and refuses them in its text.
+- **The `e2e` eval passed 4 of 4 with the new driver** (2026-12-29). Its first run passed too, but by the fallback driver: the path guard of the stage had refused the run of the specs. A pass of this eval does not say which driver ran, so read the packet.
+- **No model ran the healer, the kept specs or the film on a real card.**
