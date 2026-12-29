@@ -486,6 +486,34 @@ describe("evidenceStage", () => {
     });
   });
 
+  describe("the film of a repository whose app the machine starts (RFC 0020)", () => {
+    const starts = { decisions: {}, qaTargets: [], factory: { verify: { e2e: { start: { command: "npm start", port: 4000 }, deploy: { command: null, url_pattern: null } } } } } as never;
+    const film = { ok: false as const, reason: "no film", degrade: "captures" as const, usage: { turns: 0, costUsd: 0 } };
+    const ranOnTheApp = () => browserRun({ target: { name: "app", baseUrl: "http://luna-app:4000" } });
+
+    it("makes the film with no QA target: the pipeline gets a way to start the app from the card's head", async () => {
+      ranOnTheApp();
+      const video = vi.fn(async () => film);
+      const openApp = vi.fn(async () => ({ ok: false as const, detail: {} }));
+      const { run } = stage({ videoImage: async () => true, video, policies: { for: async () => starts }, openApp, decideFormat: async () => ({ format: { choice: "video", confidence: 0.9 } }) });
+      await run(taskContext());
+      expect(video).toHaveBeenCalledTimes(1);
+      const input = (video.mock.calls[0] as unknown as [unknown, { target: unknown; app?: (signal?: AbortSignal) => Promise<unknown> }])[1];
+      expect(input.target).toBeNull();
+      await input.app!();
+      expect(openApp).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", repoPath: "/repo", commit: "abc1234def" }));
+    });
+
+    it("makes no film there when the machine cannot start an app, as before", async () => {
+      ranOnTheApp();
+      const video = vi.fn(async () => film);
+      const { run, saved } = stage({ videoImage: async () => true, video, policies: { for: async () => starts }, decideFormat: async () => ({ format: { choice: "video", confidence: 0.9 } }) });
+      await run(taskContext());
+      expect(video).not.toHaveBeenCalled();
+      expect((saved[0]![1] as { evidence: { note?: string } }).evidence.note).toMatch(/QA target is unknown/);
+    });
+  });
+
   describe("publishing and marking ready inside Evidence", () => {
     const HEAD = "abc1234def";
     const gh = (over: Record<string, unknown> = {}) => fakeGitHub({ findPr: async () => ({ url: "https://github.com/a/b/pull/3", number: 3, isDraft: true }), prHeadSha: async () => HEAD, markPrReady: async () => {}, ...over } as never);

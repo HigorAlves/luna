@@ -235,6 +235,59 @@ describe("videoPipeline", () => {
     if (out.ok) expect(out.video.rounds).toBe(2);
   });
 
+  describe("a film on an app that the machine starts (RFC 0020)", () => {
+    const opened = (events: string[]) => ({ ok: true as const, target: { name: "app" as const, baseUrl: "http://luna-app:4000" }, network: "net-app", aliases: ["luna-app", "postgres"], redactValues: { DATABASE_URL: "postgres://secret" }, close: async () => void events.push("close") });
+
+    it("starts the app for the recording only, puts the recorder on its network, tells it the target and closes the app after", async () => {
+      const events: string[] = [];
+      const app = vi.fn(async () => (events.push("open"), opened(events)));
+      const h = harness();
+      const out = await h.pipeline(h.context(), h.input({ target: null, app }));
+      expect(out.ok).toBe(true);
+      expect(events).toEqual(["open", "close"]);
+      const recording = h.calls.find((c) => c.pack === "recording")!;
+      expect(recording.extra).toMatchObject({ alsoJoin: ["net-app"], noProxy: ["luna-app", "postgres"], redactValues: { DATABASE_URL: "postgres://secret" }, video: { target: { name: "app", baseUrl: "http://luna-app:4000", credential: null } } });
+      for (const other of h.calls.filter((c) => c.pack !== "recording")) expect(other.extra.alsoJoin, other.pack).toBeUndefined();
+    });
+
+    it("degrades to captures with the reason when the app does not start, and runs no recorder", async () => {
+      const h = harness();
+      const out = await h.pipeline(h.context(), h.input({ target: null, app: async () => ({ ok: false as const, detail: { reason: "the start command exited 1" } }) }));
+      expect(out).toMatchObject({ ok: false, degrade: "captures", reason: expect.stringMatching(/app did not start for the film.*the start command exited 1/) });
+      expect(h.calls.some((c) => c.pack === "recording")).toBe(false);
+    });
+
+    it("closes the app when the recorder fails, and starts it again for a second recording", async () => {
+      const events: string[] = [];
+      const failed = harness({ recorder: "escalated" });
+      await failed.pipeline(failed.context(), failed.input({ target: null, app: async () => (events.push("open"), opened(events)) }));
+      expect(events).toEqual(["open", "close"]);
+      events.length = 0;
+      const twice = harness({ reports: ["fail", "pass"], scripts: [timeline(), timeline({ demoText: "Apply the same coupon twice; the total changes once." })] });
+      await twice.pipeline(twice.context(), twice.input({ target: null, app: async () => (events.push("open"), opened(events)) }));
+      expect(events).toEqual(["open", "close", "open", "close"]);
+    });
+  });
+
+  it("gives the recorder the specs that the browser run kept: its folder read-only and their names, and nothing when the run left none (RFC 0020)", async () => {
+    const none = harness();
+    await none.pipeline(none.context(), none.input());
+    const bare = none.calls.find((c) => c.pack === "recording")!;
+    expect(bare.extra.video).not.toHaveProperty("specs");
+    expect(bare.extra.mounts).toHaveLength(1);
+    const h = harness();
+    const pw = join(h.input().e2eDir!, "pw");
+    mkdirSync(pw, { recursive: true });
+    writeFileSync(join(pw, "1-add-an-item.spec.ts"), "test('Add an item', async () => {});");
+    writeFileSync(join(pw, "results.json"), "{}");
+    symlinkSync("/etc/hosts", join(pw, "2-linked.spec.ts"));
+    await h.pipeline(h.context(), h.input());
+    const recording = h.calls.find((c) => c.pack === "recording")!;
+    expect(recording.extra.video).toMatchObject({ specs: ["1-add-an-item.spec.ts"] });
+    expect(recording.extra.mounts).toContainEqual({ host: pw, container: "/qa-specs", readOnly: true });
+    expect(h.calls.find((c) => c.pack === "video_script")!.extra.video).not.toHaveProperty("specs");
+  });
+
   it("re-records when the fix changed a demo scene", async () => {
     const h = harness({ reports: ["fail", "pass"], scripts: [timeline(), timeline({ demoText: "Apply the same coupon twice; the total changes once." })] });
     await h.pipeline(h.context(), h.input());

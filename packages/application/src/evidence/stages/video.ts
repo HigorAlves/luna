@@ -5,10 +5,10 @@
 // model work is sub-runs of packs with derived run ids, as the plan stage does. Nothing a container or
 // a model wrote is trusted as a path: every file read back is a regular file under the sub-run's own
 // folder or the job dir (realpath, size cap), and the verdict is recomputed from the report's checks.
-import { cp, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { cp, mkdir, opendir, realpath, stat, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 
-import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
+import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, QA_SPECS_MAX, QaSpec, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
 import { z } from "zod";
 
 import { safe as safeLine } from "@hardness/domain/shared";
@@ -24,7 +24,10 @@ import { type VideoTool, readFrames, runVideoTool } from "../video-jobs.ts";
 import { screenFindings } from "@hardness/domain/evidence";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { AgentExtra } from "@application/build/stages/pack-runner.ts";
+import type { OpenAppResult } from "@application/e2e/app-session.ts";
 
+/** The most entries read of the folder of the kept specs. */
+const SPEC_NAMES_MAX = 1000;
 type VideoPack = "video_script" | "recording" | "video_qa" | "video_fix";
 type Media = EvidencePack["media"][number];
 type PackVideo = NonNullable<EvidencePack["video"]>;
@@ -56,6 +59,8 @@ export interface VideoInput {
   /** The browser run's packet dir (`files/qa`): steps.jsonl and the manifest's chapters. */
   e2eDir: string | undefined;
   target: QaTarget | null;
+  /** Starts the repository's app from the card's head for a recording (RFC 0020: `verify.e2e.start`), with its services and its seed. With it the film needs no QA target: the recorder joins the app's network, and the app is closed after each recording. */
+  app?: (signal?: AbortSignal) => Promise<OpenAppResult>;
   /** A person's send-back note as cards; with `previousJobDir` the pipeline starts at video_fix. */
   fixCards: VideoFixCard[];
   /** The earlier film's job dir: its script, narration and recording are reused. */
@@ -197,6 +202,29 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       budgetS,
       ...over,
     });
+    /** The specs that the browser run kept (RFC 0020), from the files that the machine ingested of it: the names of the regular files that are the image's, and their folder. */
+    const keptSpecs = async (): Promise<{ dir: string; names: string[] } | null> => {
+      if (!input.e2eDir) return null;
+      const dir = join(input.e2eDir, "pw");
+      const names: string[] = [];
+      try {
+        if (!(await realpath(dir)).startsWith(`${await realpath(input.e2eDir)}${sep}`)) return null;
+        const handle = await opendir(dir);
+        try {
+          let seen = 0;
+          for await (const entry of handle) {
+            if (entry.isFile() && QaSpec.shape.name.safeParse(entry.name).success) names.push(entry.name);
+            if (++seen >= SPEC_NAMES_MAX) break;
+          }
+        } finally {
+          await handle.close().catch(() => {});
+        }
+      } catch {
+        return null;
+      }
+      names.sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
+      return names.length > 0 ? { dir, names: names.slice(0, QA_SPECS_MAX) } : null;
+    };
     const titles = input.scenarios.map((s) => s.title);
 
     await mkdir(jobDir, { recursive: true });
@@ -269,8 +297,21 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       };
       const recordingLane = async () => {
         note("recording");
+        // The machine's own app for this recording: a fresh one each time, as each browser run gets, and closed whatever the recorder does.
+        const opened = input.app ? await input.app(lanes.signal) : null;
+        if (opened && !opened.ok) return { error: `the app did not start for the film: ${safeLine(String(opened.detail.reason ?? opened.detail.escalation ?? "no reason given")).slice(0, 300)}` };
+        try {
+          return await record(opened);
+        } finally {
+          await opened?.close().catch(() => {});
+        }
+      };
+      const record = async (opened: Extract<OpenAppResult, { ok: true }> | null) => {
+        const specs = await keptSpecs();
+        const on = opened ? { alsoJoin: [opened.network], noProxy: opened.aliases, redactValues: opened.redactValues } : {};
+        const told = base({ narration: null, timeline, ...(opened ? { target: { ...opened.target, credential: null } } : {}), ...(specs ? { specs: specs.names } : {}) });
         // No narration for the recorder: it paces by the timeline, which is all it is given.
-        const { result, dir } = await run("recording", `record${tag}`, { video: base({ narration: null, timeline }), mounts: [{ host: recIn, container: "/video-job", readOnly: true }] }, undefined, lanes.signal);
+        const { result, dir } = await run("recording", `record${tag}`, { ...on, video: told, mounts: [{ host: recIn, container: "/video-job", readOnly: true }, ...(specs ? [{ host: specs.dir, container: "/qa-specs", readOnly: true }] : [])] }, undefined, lanes.signal);
         if (result.rateLimited) return { error: "recording hit a usage limit", rateLimited: true };
         const answer = result.detail?.answer as { kind?: string } | undefined;
         if (result.outcome !== "pass" || answer?.kind === "escalated") return { error: `the recording ${result.outcome === "pass" ? "escalated" : result.outcome}: ${why(result)}` };
