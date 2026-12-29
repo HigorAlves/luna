@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { mustRun, need, parseArgs, regularFile, round3, underJob } from "./common.ts";
+import { ROWS_PER_PAGE } from "./lib/checklist.ts";
 import { Timeline } from "./lib/timeline.ts";
 
 const args = parseArgs(process.argv.slice(2));
@@ -29,7 +30,7 @@ try {
     const durationS = round3(Math.max(scene.end - scene.start, clip + 0.3));
     const card = scene.card ?? { heading: scene.title, role: "chapter" as const };
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
-    await page.addInitScript((c) => ((window as unknown as { __CARD__: unknown }).__CARD__ = c), { id: scene.id, ...card, durationS });
+    await page.addInitScript((c) => ((window as unknown as { __CARD__: unknown }).__CARD__ = c), { id: scene.id, ...card, rowsPerPage: ROWS_PER_PAGE, durationS });
     await page.goto(CARD);
     await page.waitForFunction(() => (window as unknown as { READY?: boolean }).READY === true);
     const frames = join(out, `frames-${safe(scene.id)}`);

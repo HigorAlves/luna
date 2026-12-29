@@ -524,6 +524,22 @@ describe("evidenceStage", () => {
     });
   });
 
+  it("gives the film every scenario of the ticket with its recorded result, those that no browser ran included", async () => {
+    browserRun({ acceptance: [row(scenarios[0]!.title)] });
+    const layered = [{ ...scenarios[0]!, layer: "e2e" }, { ...scenarios[1]!, layer: "unit" }, { title: "The export is a file", criterion: null, approach: "x", layer: "unit" }, { title: "Nobody judged this one", criterion: null, approach: "x", layer: "unit" }];
+    const video = vi.fn(async () => ({ ok: false as const, reason: "no film", degrade: "captures" as const, usage: { turns: 0, costUsd: 0 } }));
+    const cases = [{ title: scenarios[1]!.title, ok: true, evidence: "e" }, { title: "The export is a file", ok: false, evidence: "e" }];
+    const { run } = stage({ videoImage: async () => true, video, decideFormat: async () => ({ format: { choice: "video", confidence: 0.9 } }), latestFinish: async (_id, name) => (name === "verifying" ? { runId: "v1", detail: { cases } } : (finishes[name] ?? null)) });
+    const base = taskContext();
+    await run({ ...base, approvals: [{ ...base.approvals[0]!, requested: { ...(base.approvals[0] as unknown as { requested: object }).requested, cases: layered } }] } as unknown as StageContext);
+    expect((video.mock.calls[0] as unknown as [unknown, { checklist: unknown }])[1].checklist).toEqual([
+      { text: scenarios[0]!.title, state: "pass" },
+      { text: scenarios[1]!.title, state: "pass", note: "judged by Verify" },
+      { text: "The export is a file", state: "fail", note: "judged by Verify" },
+      { text: "Nobody judged this one", state: "open" },
+    ]);
+  });
+
   describe("publishing and marking ready inside Evidence", () => {
     const HEAD = "abc1234def";
     const gh = (over: Record<string, unknown> = {}) => fakeGitHub({ findPr: async () => ({ url: "https://github.com/a/b/pull/3", number: 3, isDraft: true }), prHeadSha: async () => HEAD, markPrReady: async () => {}, ...over } as never);

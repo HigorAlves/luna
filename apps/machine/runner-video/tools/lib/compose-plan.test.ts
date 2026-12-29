@@ -78,7 +78,7 @@ describe("ffmpegArgs", () => {
     cards: { hook: "/work/hook.mp4", end: "/work/end.mp4" },
     out: "/work/out.mp4",
     captions: "/work/out.srt",
-    fontSize: 48,
+    captionPx: 48,
     metadata: "/work/chapters.ffmeta",
   });
   const graph = args[args.indexOf("-filter_complex") + 1]!;
@@ -93,7 +93,11 @@ describe("ffmpegArgs", () => {
     for (const id of ["hook", "a", "b", "end"]) expect(graph.match(new RegExp(`\\[v_${id}\\]`, "g"))).toHaveLength(2);
     expect(graph).toContain("concat=n=4:v=1:a=0");
     expect(graph).toContain("tpad=stop_mode=clone:stop_duration=5");
+    // An SRT file has no size of its own: ffmpeg gives it a grid of 288 lines, so 48 px on a film of 1080 is 12.8 there. As 48 it was 180 px.
     expect(graph).toContain("subtitles=");
+    expect(graph).toContain("FontSize=12.8,");
+    // A plate behind the words: white letters on a white page cannot be read.
+    expect(graph).toContain("BorderStyle=3,");
     expect(graph).toContain("adelay=24100:all=1");
     // The encoder adds a few tenths of a decibel to the peak of the mix, so the mix aims under the limit that measure holds the film to.
     const peak = Number(/loudnorm=I=-14:TP=(-?[\d.]+):LRA=11/.exec(graph)![1]);
@@ -102,13 +106,13 @@ describe("ffmpegArgs", () => {
   });
 
   it("leaves out the subtitles filter when there are no captions", () => {
-    const g = ffmpegArgs(plan, { recording: "/r.webm", cards: { hook: "/h.mp4", end: "/e.mp4" }, out: "/o.mp4", fontSize: 48 });
+    const g = ffmpegArgs(plan, { recording: "/r.webm", cards: { hook: "/h.mp4", end: "/e.mp4" }, out: "/o.mp4", captionPx: 48 });
     expect(g[g.indexOf("-filter_complex") + 1]).not.toContain("subtitles");
     expect(g).not.toContain("-map_metadata");
   });
 
   it("refuses a card scene with no clip", () => {
-    expect(() => ffmpegArgs(plan, { recording: "/r.webm", cards: { hook: "/h.mp4" }, out: "/o.mp4", fontSize: 48 })).toThrow(/end/);
+    expect(() => ffmpegArgs(plan, { recording: "/r.webm", cards: { hook: "/h.mp4" }, out: "/o.mp4", captionPx: 48 })).toThrow(/end/);
   });
 });
 

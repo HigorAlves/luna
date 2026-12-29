@@ -44,7 +44,7 @@ const cards: Record<string, string> = {};
 for (const seg of plan.segments) if (seg.source === "card") cards[seg.scene] = regularFile(at(`cards/card-${safe(seg.scene)}.mp4`), 2 * 1024 ** 3, job);
 
 const out = at("walkthrough.mp4");
-await mustRun("ffmpeg", ffmpegArgs(plan, { recording, cards, out, captions: at("captions.srt"), fontSize: 48, metadata: at("chapters.ffmeta") }));
+await mustRun("ffmpeg", ffmpegArgs(plan, { recording, cards, out, captions: at("captions.srt"), captionPx: 48, metadata: at("chapters.ffmeta") }));
 
 const firstDemo = timeline.scenes.find((s) => s.kind === "demo");
 const coverAt = round3((plan.chapters.find((c) => c.title === firstDemo?.title)?.startS ?? 0) + 0.5);

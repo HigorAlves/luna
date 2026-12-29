@@ -331,6 +331,36 @@ describe("videoPipeline", () => {
     expect(h.calls.find((c) => c.pack === "video_script")!.extra.video).not.toHaveProperty("specs");
   });
 
+  describe("the checklist that the machine puts at the end of the film", () => {
+    const checklist = [{ text: "Add an item", state: "pass" as const }, { text: "The API refuses a bad coupon", state: "fail" as const }];
+
+    it("writes the end from the results that it was given, over the end of the script writer, before the voice and the cards are made", async () => {
+      const h = harness();
+      const out = await h.pipeline(h.context(), h.input({ checklist }));
+      expect(out.ok).toBe(true);
+      const made = JSON.parse(readFileSync(join(stateDir, "runs", "run-1-video", "timeline.json"), "utf8")) as { scenes: Array<{ id: string; text: string; card?: { role: string; sub?: string; items?: unknown } }>; meta: { dur: number } };
+      expect(made.scenes.filter((s) => s.card?.role === "end")).toHaveLength(1);
+      expect(made.scenes.at(-1)).toMatchObject({ id: "scenarios", text: "That is the change. 1 of the 2 scenarios of this ticket passed.", card: { sub: "1 of 2 passed", items: checklist } });
+    });
+
+    it("tells the script writer a shorter limit, so the film with the checklist keeps the budget", async () => {
+      const h = harness({ config: { budgetS: 100 } });
+      await h.pipeline(h.context(), h.input({ checklist }));
+      const told = (pack: string) => h.calls.find((c) => c.pack === pack)!.extra.video!.budgetS!;
+      expect(told("video_script")).toBeLessThan(100);
+      expect(told("video_qa")).toBe(100);
+    });
+
+    it("gives the fixer the film without the checklist, and no defect of that scene: the machine made it", async () => {
+      const critic = { ...rejectAnswer, defects: [...rejectAnswer.defects, { t: 58, scene: "scenarios", element: "list", symptom: "reword the second row", mechanism: "m", fix: "f", priority: "P1" }] };
+      const h = harness({ critics: [critic, shipAnswer] });
+      await h.pipeline(h.context(), h.input({ checklist }));
+      const fix = h.calls.find((c) => c.pack === "video_fix")!.extra.video!;
+      expect(JSON.stringify(fix.timeline)).not.toContain("The API refuses a bad coupon");
+      expect(JSON.stringify(fix.fixCards)).not.toContain("reword the second row");
+    });
+  });
+
   it("re-records when the fix changed a demo scene", async () => {
     const h = harness({ reports: ["fail", "pass"], scripts: [timeline(), timeline({ demoText: "Apply the same coupon twice; the total changes once." })] });
     await h.pipeline(h.context(), h.input());

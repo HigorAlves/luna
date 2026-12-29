@@ -18,6 +18,8 @@ The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after eac
 4. Score the nine axes.
 5. List the defects. Name the weakest scene.
 
+The last scene, `scenarios`, is the machine's own: the scenarios of the ticket with their recorded results. A box with no tick is a result, not a defect. Judge if a person can read it. Do not ask for other words on it, and do not name it as the weakest scene.
+
 ## The axes
 
 - `hook`: the first 3 seconds say what the film is about.
