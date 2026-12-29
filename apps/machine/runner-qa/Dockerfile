@@ -36,7 +36,11 @@ COPY qa-axe.mjs /usr/local/bin/qa-axe
 # qa-capture takes a frame's viewport, state and computed styles (RFC 0013, phase 3); the CLI imports its library from /usr/local/lib.
 COPY qa-capture.mjs /usr/local/bin/qa-capture
 COPY qa-capture-lib.mjs /usr/local/lib/qa-capture.mjs
-RUN chmod 0755 /usr/local/bin/qa-fill /usr/local/bin/qa-axe /usr/local/bin/qa-capture \
+# The Playwright Test driver of the e2e pack (RFC 0020): the agent writes the specs; the config and the reporter decide the browser, the proxy and the names of the files.
+COPY qa-playwright.config.mjs /usr/local/lib/qa-playwright.config.mjs
+COPY qa-playwright.sh /usr/local/bin/qa-playwright
+COPY qa-reporter.mjs /usr/local/lib/qa-reporter.mjs
+RUN chmod 0755 /usr/local/bin/qa-fill /usr/local/bin/qa-axe /usr/local/bin/qa-capture /usr/local/bin/qa-playwright \
  && sed -i 's#\./qa-capture-lib\.mjs#/usr/local/lib/qa-capture.mjs#' /usr/local/bin/qa-capture
 
 USER node

@@ -1481,7 +1481,7 @@ export const PACKS: Record<Exclude<PackId, DecisionPackId>, AgentPack> & Record<
     helpers: [],
     skills: ["browser-qa", "playwright-qa", "agent-browser", "qa-targets"],
     // qa-fill types a credential from the environment, so the model never holds its value; qa-capture takes the design captures.
-    access: access(READ_ONLY, { write: true, commands: ["curl", "node", "npm", "pnpm", "npx", "agent-browser", "npx agent-browser", "command -v", "ffmpeg", "qa-fill", "qa-capture"] }),
+    access: access(READ_ONLY, { write: true, commands: ["curl", "node", "npm", "pnpm", "npx", "agent-browser", "npx agent-browser", "command -v", "ffmpeg", "qa-fill", "qa-capture", "qa-playwright"] }),
     writable: true,
     maxTurns: 60,
     timeoutMs: 20 * MINUTE,
