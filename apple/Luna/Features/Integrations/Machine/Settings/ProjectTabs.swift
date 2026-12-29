@@ -748,10 +748,10 @@ struct ProjectQaTab: View, ProjectTabParts {
             }
             SettingsSectionHeader(title: "Browser check", symbol: "play.rectangle").padding(.top, 6)
             SettingsCard {
-                ChatSettingsRow("Swagger page", hint: "A path on the started app, such as /docs") {
+                ChatSettingsRow("Swagger page", hint: "A path, such as /docs") {
                     MachineField(label: "Swagger page", placeholder: "/docs", value: s.string("verify", "e2e", "api", "docs") ?? "", mono: true, width: 180) { v in edit { $0.setString(v, "verify", "e2e", "api", "docs") } }
                 }
-                ChatSettingsRow("Spec repair", hint: "0 never repairs a test, 5 at most") {
+                ChatSettingsRow("Spec repair", hint: "0 is off, 5 at most") {
                     MachineNumberField(label: "Spec repair rounds", value: s.number("verify", "e2e", "heal_rounds"), unit: "rounds", fallback: fallback("verify", "e2e", "heal_rounds")) { n in edit { $0.setInt(ProjectSettings.whole(n, in: 0...5), "verify", "e2e", "heal_rounds") } }
                 }
             }
