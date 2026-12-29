@@ -214,6 +214,12 @@ describe("evidenceRunner: the proof comes from the card first, and the container
     expect(result.detail?.evidence).toMatchObject({ scenarios: [expect.objectContaining({ result: "pass" }), expect.objectContaining({ result: "partial" })] });
   });
 
+  it("carries the spec healer's mark from a row to its scenario, and to no other (RFC 0020)", async () => {
+    const e2e = { runId: "e2e-run", detail: { manifest: [{ ...cardRow("S1", scenarios[0]!.title, "pass"), healed: true }, { ...cardRow("S2", scenarios[1]!.title, "pass"), healed: "yes" }] } };
+    const shown = (await runner(e2e)(approved)).detail?.evidence as { scenarios: Array<{ healed?: boolean }> };
+    expect(shown.scenarios.map((s) => s.healed ?? false)).toEqual([true, false]);
+  });
+
   it("falls back to the latest e2e finish's manifest rows, then to qa-manifest.json by title", async () => {
     writeFileSync(join(qaDir(), "qa-manifest.json"), JSON.stringify({ verdict: "pass", acceptance: [{ text: scenarios[0]!.title, result: "fail", evidence: [] }, { text: scenarios[1]!.title, result: "pass", evidence: [] }] }));
     const e2e = { runId: "e2e-run", detail: { manifest: [cardRow("S1", scenarios[0]!.title, "pass"), cardRow("S2", scenarios[1]!.title, "not_run")] } };
@@ -320,6 +326,21 @@ describe("evidenceStage", () => {
     const pack = (saved[0]![1] as { evidence: { scenarios: { result: string }[]; note?: string } }).evidence;
     expect(pack.scenarios.map((x) => x.result)).toEqual(["pass", "not_run"]);
     expect(pack.note).toMatch(/no manifest row/);
+  });
+
+  it("saves the spec healer's mark in the pack, from the Verify Report's row and from the browser run's own row (RFC 0020)", async () => {
+    browserRun();
+    const mark = (source: "report" | "manifest") => {
+      const rows = scenarios.map((sc, i) => ({ scenario: `S${i + 1}`, title: sc.title, criterion: null, result: "pass", seen: "ok", artifacts: [], ...(i === 0 ? { healed: true } : {}) }));
+      const report = { prNumber: 3, headSha: "abc1234def", findings: [], tests: { passed: 2, total: 2 }, coverageDelta: null, e2e: { verdict: "pass", scenarios: [], artifacts: [], rows }, envReproduction: null, overrides: [], version: 2 };
+      return source === "report" ? { latestFinish: async (_id: string, name: string) => (name === "ci_watch" ? { runId: "ci", detail: { report } } : (finishes[name] ?? null)) } : { latestE2e: async () => ({ runId: "e2e-run", detail: { manifest: rows } }) };
+    };
+    for (const source of ["report", "manifest"] as const) {
+      const { run, saved } = stage(mark(source));
+      await run(taskContext());
+      const pack = (saved[0]![1] as { evidence: { scenarios: { healed?: boolean }[] } }).evidence;
+      expect(pack.scenarios.map((x) => x.healed ?? false), source).toEqual([true, false]);
+    }
   });
 
   it("hands the decision the record, the risk from the approval, the surface, the browser run and the changed files", async () => {

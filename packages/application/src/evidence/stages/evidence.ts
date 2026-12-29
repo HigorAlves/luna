@@ -88,6 +88,8 @@ interface CardRow {
   title: string;
   result: string;
   artifacts: string[];
+  /** The spec healer repaired this scenario's spec (RFC 0020). */
+  healed?: true;
 }
 
 function cardRowsOf(value: unknown): CardRow[] | null {
@@ -95,7 +97,7 @@ function cardRowsOf(value: unknown): CardRow[] | null {
   const rows = value.flatMap((r) => {
     const row = objectOf(r);
     if (!row || typeof row.title !== "string" || typeof row.result !== "string") return [];
-    return [{ scenario: typeof row.scenario === "string" ? row.scenario : "", title: row.title, result: row.result, artifacts: Array.isArray(row.artifacts) ? row.artifacts.filter((a): a is string => typeof a === "string") : [] }];
+    return [{ scenario: typeof row.scenario === "string" ? row.scenario : "", title: row.title, result: row.result, artifacts: Array.isArray(row.artifacts) ? row.artifacts.filter((a): a is string => typeof a === "string") : [], ...(row.healed === true ? { healed: true as const } : {}) }];
   });
   return rows.length > 0 || value.length === 0 ? rows : null;
 }
@@ -107,7 +109,7 @@ interface PreludeFacts {
   manifest: Manifest;
   manifestPath: string | undefined;
   verdict: string;
-  scenarios: { text: string; criterion: string | null; result: string; test: string | null; /** Set when Verify's own case verdict, not a browser row, gave the result. */ provenBy?: "verify" }[];
+  scenarios: { text: string; criterion: string | null; result: string; test: string | null; /** Set when Verify's own case verdict, not a browser row, gave the result. */ provenBy?: "verify"; /** The spec healer repaired this scenario's spec (RFC 0020). */ healed?: true }[];
   artifacts: NonNullable<StageResult["artifacts"]>;
   approvedCount: number;
   /** What is missing from the proof, each as a sentence; the pack's note carries them. */
@@ -177,7 +179,7 @@ async function prelude(deps: EvidenceDeps, context: StageContext): Promise<{ res
         test = Array.isArray(found.evidence) ? (found.evidence.find((e): e is string => typeof e === "string") ?? null) : null;
       }
     }
-    return { text: c.title, criterion: c.criterion ?? null, result, chapter: typeof chapter?.start === "number" ? chapter.start : null, hasChapter: chapter !== undefined, test };
+    return { text: c.title, criterion: c.criterion ?? null, result, chapter: typeof chapter?.start === "number" ? chapter.start : null, hasChapter: chapter !== undefined, test, ...(card?.healed ? { healed: true as const } : {}) };
   });
   // Only the scenarios the browser run covers can be missing from its manifest or its video: in a plan with layers the others are proven by
   // their tests and judged by Verify (the site card's evidence listed all 23 of them as "no manifest row").
@@ -438,7 +440,7 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
     if (commitSha === "") return { outcome: "fail", detail: { step: "evidence", verdict: "missing", artifactCount: 0, error: "the task has no worktree to take the evidence commit from", reason: "the task has no worktree to take the evidence commit from" } };
 
     const approvedScenarioList = approvedScenarios(context.approvals);
-    const scenarioInputs = facts.scenarios.map((x, i) => ({ text: x.text, criterion: x.criterion, result: packResult(x.result), test: x.test, ...(x.provenBy ? { provenBy: x.provenBy } : {}), ...(approvedScenarioList[i]?.id !== undefined ? { id: approvedScenarioList[i]!.id } : {}), layer: approvedScenarioList[i]?.layer ?? null }));
+    const scenarioInputs = facts.scenarios.map((x, i) => ({ text: x.text, criterion: x.criterion, result: packResult(x.result), test: x.test, ...(x.provenBy ? { provenBy: x.provenBy } : {}), ...(x.healed ? { healed: true } : {}), ...(approvedScenarioList[i]?.id !== undefined ? { id: approvedScenarioList[i]!.id } : {}), layer: approvedScenarioList[i]?.layer ?? null }));
 
     // 2a. What this head made stale: a pack of another commit keeps what the new commit did not touch (a film above all) and makes the rest again.
     const approvedList = approvedScenarios(context.approvals);
