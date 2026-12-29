@@ -84,6 +84,7 @@ describe("the Playwright Test driver of the QA image", () => {
   it("starts the browser through chromium-qa and loads Playwright from the image, as the skill's spec does", () => {
     expect(config).toContain('executablePath: "/usr/local/bin/chromium-qa"');
     for (const text of [config, skill]) expect(text).toContain("/opt/luna/lib/node_modules/playwright/test");
+  });
 });
 
 describe("where the video tools load Playwright from", () => {
