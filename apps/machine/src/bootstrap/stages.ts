@@ -23,7 +23,7 @@ import { Container } from "../container.ts";
 import { EVIDENCE_STORAGE, FREEZE, FS, GIT, PROCESS, SANDBOX, type SandboxResult, type SandboxRun } from "@hardness/application/shared";
 import { type AgentDeps, type AgentExtra, agentRunners, runAgent } from "@hardness/application/build";
 import { ciWatchRunner } from "@hardness/application/verify";
-import { browserRunOf, detectWeb, e2eRunner, missingQaImageRunner } from "@hardness/application/e2e";
+import { type E2eDeps, browserRunOf, detectWeb, e2eRunner, missingQaImageRunner } from "@hardness/application/e2e";
 import { runDesignParity } from "@hardness/application/e2e";
 import { pairImages } from "@hardness/adapters/image";
 import { designSpecOf } from "@hardness/domain/pipeline";
@@ -199,7 +199,7 @@ export async function buildRealStages(
   /** Verify's decisions (finding_classify, e2e_failure_cause), bound late like the others; null runs e2e without the failure cause. */
   verifyDecisions?: { decide: Decide | null; lastRed?: (taskId: string) => Promise<{ recordId: string; job: string } | null> },
   /** Evidence: the task's latest stage finishes, the pack's save and the format decision (`decide` bound late, once PackRuns exists; null picks captures or text). */
-  evidenceDeps: { latestFinish: EvidenceStageDeps["latestFinish"]; reports?: EvidenceStageDeps["reports"]; save: EvidenceStageDeps["save"]; load: (taskId: string) => Promise<EvidencePack | null>; decisions: { decide: EvidenceStageDeps["decideFormat"] } } = {
+  evidenceDeps: { latestFinish: EvidenceStageDeps["latestFinish"]; /** The card's finished e2e runs, newest first: the next browser run starts from their specs. */ browserRuns?: NonNullable<E2eDeps["browserRuns"]>; reports?: EvidenceStageDeps["reports"]; save: EvidenceStageDeps["save"]; load: (taskId: string) => Promise<EvidencePack | null>; decisions: { decide: EvidenceStageDeps["decideFormat"] } } = {
     latestFinish: async () => null,
     load: async () => null,
     save: async () => {},
@@ -876,7 +876,7 @@ export async function buildRealStages(
             ),
           openApp: (input) => openApp(appDeps, input),
           openPreview: (input) => openPreview(appDeps, input),
-          lastBrowserRun: latestE2e,
+          ...(evidenceDeps.browserRuns ? { browserRuns: evidenceDeps.browserRuns } : {}),
           policy: (repoPath) => policies.for(repoPath),
           get decide() {
             return verifyDecisions?.decide ?? null;
