@@ -29,7 +29,7 @@ The Evidence video reaches the Artifacts tab of the PR with a person's token.
 - A video for a frontend change, and for an API change in a repository that serves a Swagger page.
 - Text evidence for the rest, as today.
 - A browser run that keeps its specs between attempts and repairs a spec without a person.
-- A healed spec never proves less than the spec that failed.
+- A healed spec keeps every assertion, its matcher and its expected value, as the spec that failed.
 - The video on the Artifacts tab of the PR.
 - Each new key is a project setting: in `luna.yaml`, through the API and in Luna.
 
@@ -53,7 +53,10 @@ The `playwright-qa` skill changes from one Node script to Playwright Test.
 - The agent writes `/out/files/qa/pw/<n>-<slug>.spec.ts`, one file and one `test()` for each approved scenario. The test title is the scenario title, copied without a change.
 - The QA image owns the config, `/usr/local/lib/qa-playwright.config.mjs`: video, trace and screenshot on, the proxy from `HTTPS_PROXY`, the browser `/usr/local/bin/chromium-qa`, one worker, no retry and no `.only`.
 - The agent runs `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. The command list of the `e2e` pack already allows it.
+- A spec has no helper function. No assertion is in a `try`. No test has `test.skip`, `test.fixme`, `test.fail` or `.only`. The skill states these rules, and the guard of the healer relies on them.
+- The config runs only a file with the name `<n>-<slug>.spec.ts`. The specs run in the order of their file names, so a spec never needs what another spec did.
 - The QA image owns a reporter, `/usr/local/lib/qa-reporter.mjs`. It copies each scenario's trace and screenshot under the names of the packet, joins the videos into `qa-recording.webm`, and writes `pw/results.json`: each scenario's status, its error and the second where it starts in the recording.
+- The reporter removes Playwright's own output folder when the run ends. Its raw pictures would take the places of the scenarios' pictures in Evidence.
 - The agent writes `steps.md`, `steps.jsonl` and `qa-manifest.json` from `results.json`. It runs no `ffmpeg` line and measures no video.
 - The packet keeps the names that Evidence reads: `qa-recording.webm`, `scenario-<n>-<slug>.png` and `trace-<n>.zip`. This driver writes no HAR and no console log: each test has a browser context of its own, and the trace holds the console and the network.
 - `agent-browser` stays the fallback driver. An image with no config makes the skill return `fallback`.
@@ -62,7 +65,8 @@ The `playwright-qa` skill changes from one Node script to Playwright Test.
 
 The specs of a run stay in the run's folder on the machine's disk, under `<state>/runs/<run>/out/files/qa/pw/`.
 
-- The machine reads them through the bounded reader: regular files with the image's names only, never a link.
+- The machine reads them through the bounded reader: regular files with the image's names only, never a link. It reads no spec when a part of the folder's path is a link, and it lists at most 1000 names.
+- The number in a spec's name is the place of its scenario in the prompt. The machine names the scenario by that number, not by the title that the run wrote.
 - For a heal, it clears the run's folder and writes the specs back. The healer starts from the specs alone, and edits them as files.
 - The prompt carries only the name of each spec, its scenario and the error of the last run (`context.qaSpecs`). The text of a spec does not ride in the prompt.
 - An error is a page's text. The prompt renders it as data, like every declared-foreign variable.
@@ -74,20 +78,30 @@ The specs of a run stay in the run's folder on the machine's disk, under `<state
 A new agent pack, `e2e_heal`, with the role `spec-healer` and the prompt `e2e_heal.md`. It runs on `claude:sonnet` at effort `medium`, with the access of `e2e`.
 
 - It runs in the `e2e` stage. A heal round is a whole browser run: the cause is judged after the app of the failed run is closed, so each round opens a new app, as the re-run after a flake does.
-- It runs only when `e2e_failure_cause` answers `test_bug` for the run. A `product_bug` goes back to Build as today. An `env_flake` gets its re-run as today.
+- It runs only when the cause of the run is `test_bug`. A `product_bug` goes back to Build as today. An `env_flake` gets its re-run as today.
+- The cause of a run is one word, from the answer of `e2e_failure_cause` for each failed scenario. It is `product_bug` when any scenario has that cause, and `env_flake` when each scenario has that cause. Else it is `test_bug`.
+- A run with a `test_bug` scenario and an `env_flake` scenario is thus healed whole.
 - It gets the specs of the failed run and their errors. It may change a locator or a wait, then it runs each scenario again and writes the QA files.
 - It answers as the browser run does, with one more field: `healed: [{ scenario, change }]`.
 - One browser run gets at most `verify.e2e.heal_rounds` rounds. The default is 2. The range is 0 to 5, and 0 turns the healer off.
+- A healed run that fails is judged again. Another round starts only when its cause is `test_bug` again.
+- After the last round, the card goes back to Build with the findings and the cause, as a `test_bug` does today.
+- A heal run that crashes, stops for a person or cannot be judged repairs nothing. The failure that started it goes back to Build.
 - A healed scenario has `healed: true` on its manifest row. The Evidence Pack shows the mark.
 
 The machine checks each heal with a pure rule, `healGuard(before, after)`:
 
-- Each `expect` keeps its matcher and its expected value, and the assertions keep their order. The subject of an assertion, a locator, may change.
+- Each `expect` keeps its matcher and its expected value, and the assertions keep their order.
+- The subject of an assertion, a locator, may change. It may not become a fixed value.
+- Each assertion stays in the same blocks and calls, and behind the same words: an `await` stays, and no `if` or callback comes around it.
+- A name that a matcher compares with keeps its value.
 - No assertion is added or removed.
 - The test titles are the same.
-- The spec has no `.skip`, `.fixme`, `.fail`, `.only`, `try` or `.catch(` that it did not have.
+- The spec has no `skip`, `fixme`, `fail`, `only`, `retries`, `try`, `.catch(`, `return`, `break` or `continue` that it did not have.
+- The spec has no new `.or(`, `.extend(`, `route`, `fulfill`, `setContent`, `evaluate` or `addInitScript`. The page is the app's own.
+- A `timeout` inside a matcher is a part of the assertion. A longer wait goes before the assertion.
 
-The rule reads the two texts. It does not build a syntax tree.
+The rule reads the two texts. It does not build a syntax tree. It can refuse an honest repair; the card then goes back to Build, as before the healer.
 
 A heal that breaks the rule is refused, and so is a heal that deletes a spec or writes a new one. The scenario is then `fail`, whatever the healer answered, and the finding names the rule.
 
@@ -103,9 +117,13 @@ The `e2e` stage runs for a repository with no web package when all of these are 
 
 The test designer learns that the repository has a Swagger page. It gives the layer `e2e` to a scenario that an HTTP caller can see. A plan with no such scenario skips the browser run, with the reason on the record.
 
-The agent drives the page as a person does: it opens the path, expands the operation, uses "Try it out" and "Execute", and asserts the status and the body. A login goes through the Authorize dialog. The spec reads the value from the environment and hides the text of the field first, so the recording does not show it.
+The agent drives the page as a person does: it opens the path, expands the operation, uses "Try it out" and "Execute", and asserts the status and the body. A login goes through the Authorize dialog, and the spec reads the value from the environment. One style rule in the spec masks the field of the dialog and hides the "Curl" and "Request URL" blocks, which print the token after "Execute".
 
-The rule for a repository with a web package does not change: the change must touch a rendered file.
+The key takes a path of the app only. A browser reads `//host` and `/\host` as another host, so the schema refuses both.
+
+A run that is only for the Swagger page gets no accessibility audit: the markup of that page is not the repository's.
+
+The rule for a repository with a web package does not change: the change must touch a rendered file. When such a repository also names a Swagger page, the prompt sends only the scenarios of the API to that page.
 
 ### The evidence format
 
@@ -159,10 +177,28 @@ One PR for this RFC, then one or more for each part. Each PR passes the checks a
 
 ## Risks
 
-- **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. An assertion that moves into an `if` passes it too. The skill forbids a helper, and the spec has one `test()` in one file, but the rule itself does not see inside a function or a branch.
+- **The guard reads text.** A helper function that holds an assertion passes the rule when the healer changes the helper. A new name that holds a fixed value can become the subject of an assertion. The skill forbids a helper, and the spec has one `test()` in one file, but the rule itself does not run the code.
 - **A healed spec can find the wrong element.** The assertions are the same, so the scenario still proves its `then`. The mark on the row tells a person to look.
 - **A Swagger page that loads its script from a CDN.** The page of this repository's own machine does. In the sandbox that host must be in `sandbox.egress.allow`, or the page stays empty.
-- **A token on the film.** The Authorize dialog of a Swagger page shows a field for a token. The skill tells the agent to set the field to a password field before it fills it, and the frames go through the pattern check and `frame_privacy`. One run on this repository must confirm it before the part merges.
+- **A token on the film.** A Swagger page prints a token in the field of the Authorize dialog. After "Execute" it prints the token again in its "Curl" and "Request URL" blocks. The style rule of the skill hides the three. One run on this repository's own page confirmed it with a test token (2026-12-29). The frames still go through the pattern check and `frame_privacy`. The trace of a run records what a spec fills, as it did before this RFC.
 - **The upload address is not a documented API.** GitHub's own `gh-pr-artifact` extension uses it the same way. A change on GitHub's side makes the upload fall back to the release target, as it does today.
 - **A second app session costs time.** Evidence starts the app, the services and the seed again for the film. `MACHINE_MAX_PER_STAGE` can hold Evidence to one card at a time where the video image is built.
 - **A changed decision question.** The baseline of `evidence_format` is not valid for the new question until `pnpm eval` measures it again.
+
+## What is built (2026-12-29)
+
+| Part | PR | State |
+|---|---|---|
+| 0 | #327 | This RFC |
+| 1 | #328 | Built |
+| 2 | #329 (the guard), #330 (the config, the reporter, the skill), #331 (the healer, `verify.e2e.heal_rounds`), #334 (the mark in Evidence) | Built, but for the kept specs of the next attempt |
+| 3 | #332 | Built, but for the `apiDocs` fact of `evidence_format` |
+| 4 | none | Not built |
+| 5 | #333 | Built |
+
+What differs from the text above:
+
+- **Kept specs.** The healer gets the specs of the failed run. The next attempt of a card and the film replay do not get them yet: no code reads the id of the card's last browser run.
+- **The evidence format.** `evidence_format` has no `apiDocs` fact yet. A passing run on the Swagger page reaches the decision as a browser run with a video, so the decision can still choose `video`.
+- **The film.** Evidence opens no app session of its own. A repository that needs `verify.e2e.start` with services gets the film only through a QA target.
+- **Luna.** The QA tab is the one editor of the two keys: the Advanced tab does not show them and refuses them in its text.
