@@ -892,6 +892,8 @@ export async function buildRealStages(
       fs: Container.get(FS),
       latestE2e,
       latestFinish: evidenceDeps.latestFinish,
+      // The film of a repository with `verify.e2e.start` is recorded on an app that the machine starts, as the browser run's is (RFC 0020).
+      openApp: (input) => openApp(appDeps, input),
       ...(evidenceDeps.reports ? { reports: evidenceDeps.reports } : {}),
       save: evidenceDeps.save,
       truth: truth ?? null,

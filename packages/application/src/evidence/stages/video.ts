@@ -5,10 +5,10 @@
 // model work is sub-runs of packs with derived run ids, as the plan stage does. Nothing a container or
 // a model wrote is trusted as a path: every file read back is a regular file under the sub-run's own
 // folder or the job dir (realpath, size cap), and the verdict is recomputed from the report's checks.
-import { cp, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { cp, mkdir, opendir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 
-import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
+import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, QA_SPECS_MAX, QaSpec, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
 import { z } from "zod";
 
 import { safe as safeLine } from "@hardness/domain/shared";
@@ -21,10 +21,15 @@ import type { TruthSink } from "@application/agents/decision-truth.ts";
 import { judgePrivacy, privacyTexts } from "../frame-privacy.ts";
 import type { Decide } from "@application/verify/stages/check-decide.ts";
 import { type VideoTool, readFrames, runVideoTool } from "../video-jobs.ts";
-import { screenFindings } from "@hardness/domain/evidence";
+import { screenFindings, showsKnownSecret } from "@hardness/domain/evidence";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { AgentExtra } from "@application/build/stages/pack-runner.ts";
+import type { OpenAppResult } from "@application/e2e/app-session.ts";
 
+/** The most entries read of the folder of the kept specs. */
+const SPEC_NAMES_MAX = 1000;
+/** Left in the job folder when a recording showed a secret of the app: a later round has no value to look for, so it must not use that recording again. */
+const SECRET_SHOWN = "recording-shows-secret";
 type VideoPack = "video_script" | "recording" | "video_qa" | "video_fix";
 type Media = EvidencePack["media"][number];
 type PackVideo = NonNullable<EvidencePack["video"]>;
@@ -56,6 +61,8 @@ export interface VideoInput {
   /** The browser run's packet dir (`files/qa`): steps.jsonl and the manifest's chapters. */
   e2eDir: string | undefined;
   target: QaTarget | null;
+  /** Starts the repository's app from the card's head for a recording (RFC 0020: `verify.e2e.start`), with its services and its seed. With it the film needs no QA target: the recorder joins the app's network, and the app is closed after each recording. */
+  app?: (signal?: AbortSignal) => Promise<OpenAppResult>;
   /** A person's send-back note as cards; with `previousJobDir` the pipeline starts at video_fix. */
   fixCards: VideoFixCard[];
   /** The earlier film's job dir: its script, narration and recording are reused. */
@@ -132,6 +139,8 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
     const sub = (suffix: string, engine?: StageContext["engine"], signal?: AbortSignal): StageContext => ({ ...context, runId: `${context.runId}-${suffix}`, started: undefined, resume: undefined, engine, ...(signal ? { signal } : {}) });
     const subFiles = (runId: string) => join(deps.stateDir, "runs", runId, "files", "video");
     const git = deps.git;
+    /** The values that the machine gave the apps of this film: looked for on its frames and in its narration, never written anywhere. */
+    const appSecrets: Record<string, string> = {};
     const worktree = context.task.worktreePath ?? null;
     const run = async (pack: VideoPack, suffix: string, extra: AgentExtra, engine?: StageContext["engine"], signal?: AbortSignal) => {
       const subContext = sub(suffix, engine, signal);
@@ -197,6 +206,29 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       budgetS,
       ...over,
     });
+    /** The specs that the browser run kept (RFC 0020), from the files that the machine ingested of it: the names of the regular files that are the image's, and their folder. */
+    const keptSpecs = async (): Promise<{ dir: string; names: string[] } | null> => {
+      if (!input.e2eDir) return null;
+      const dir = join(input.e2eDir, "pw");
+      const names: string[] = [];
+      try {
+        if (!(await realpath(dir)).startsWith(`${await realpath(input.e2eDir)}${sep}`)) return null;
+        const handle = await opendir(dir);
+        try {
+          let seen = 0;
+          for await (const entry of handle) {
+            if (entry.isFile() && QaSpec.shape.name.safeParse(entry.name).success) names.push(entry.name);
+            if (++seen >= SPEC_NAMES_MAX) break;
+          }
+        } finally {
+          await handle.close().catch(() => {});
+        }
+      } catch {
+        return null;
+      }
+      names.sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
+      return names.length > 0 ? { dir, names: names.slice(0, QA_SPECS_MAX) } : null;
+    };
     const titles = input.scenarios.map((s) => s.title);
 
     await mkdir(jobDir, { recursive: true });
@@ -269,8 +301,31 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       };
       const recordingLane = async () => {
         note("recording");
+        // The machine's own app for this recording: a fresh one each time, as each browser run gets, and closed whatever the recorder does.
+        const notStarted = (reason: unknown) => ({ error: `the app did not start for the film: ${safeLine(String(reason ?? "no reason given")).slice(0, 300)}` });
+        let opened: OpenAppResult | null = null;
+        try {
+          opened = input.app ? await input.app(lanes.signal) : null;
+        } catch (error) {
+          return notStarted(error instanceof Error ? error.message : error);
+        }
+        if (opened && !opened.ok) return notStarted(opened.detail.reason ?? opened.detail.escalation);
+        try {
+          // The app can take minutes to start: the voice may have failed since, and then nobody waits for a recording.
+          if (lanes.signal.aborted) return { error: "the recording was aborted" };
+          if (opened) Object.assign(appSecrets, opened.redactValues);
+          return await record(opened);
+        } finally {
+          await opened?.close().catch(() => {});
+        }
+      };
+      const record = async (opened: Extract<OpenAppResult, { ok: true }> | null) => {
+        const specs = await keptSpecs();
+        const on = opened ? { alsoJoin: [opened.network], noProxy: opened.aliases, redactValues: opened.redactValues } : {};
+        const told = base({ narration: null, timeline, ...(opened ? { target: { ...opened.target, credential: null } } : {}), ...(specs ? { specs: specs.names } : {}) });
         // No narration for the recorder: it paces by the timeline, which is all it is given.
-        const { result, dir } = await run("recording", `record${tag}`, { video: base({ narration: null, timeline }), mounts: [{ host: recIn, container: "/video-job", readOnly: true }] }, undefined, lanes.signal);
+        // The specs go under /evidence: a stage may read only its roots, and that is the one for evidence the machine mounts.
+        const { result, dir } = await run("recording", `record${tag}`, { ...on, video: told, mounts: [{ host: recIn, container: "/video-job", readOnly: true }, ...(specs ? [{ host: specs.dir, container: "/evidence/qa-specs", readOnly: true }] : [])] }, undefined, lanes.signal);
         if (result.rateLimited) return { error: "recording hit a usage limit", rateLimited: true };
         const answer = result.detail?.answer as { kind?: string } | undefined;
         if (result.outcome !== "pass" || answer?.kind === "escalated") return { error: `the recording ${result.outcome === "pass" ? "escalated" : result.outcome}: ${why(result)}` };
@@ -281,6 +336,7 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
         const recording = await trusted(dir, "recording.webm", RECORDING_MAX);
         if (!recording) return { error: "the recorder left no recording.webm" };
         await copyRegularFile(recording, join(jobDir, "recording.webm"));
+        await rm(join(jobDir, SECRET_SHOWN), { force: true });
         // compose reads the recording by its path in the container, which is ours, not the recorder's.
         await writeFile(join(jobDir, "timing.json"), JSON.stringify({ marks: timing.data.marks, videoPath: "/work/recording.webm" }, null, 2));
         return null;
@@ -336,8 +392,14 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       const hits = screenFindings([...read.map((f) => ({ ...(f.t !== undefined ? { t: f.t } : {}), ...(f.file !== undefined ? { file: f.file } : {}), text: f.text, ...(f.kinds ? { kinds: f.kinds } : {}) })), ...(transcript !== null ? [{ file: "transcript", text: transcript }] : [])]);
       for (const hit of hits) measured.push({ t: null, scene: null, element: null, text: hit.place === "transcript" ? `a ${hit.kind} is in the narration: do not say it` : `a ${hit.kind} is on screen at ${hit.place}: do not show it`, priority: "P0" });
       hitKinds = [...new Set(hits.map((h) => h.kind))];
+      const shown = [...read.filter((f) => showsKnownSecret(f.text, appSecrets)).map((f) => (f.t !== undefined ? `on screen at ${f.t}s` : "on a card")), ...(transcript !== null && showsKnownSecret(transcript, appSecrets) ? ["in the narration"] : [])];
+      if (shown.length > 0) {
+        await writeFile(join(jobDir, SECRET_SHOWN), "");
+        for (const place of new Set(shown)) measured.push({ t: null, scene: null, element: null, text: `a secret of the app is ${place}: do not show it`, priority: "P0" });
+        hitKinds.push("a secret of the app");
+      }
       // What no pattern decides: asked once per film, only when the patterns found nothing.
-      if (hits.length === 0) {
+      if (hits.length === 0 && shown.length === 0) {
         const repo = context.task.repoPath ?? null;
         const judgedText = await judgePrivacy(deps.decide?.() ?? null, (await deps.overrides?.(repo).catch(() => ({}))) ?? {}, privacyTexts(read), repo, { truth: deps.truth, taskId: context.task.id });
         if (judgedText === "exposed") {
@@ -382,7 +444,7 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       if ("error" in fixed) return fail(fixed.error, { rateLimited: fixed.rateLimited });
       timeline = fixed.timeline;
       fixes = 1;
-      recordNext = demoChanged(previous.data, timeline);
+      recordNext = demoChanged(previous.data, timeline) || (await stat(join(jobDir, SECRET_SHOWN)).then(() => true, () => false));
     } else {
       const first = await scripted("video_script", input.fixCards, null, "script");
       if ("error" in first) return fail(first.error, { rateLimited: first.rateLimited });

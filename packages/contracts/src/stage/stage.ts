@@ -1700,6 +1700,8 @@ export const VideoContext = z.object({
   fixCards: z.array(VideoFixCard),
   /** `evidence.video_budget_s`: the film's length limit in seconds; absent reads as 240. */
   budgetS: z.number().int().positive().optional(),
+  /** recording: the names of the Playwright specs that the browser run kept (RFC 0020), mounted read-only at `/evidence/qa-specs`: the steps of a scene come from the spec of its scenario. */
+  specs: z.array(QaSpec.shape.name).max(QA_SPECS_MAX).optional(),
 });
 export type VideoContext = z.infer<typeof VideoContext>;
 

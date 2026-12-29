@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { PACKS } from "@hardness/contracts";
 
 import { type GuardContext, checkCall } from "../guards.ts";
+import { IMAGE_ROOTS } from "../roots.ts";
 
 const base = mkdtempSync(join(tmpdir(), "roots-"));
 const work = join(base, "work");
@@ -245,5 +246,13 @@ describe("the commands that the playwright-qa skill orders (RFC 0020)", () => {
 
   it("are on the command list of the pack", () => {
     for (const command of ordered) expect(commands.some((allowed) => command === allowed || command.startsWith(`${allowed} `)), command).toBe(true);
+  });
+});
+
+describe("the kept specs that the recorder reads (RFC 0020)", () => {
+  it("are under a root of the stage: the folder that the recording prompt names can be read", () => {
+    const prompt = readFileSync(new URL("../../../../prompts/recording.md", import.meta.url), "utf8");
+    const folder = /They are in `([^`]+)`/.exec(prompt)![1]!;
+    expect(read(`${folder}1-pay.spec.ts`, {}, { ...WRITABLE, roots: { scratch, read: [plugin, ...IMAGE_ROOTS] } })).toEqual({ allow: true });
   });
 });

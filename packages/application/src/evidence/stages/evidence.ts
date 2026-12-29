@@ -20,7 +20,10 @@ import { EvidenceStore, MAX_MEDIA_BYTES, safeName } from "../evidence-store.ts";
 import { type PublishEvidence, publishAndReady } from "../evidence-publish.ts";
 import { type GitHub, GitHubError, NoAccountError, RepositoryMovedError } from "@application/shared/github.ts";
 import type { FsPort } from "@application/shared/ports/fs.ts";
-import type { FindingKind } from "@hardness/domain/shared";
+import { type FindingKind, trustOf } from "@hardness/domain/shared";
+import { APP_ALIAS } from "@hardness/domain/e2e";
+import { type OpenAppInput, type OpenAppResult, e2eModeOf } from "@application/e2e/app-session.ts";
+import { blockedPayloads } from "@application/sandbox/egress-policy.ts";
 import { screenFindings } from "@hardness/domain/evidence";
 import { scenariosKeyOf, staleParts } from "@hardness/domain/evidence";
 import { privacyTexts } from "../frame-privacy.ts";
@@ -252,6 +255,8 @@ export interface EvidenceStageDeps extends EvidenceDeps {
   decideFormat: ((context: EvidenceContext, repoPath: string | null) => Promise<Record<string, unknown>>) | null;
   /** The repo's decision bars and its QA targets: how-to-verify names a target's URL from here, never from the manifest. */
   policies: { for: (repoPath: string | null) => Promise<Pick<Policy, "decisions" | "qaTargets"> & Partial<Pick<Policy, "factory" | "design">>> };
+  /** Starts the repository's app from the card's head (`verify.e2e.start`), as the browser run does. With it, the film of such a repository needs no QA target (RFC 0020). Absent, it needs one as before. */
+  openApp?: (input: OpenAppInput) => Promise<OpenAppResult>;
   /** Whether the card's repository is private on GitHub (the design pairs' publish rule); null when it cannot be read, which counts as public. Absent, unknown. */
   repoPrivate?: (repoPath: string | null) => Promise<boolean | null>;
   /** What publishing inside Evidence needs: the GitHub port, the publish function, and the worktree's GitHub slug. Absent, Ship publishes as before. */
@@ -310,6 +315,9 @@ const packResult = (result: string): EvidencePack["scenarios"][number]["result"]
 const dirExists = (path: string): Promise<boolean> => stat(path).then((s) => s.isDirectory(), () => false);
 const fileExists = (path: string): Promise<boolean> => stat(path).then((s) => s.isFile(), () => false);
 
+/** The app sessions of the film are numbered apart from those of the browser run (`attempt * 10 + run`), so a name is never used twice for a card. */
+const FILM_APP_ATTEMPT = 9000;
+
 /** The change's Evidence Pack: a format picked from the record and the browser run, the pack assembled on the host, a local copy of its media, the pack on the task. */
 export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
   const store = new EvidenceStore(deps.stateDir, deps.fs);
@@ -317,6 +325,8 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
   return async (context) => {
     const { task } = context;
     const { result, facts } = await prelude(deps, context);
+    /** How many apps this run started for the film: each one gets a name of its own. */
+    let filmApps = 0;
 
     const plan = approvedPlan(context.approvals);
     const approval = context.approvals.findLast((a) => a.kind === "awaiting_approval" && a.decision === "approved");
@@ -397,11 +407,15 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
     const verifyTarget = targets.find((t) => t.name === targetName) ?? (targetName === null && targets.length === 1 ? targets[0] : undefined);
     const steps = facts.qaDir !== undefined && (await fileExists(join(facts.qaDir, "steps.md"))) ? "follow steps.md in the QA packet" : null;
     const howToVerify = (verifyTarget ? plainUrl(verifyTarget.baseUrl) : null) ?? steps ?? "run the checks in luna.yaml";
+    // The machine starts this repository's app itself (RFC 0020): the browser run was on that app, and the film is recorded on a fresh one. No QA target is asked for.
+    const filmPolicy = await deps.policies.for(task.repoPath);
+    const startsApp = Boolean(deps.openApp && task.repoPath && task.worktreePath && filmPolicy.factory?.verify?.e2e && e2eModeOf({ qaTargets: filmPolicy.qaTargets, factory: { verify: { e2e: filmPolicy.factory.verify.e2e } } } as never) === "start");
     let film = false;
     if (format === "video") {
       if (!videoImage) addNote("the video image is not built");
       else if (!hasVideo && !hasSteps) addNote("the browser run left neither a recording nor replayable steps");
       else if (!deps.video) addNote("the video pipeline is not wired");
+      else if (startsApp) film = true;
       else if (target?.reentrant === false) addNote("the QA target is not re-entrant");
       // A manifest naming a target luna.yaml does not know resolves to none: the film is not recorded against a guess.
       else if (targetName !== null && !target) addNote("the QA target is unknown or not re-entrant");
@@ -479,7 +493,9 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
         record: task.record ?? null,
         pack: { summary: facts_.summary, howToVerify: facts_.howToVerify, risk: facts_.risk, commitSha },
         e2eDir: facts.qaDir,
-        target: target ? { name: target.name, baseUrl: target.baseUrl, credential: target.credential ?? null } : null,
+        // The app does not run yet, but its address is known: the script writer is told where the film is recorded.
+        target: startsApp ? { name: "app", baseUrl: `http://${APP_ALIAS}:${filmPolicy.factory!.verify.e2e.start.port}`, credential: null } : target ? { name: target.name, baseUrl: target.baseUrl, credential: target.credential ?? null } : null,
+        ...(startsApp ? { app: (signal?: AbortSignal) => deps.openApp!({ taskId: task.id, repoPath: task.repoPath!, workspace: task.worktreePath!, commit: commitSha, attempt: FILM_APP_ATTEMPT + context.attempt * 10 + filmApps++, trust: trustOf(task), ...(signal ? { signal } : {}), onBlocked: (step, rows) => void Promise.all(blockedPayloads(rows, step).map((payload) => context.emit?.("sandbox.egress_blocked", payload))).catch(() => {}) }) } : {}),
         fixCards: card ? [card] : [],
         previousJobDir: card ? previous : null,
       });

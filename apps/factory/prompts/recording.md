@@ -19,6 +19,10 @@ The steps to replay, one JSON object on each line:
 Chapters of that run:
 {{context.video.chapters}}
 
+### Specs of the browser run
+The Playwright specs that the browser run kept, one for each scenario. They are in `/evidence/qa-specs/`, which is read-only.
+{{context.video.specs}}
+
 ### Target
 Target: {{context.video.target}}
 
@@ -34,7 +38,10 @@ The voice is made at the same time as your recording, so there is no narration y
 
 ## Procedure
 1. Use the `demo-recording` skill. Probe the target with `curl -sf <base URL>`. When the target is `(none)`, start the dev server from the `dev` or `start` script of `package.json`.
+   - A target with the name `app` is the app that the machine started for this recording, with its services and its data. Do not start a second one.
 2. Write the demo spec under `e2e/demo/`. Use the fixture as the skill says.
+   - When "Specs of the browser run" lists a spec for a scenario, read it. Take the actions and the locators of the scene from it: they passed on this app.
+   - Use the steps of the browser run only for a scenario that has no spec.
 3. The machine sets the two variables of the fixture: `LUNA_TIMELINE` is `/video-job/timeline.json` and `LUNA_TIMING` is `/out/files/video/timing.json`. The job folder `/video-job` is read-only. Its `timeline.json` has the scene ids and their planned lengths.
 4. Record into `/out/files/video/`. The recording must be `/out/files/video/recording.webm`.
 5. Answer.
