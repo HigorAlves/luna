@@ -68,6 +68,10 @@
       "development": "./src/sandbox/index.ts",
       "default": "./dist/sandbox/index.mjs"
     },
+    "./scan": {
+      "development": "./src/scan/index.ts",
+      "default": "./dist/scan/index.mjs"
+    },
     "./session-tools": {
       "development": "./src/session-tools/index.ts",
       "default": "./dist/session-tools/index.mjs"
@@ -135,6 +139,7 @@
       "./planning": "./dist/planning/index.mjs",
       "./projects": "./dist/projects/index.mjs",
       "./sandbox": "./dist/sandbox/index.mjs",
+      "./scan": "./dist/scan/index.mjs",
       "./session-tools": "./dist/session-tools/index.mjs",
       "./shared": "./dist/shared/index.mjs",
       "./ship": "./dist/ship/index.mjs",

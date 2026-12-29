@@ -680,6 +680,47 @@
                     "kind"
                   ]
                 },
+                "scan": {
+                  "type": "object",
+                  "properties": {
+                    "tool": {
+                      "type": "string",
+                      "enum": [
+                        "gitleaks",
+                        "osv",
+                        "trivy",
+                        "semgrep"
+                      ]
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "critical",
+                        "high",
+                        "medium",
+                        "low"
+                      ]
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "person": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "rule",
+                    "severity",
+                    "keys"
+                  ]
+                },
                 "unsure": {
                   "type": "boolean"
                 },
@@ -12212,6 +12253,47 @@
                             "kind"
                           ]
                         },
+                        "scan": {
+                          "type": "object",
+                          "properties": {
+                            "tool": {
+                              "type": "string",
+                              "enum": [
+                                "gitleaks",
+                                "osv",
+                                "trivy",
+                                "semgrep"
+                              ]
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "severity": {
+                              "type": "string",
+                              "enum": [
+                                "critical",
+                                "high",
+                                "medium",
+                                "low"
+                              ]
+                            },
+                            "keys": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "person": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "tool",
+                            "rule",
+                            "severity",
+                            "keys"
+                          ]
+                        },
                         "unsure": {
                           "type": "boolean"
                         },
@@ -12849,6 +12931,47 @@
                                 "source",
                                 "element",
                                 "kind"
+                              ]
+                            },
+                            "scan": {
+                              "type": "object",
+                              "properties": {
+                                "tool": {
+                                  "type": "string",
+                                  "enum": [
+                                    "gitleaks",
+                                    "osv",
+                                    "trivy",
+                                    "semgrep"
+                                  ]
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "severity": {
+                                  "type": "string",
+                                  "enum": [
+                                    "critical",
+                                    "high",
+                                    "medium",
+                                    "low"
+                                  ]
+                                },
+                                "keys": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "person": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "tool",
+                                "rule",
+                                "severity",
+                                "keys"
                               ]
                             },
                             "unsure": {
