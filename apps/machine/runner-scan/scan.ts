@@ -18,6 +18,8 @@ const input = JSON.parse(readFileSync(flag("input", "/in/stage.json"), "utf8")) 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const work = join(out, "tree");
 const TIMEOUT_MS = 8 * 60_000;
+/** The machine blanks SSL_CERT_FILE in each container, and Semgrep stops on an empty one. */
+const CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt";
 const MAX = 256 * 1024 * 1024;
 
 function git(args: string[], stdin?: string, env: Record<string, string> = {}): string {
@@ -77,7 +79,7 @@ const trivy = async (root: string): Promise<Raw[]> => {
 const semgrep = async (root: string, marks: boolean): Promise<Raw[]> => {
   const rules = join(db, "semgrep-rules", "default.yaml");
   if (!existsSync(rules)) throw new ToolError("semgrep has no rules yet");
-  const ran = await run("semgrep", ["scan", "--metrics", "off", "--disable-version-check", ...(marks ? [] : ["--disable-nosem"]), "--jobs", "2", "--config", rules, "--json", "--quiet", "."], root, { SEMGREP_SETTINGS_FILE: join(out, "semgrep-settings.yml"), SEMGREP_LOG_FILE: join(out, "semgrep.log") });
+  const ran = await run("semgrep", ["scan", "--metrics", "off", "--disable-version-check", ...(marks ? [] : ["--disable-nosem"]), "--jobs", "2", "--config", rules, "--json", "--quiet", "."], root, { SEMGREP_SETTINGS_FILE: join(out, "semgrep-settings.yml"), SEMGREP_LOG_FILE: join(out, "semgrep.log"), SSL_CERT_FILE: CERTIFICATES });
   if (ran.code !== 0) failed("semgrep", ran);
   return readSemgrep(parse("semgrep", ran.stdout), root);
 };
