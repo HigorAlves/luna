@@ -3,6 +3,8 @@
 // tests it and the image runs it. The rules follow video-director's check_timeline, adapted to ours.
 import { z } from "zod";
 
+import { spokenText } from "./spoken.ts";
+
 const Num = z.number().finite();
 
 export const Scene = z.object({
@@ -92,7 +94,7 @@ export function checkTimeline(tl: Timeline, opts: { scenarios: string[]; maxS?: 
 
   for (const s of scenes) {
     const span = s.end - s.start;
-    if (span > 0 && words(s.text) / span > MAX_WORDS_PER_S) warnings.push(`scene "${s.id}" narrates ${round(words(s.text) / span)} words/s, over ${MAX_WORDS_PER_S}`);
+    if (span > 0 && words(spokenText(s.text)) / span > MAX_WORDS_PER_S) warnings.push(`scene "${s.id}" narrates ${round(words(spokenText(s.text)) / span)} words/s, over ${MAX_WORDS_PER_S}`);
   }
 
   const claims = tl.facts.map((f) => f.claim);
