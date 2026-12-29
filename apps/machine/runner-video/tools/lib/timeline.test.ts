@@ -35,6 +35,12 @@ describe("checkTimeline", () => {
     expect(checkTimeline(long, { scenarios }).errors.join("\n")).toMatch(/240/);
   });
 
+  it("counts the words that the voice says of a marked value, not those that it shows", () => {
+    const price = "{$1,299.99|one thousand two hundred ninety nine dollars and ninety nine cents}";
+    const fast = { ...valid, scenes: valid.scenes.map((s) => (s.id === "end" ? { ...s, text: `It costs ${price}, not ${price}.` } : s)) };
+    expect(checkTimeline(fast, { scenarios }).warnings.join("\n")).toMatch(/"end" narrates 6\.\d+ words\/s/);
+  });
+
   it("accepts only plain scene ids: they name files and ffmpeg filter pads", () => {
     const odd = { ...valid, scenes: valid.scenes.map((s) => (s.id === "total" ? { ...s, id: "a];movie=/etc/passwd[x" } : s)) };
     expect(Timeline.safeParse(odd).success).toBe(false);
