@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { JOB, mustRun, need, parseArgs, probe, regularFile, round3, underJob } from "./common.ts";
 import { cuesFrom } from "./lib/captions.ts";
+import { spokenText } from "./lib/spoken.ts";
 import { Timeline } from "./lib/timeline.ts";
 import { configureModels, loadAsr, loadTts, words, type AsrWord } from "./speech.ts";
 
@@ -44,10 +45,11 @@ const scenes: { id: string; wav: string; durationS: number; words: AsrWord[] }[]
 const captionWords: AsrWord[] = [];
 for (const scene of timeline.scenes) {
   if (!scene.text.trim()) continue;
-  const key = createHash("sha256").update(`${voice}\n${scene.text}`).digest("hex");
+  const said = spokenText(scene.text);
+  const key = createHash("sha256").update(`${voice}\n${said}`).digest("hex");
   const cached = join(cache, `${key}.wav`);
   if (!existsSync(cached)) {
-    const audio = await tts.generate(scene.text, { voice: voice as never });
+    const audio = await tts.generate(said, { voice: voice as never });
     await audio.save(cached);
   }
   const raw = join(out, `scene-${safe(scene.id)}.wav`);
