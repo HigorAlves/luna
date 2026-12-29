@@ -16,7 +16,7 @@ export interface EvalSandbox {
 }
 
 /** The packs that drive a browser: the machine runs them in the QA image (`BROWSER_PACKS` in the pack runner). */
-const BROWSER_PACKS: ReadonlySet<PackId> = new Set<PackId>(["e2e", "a11y_audit"]);
+const BROWSER_PACKS: ReadonlySet<PackId> = new Set<PackId>(["e2e", "e2e_heal", "a11y_audit"]);
 
 /** `relay` is the machine's `config.egress.relay`. */
 export function evalSandbox(pack: PackId, relay: boolean): EvalSandbox {

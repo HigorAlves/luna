@@ -47,7 +47,7 @@ The text of `docs/agents/project-context.md` in this block holds the rules of th
 ## Procedure
 1. Use the target above. If no target is listed, start the dev server from the `dev` or `start` script of `package.json`, in the background. Wait for its URL.
 2. Read each spec that failed, and its error.
-3. Open the page in the browser and find why the spec failed.
+3. Open the page in the browser, as the `agent-browser` skill says, and find why the spec failed.
 4. Repair the spec with the Edit tool, as "Rules" says.
 5. Run all the specs as the `playwright-qa` skill says. Then read `/out/files/qa/pw/results.json`.
 6. Repair and run again while a scenario fails because of its spec. Correct each scenario at most 3 times.
@@ -70,7 +70,11 @@ Write `/out/files/qa/steps.md`: the numbered steps, what you saw and the scenari
 ## Rules
 - Change only how a spec finds an element and how long it waits.
 - Do not change, add or remove an `expect`. You may change the locator inside `expect(...)`. You may not change its matcher or its expected value.
-- Do not change a test title. Do not add `test.skip`, `test.fixme`, `test.fail`, `.only`, a `try` or a `.catch(`.
+- Do not change the `await` before an `expect`. Do not move an `expect` into an `if`, a loop, a callback or another block.
+- Do not put a `timeout` in a matcher. To wait longer, add a wait before the assertion, such as `await locator.waitFor()`.
+- Do not change the value of a name that a matcher compares with. Do not make the subject of an `expect` a fixed value.
+- Do not change a test title. Do not add `test.skip`, `test.fixme`, `test.fail`, `.only`, `retries`, a `try`, a `.catch(` or a `return`.
+- Do not add `.or(`, `page.route`, `page.setContent`, `page.evaluate`, `page.addInitScript` or `expect.extend`. The page is the app's own.
 - Do not write a new spec. Do not delete a spec.
 - The machine compares each spec with the spec of the last run. It refuses a repair that breaks these rules, and that scenario is then `fail`.
 - When the app is wrong and not the spec, do not repair the spec. The scenario is `fail`. Write what you saw in its `note`.
