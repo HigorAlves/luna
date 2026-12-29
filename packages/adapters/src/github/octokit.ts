@@ -346,6 +346,8 @@ export class OctokitGitHub implements GitHub {
     private readonly now: () => Date = () => new Date(),
     /** Fetches a photo from its host: it carries no token. */
     private readonly plain: typeof fetch = fetch,
+    /** The token is of GitHub Actions: only such a token gets, and needs, a permit for an upload. */
+    private readonly actionsToken: boolean = false,
   ) {}
 
   async avatar(login: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
@@ -1370,18 +1372,27 @@ export class OctokitGitHub implements GitHub {
     return { number: artifact.number, url: artifactPage(slug, number, artifact.number) };
   }
 
-  /** The two calls of GitHub's own `gh pr-artifact` extension (its REST reference does not list them): a token for this one file, then the file. */
+  /** The calls of GitHub's own `gh pr-artifact` extension (its REST reference does not list them): the file, and before it, for a token of GitHub Actions, a permit for this one file.
+   *  GitHub answers the permit call of a person's token with 404, and takes that token's file with no permit. */
   async uploadPrMedia(slug: string, number: number, name: string, data: Buffer, contentType: string): Promise<{ url: string }> {
     const { owner, repo } = repoRef(slug);
     const what = `uploading ${name} to ${slug}#${number}`;
     const { data: pr } = await call(what, () => this.octokit.rest.pulls.get({ owner, repo, pull_number: number }));
     const repositoryId = (pr as { base: { repo: { id: number } } }).base.repo.id;
-    const { data: grant } = await call(what, () =>
-      this.octokit.request("POST /repositories/{repository_id}/pulls/{pull_number}/artifacts/attachment-uploads", { repository_id: repositoryId, pull_number: number, name, size: data.length, content_type: contentType, headers: ARTIFACTS_API }),
-    );
+    const permit: { upload_token?: string } = {};
+    if (this.actionsToken) {
+      const { data: grant } = await call(what, () =>
+        this.octokit.request("POST /repositories/{repository_id}/pulls/{pull_number}/artifacts/attachment-uploads", { repository_id: repositoryId, pull_number: number, name, size: data.length, content_type: contentType, headers: ARTIFACTS_API }),
+      );
+      const token = (grant as { upload_token?: unknown }).upload_token;
+      // With no token the file would go out on the route of a person's token, which GitHub refuses to this one.
+      if (typeof token !== "string" || !token) throw new GitHubError(`${what} failed: GitHub's permit carries no upload token`);
+      permit.upload_token = token;
+    }
     const { data: asset } = await call(what, () =>
-      this.octokit.request("POST https://uploads.github.com/user-attachments/assets{?name,content_type,repository_id,upload_token}", {
-        name, content_type: contentType, repository_id: repositoryId, upload_token: (grant as { upload_token: string }).upload_token, data,
+      // A route for each case: Octokit leaves a `&` at the end of the address for a variable of the template that has no value.
+      this.octokit.request(`POST https://uploads.github.com/user-attachments/assets{?name,content_type,repository_id${permit.upload_token === undefined ? "" : ",upload_token"}}`, {
+        name, content_type: contentType, repository_id: repositoryId, ...permit, data,
         headers: { "content-type": "application/octet-stream", "content-length": data.length },
       }),
     );
@@ -1412,8 +1423,9 @@ function alertSeverity(level: string | null | undefined): AlertSeverity {
 }
 
 /** The real port, from a token. `doFetch` is the fetch every call goes through (bound to GitHub's hosts in the machine); absent, the platform's.
- *  `elsewhere` reads a file that GitHub keeps on another host, with no credential in the request; absent, the same one. */
-export function createGitHub(token: string, doFetch?: typeof fetch, elsewhere?: typeof fetch, options: GitHubFetchOptions = {}): GitHub {
+ *  `elsewhere` reads a file that GitHub keeps on another host, with no credential in the request; absent, the same one.
+ *  `actionsToken` says that the token is of GitHub Actions; absent, the run's own `GITHUB_ACTIONS` says it, as `gh pr-artifact` reads it. */
+export function createGitHub(token: string, doFetch?: typeof fetch, elsewhere?: typeof fetch, options: GitHubFetchOptions & { actionsToken?: boolean } = {}): GitHub {
   const octokit = new Octokit({
     auth: token,
     request: { fetch: githubFetch(doFetch, elsewhere, options) },
@@ -1427,5 +1439,5 @@ export function createGitHub(token: string, doFetch?: typeof fetch, elsewhere?: 
       onSecondaryRateLimit: () => false,
     },
   });
-  return new OctokitGitHub(octokit as unknown as OctokitLike, undefined, elsewhere ?? doFetch);
+  return new OctokitGitHub(octokit as unknown as OctokitLike, undefined, elsewhere ?? doFetch, options.actionsToken ?? process.env.GITHUB_ACTIONS === "true");
 }
