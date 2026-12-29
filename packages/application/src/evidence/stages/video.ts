@@ -5,7 +5,7 @@
 // model work is sub-runs of packs with derived run ids, as the plan stage does. Nothing a container or
 // a model wrote is trusted as a path: every file read back is a regular file under the sub-run's own
 // folder or the job dir (realpath, size cap), and the verdict is recomputed from the report's checks.
-import { cp, mkdir, opendir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, opendir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
 import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, QA_SPECS_MAX, QaSpec, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
@@ -462,47 +462,91 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       timeline = first.timeline;
     }
 
+    /** A person may see such a film although its critic would still improve it. No measurement failed, nothing on it must be hidden, and no defect is serious. */
+    const publishable = (j: Judged) => j.answer !== null && j.measured.length === 0 && !j.answer.defects.some((d) => d.priority === "P0");
+    /** The best round that could be published, with its files beside the job: the round after it can come out worse, or not at all. */
+    const keptDir = `${jobDir}-kept`;
+    let kept: { judged: Judged; rounds: number; timeline: Timeline; privacyNote: string | null } | null = null;
+    /** Whether the kept round is the better film: by the critic's mean score, then by its count of defects. */
+    const keptIsBetter = (j: Judged): boolean => {
+      if (!kept) return false;
+      const mean = (x: Judged) => { const all = Object.values(x.answer!.scores); return all.reduce((a, b) => a + b, 0) / all.length; };
+      const gap = mean(kept.judged) - mean(j);
+      return gap !== 0 ? gap > 0 : kept.judged.answer!.defects.length < j.answer!.defects.length;
+    };
     let rounds = 0;
+    /** Ends the film for `reason`. A round that was kept goes out in its place, after a usage limit too: a retry of the stage would spend all of it again for a film that we have. */
+    const stop = async (reason: string, extra: { video?: PackVideo; rateLimited?: boolean } = {}): Promise<VideoOutcome> => {
+      if (!kept || context.signal.aborted) return fail(reason, extra);
+      // The worse round goes aside first: a rename that fails must not leave the job with no film at all.
+      const worse = `${jobDir}-worse`;
+      await rename(jobDir, worse);
+      await rename(keptDir, jobDir);
+      await rm(worse, { recursive: true, force: true });
+      timeline = kept.timeline;
+      privacyNote = kept.privacyNote;
+      note(`the round before is kept: ${reason}`);
+      return finish(kept.judged, kept.rounds, "one_more_pass");
+    };
+
     let judged: Judged;
-    for (;;) {
-      const rendered = await render(timeline, recordNext, fixes > 0 ? `-${fixes + 1}` : "");
-      if (rendered) return fail(rendered.error, { rateLimited: rendered.rateLimited });
-      judged = await judge(timeline, fixes > 0 ? `-${fixes + 1}` : "");
-      rounds++;
-      if (judged.error && !judged.answer) return fail(judged.error, { rateLimited: judged.rateLimited });
-      if (judged.shipped) break;
-      if (fixes >= regenerate) {
-        const weakest = judged.answer?.weakestScene ?? "unknown";
-        return fail(`the critic did not pass the ${fixes === 1 ? "second" : `last (${rounds})`} round: ${weakest}${hitKinds.length > 0 ? `; still on screen: ${hitKinds.join(", ")}` : ""}`, { video: await packVideo(judged, rounds, "degraded") });
+    const film = async (): Promise<VideoOutcome> => {
+      for (;;) {
+        const rendered = await render(timeline, recordNext, fixes > 0 ? `-${fixes + 1}` : "");
+        if (rendered) return stop(rendered.error, { rateLimited: rendered.rateLimited });
+        judged = await judge(timeline, fixes > 0 ? `-${fixes + 1}` : "");
+        rounds++;
+        if (judged.error && !judged.answer) return stop(judged.error, { rateLimited: judged.rateLimited });
+        if (judged.shipped) return finish(judged, rounds, "ship");
+        if (fixes >= regenerate) {
+          if (publishable(judged)) return keptIsBetter(judged) ? stop("the critic liked it better") : finish(judged, rounds, "one_more_pass");
+          const weakest = judged.answer?.weakestScene ?? "unknown";
+          return stop(`the critic did not pass the ${fixes === 1 ? "second" : `last (${rounds})`} round: ${weakest}${hitKinds.length > 0 ? `; still on screen: ${hitKinds.join(", ")}` : ""}`, { video: await packVideo(judged, rounds, "degraded") });
+        }
+        const machines = judged.answer?.defects.find((d) => d.priority !== "P2" && onLastScene(d));
+        if (machines && cardsOf(judged).length === 0) {
+          if (publishable(judged)) return finish(judged, rounds, "one_more_pass");
+          return stop(`the critic did not pass the machine's own last scene: ${safeLine(machines.symptom).slice(0, 200)}`, { video: await packVideo(judged, rounds, "degraded") });
+        }
+        if (publishable(judged) && !keptIsBetter(judged)) {
+          await rm(keptDir, { recursive: true, force: true });
+          await cp(jobDir, keptDir, { recursive: true });
+          kept = { judged, rounds, timeline, privacyNote };
+        }
+        const fixed = await scripted("video_fix", [...input.fixCards, ...cardsOf(judged)], timeline, fixes === 0 ? "fix" : `fix${fixes + 1}`);
+        if ("error" in fixed) return stop(fixed.error, { rateLimited: fixed.rateLimited });
+        recordNext = demoChanged(timeline, fixed.timeline);
+        timeline = fixed.timeline;
+        fixes++;
       }
-      const machines = judged.answer?.defects.find((d) => d.priority !== "P2" && onLastScene(d));
-      if (machines && cardsOf(judged).length === 0) return fail(`the critic did not pass the machine's own last scene: ${safeLine(machines.symptom).slice(0, 200)}`, { video: await packVideo(judged, rounds, "degraded") });
-      const fixed = await scripted("video_fix", [...input.fixCards, ...cardsOf(judged)], timeline, fixes === 0 ? "fix" : `fix${fixes + 1}`);
-      if ("error" in fixed) return fail(fixed.error, { rateLimited: fixed.rateLimited });
-      recordNext = demoChanged(timeline, fixed.timeline);
-      timeline = fixed.timeline;
-      fixes++;
+    };
+    try {
+      return await film();
+    } finally {
+      await rm(keptDir, { recursive: true, force: true }).catch(() => {});
     }
 
-    const video = await packVideo(judged, rounds, "ship");
-    const media: Media[] = [];
-    for (const [rel, kind, label] of [
-      ["walkthrough.mp4", "video", "walkthrough.mp4"],
-      ["cover.jpg", "cover", "cover.jpg"],
-      ["captions.srt", "captions", "captions.srt"],
-      ["captions.vtt", "captions", "captions.vtt"],
-      ["chapters.json", "report", "chapters.json"],
-      ["qa/transcript.txt", "report", "transcript.txt"],
-      ["meta.json", "report", "meta.json"],
-      ["qa/beats_sheet.jpg", "screenshot", "beats_sheet.jpg"],
-    ] as const) {
-      const path = await trusted(jobDir, rel, RECORDING_MAX);
-      if (path) media.push({ kind, label, url: path });
+    async function finish(j: Judged, count: number, verdict: "ship" | "one_more_pass"): Promise<VideoOutcome> {
+      const video = await packVideo(j, count, verdict);
+      const media: Media[] = [];
+      for (const [rel, kind, label] of [
+        ["walkthrough.mp4", "video", "walkthrough.mp4"],
+        ["cover.jpg", "cover", "cover.jpg"],
+        ["captions.srt", "captions", "captions.srt"],
+        ["captions.vtt", "captions", "captions.vtt"],
+        ["chapters.json", "report", "chapters.json"],
+        ["qa/transcript.txt", "report", "transcript.txt"],
+        ["meta.json", "report", "meta.json"],
+        ["qa/beats_sheet.jpg", "screenshot", "beats_sheet.jpg"],
+      ] as const) {
+        const path = await trusted(jobDir, rel, RECORDING_MAX);
+        if (path) media.push({ kind, label, url: path });
+      }
+      note(`ready after ${count} round${count === 1 ? "" : "s"}${verdict === "ship" ? "" : ", with points that the critic would still improve"}`);
+      return { ok: true, video, media, jobDir, usage: { ...spent }, ...(privacyNote ? { note: privacyNote } : {}) };
     }
-    note(`ready after ${rounds} round${rounds === 1 ? "" : "s"}`);
-    return { ok: true, video, media, jobDir, usage: { ...spent }, ...(privacyNote ? { note: privacyNote } : {}) };
 
-    async function packVideo(j: Judged, count: number, verdict: "ship" | "degraded"): Promise<PackVideo> {
+    async function packVideo(j: Judged, count: number, verdict: "ship" | "one_more_pass" | "degraded"): Promise<PackVideo> {
       const meta = (await readJson(jobDir, "meta.json", SMALL)) as { durationS?: unknown } | null;
       const transcriptPath = await trusted(jobDir, "qa/transcript.txt", SMALL);
       return {

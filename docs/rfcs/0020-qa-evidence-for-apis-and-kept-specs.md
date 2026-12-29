@@ -1,7 +1,7 @@
 # RFC 0020 — QA evidence for APIs and kept specs: a Swagger run, Playwright Test specs, a healer and a working upload
 
 - **Author:** Higor Alves
-- **Status:** Proposed (2026-12-28); set to Accepted when the PR is merged
+- **Status:** Accepted (2026-12-29)
 - **Created:** 2026-12-28
 - **Discussion:** the PR that adds this file
 - **Related:** [RFC 0005](./0005-software-factory-v1-5.md) (typed decisions and the video Evidence Pack), [RFC 0009](./0009-sandbox-state-of-the-art.md) (the app's container and its network), [RFC 0013](./0013-designer-agents.md) (the steps after a browser run), [RFC 0015](./0015-headless-backend-for-luna-notch.md) (settings live in the machine)
@@ -211,4 +211,6 @@ What differs from the first text of this RFC, and what is open:
 - **Luna.** The QA tab is the one editor of the two keys: the Advanced tab does not show them and refuses them in its text.
 - **The `e2e` eval passed 4 of 4 with the new driver** (2026-12-29). Its first run passed too, but by the fallback driver: the path guard of the stage had refused the run of the specs. A pass of this eval does not say which driver ran, so read the packet.
 - **A real run on a sample repository** (2026-12-29) used the machine's own stages, real models and real containers. The healer repaired a wrong locator, and the guard accepted it. The second browser run of the card used the specs of the first and wrote none.
-- **No film passed its critic yet.** The film is made whole and measures clean, but the critic asked for one more pass each time, so Evidence published captures. No real card has run any of this.
+- **A film no longer needs the critic's pass.** No film of the real run passed its critic, though each measured clean. The owner decided on 2026-12-29 that such a film is published with the critic's points, when no defect is a P0.
+- **A big ticket films its first 8 browser scenarios.** The last scene lists every scenario with its result, and says which ones are not filmed.
+- **No real ticket has run any of this.**

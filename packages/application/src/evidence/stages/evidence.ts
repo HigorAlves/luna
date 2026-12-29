@@ -317,6 +317,8 @@ const fileExists = (path: string): Promise<boolean> => stat(path).then((s) => s.
 
 /** The app sessions of the film are numbered apart from those of the browser run (`attempt * 10 + run`), so a name is never used twice for a card. */
 const FILM_APP_ATTEMPT = 9000;
+/** How many scenarios the film demos; its last scene lists every one of the ticket. */
+const FILM_DEMOS = 8;
 
 /** The change's Evidence Pack: a format picked from the record and the browser run, the pack assembled on the host, a local copy of its media, the pack on the task. */
 export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
@@ -486,12 +488,17 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
         howToVerify,
         now: now(),
       });
+      const cases = approvedCases(context.approvals);
+      const filmed = browserCases(cases);
+      // By place and not by title: two scenarios of a plan can have the same one.
+      const unseen = new Set(filmed.slice(FILM_DEMOS).map((c) => cases.indexOf(c)));
       const out = await deps.video(context, {
         // The film shows what a browser can show: the browser run's scenarios. The rest are proven by their tests (the site card's 25 scenarios,
         // 22 of them checked by tests or by reading, asked for 25 demo scenes and fell back to captures).
-        scenarios: browserCases(approvedCases(context.approvals)),
+        // A big ticket shows its first ones. With more, each has too little time to be seen, or there is no film because it does not fit its limit.
+        scenarios: filmed.slice(0, FILM_DEMOS),
         // The last card names every scenario of the ticket, those of the tests and of the review too, from the results on record.
-        checklist: scenarioInputs.map((x) => ({ text: x.text, state: x.result === "pass" ? ("pass" as const) : x.result === "fail" ? ("fail" as const) : ("open" as const), ...(x.provenBy === "verify" ? { note: "judged by Verify" } : x.result === "partial" || x.result === "skipped" ? { note: x.result } : {}) })),
+        checklist: scenarioInputs.map((x, i) => ({ text: x.text, state: x.result === "pass" ? ("pass" as const) : x.result === "fail" ? ("fail" as const) : ("open" as const), ...(x.provenBy === "verify" ? { note: "judged by Verify" } : unseen.has(i) ? { note: "not filmed" } : x.result === "partial" || x.result === "skipped" ? { note: x.result } : {}) })),
         record: task.record ?? null,
         pack: { summary: facts_.summary, howToVerify: facts_.howToVerify, risk: facts_.risk, commitSha },
         e2eDir: facts.qaDir,
