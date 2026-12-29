@@ -1020,7 +1020,7 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
   const passing = answered({ verdict: "pass", summary: "ok", criteria: [row("login works", "pass"), row("logout works", "pass")], healed: [{ scenario: "login works", change: "the button is found by its role" }] });
 
   /** A stage whose first browser run leaves two specs, one failed, and whose healer does `heal` to the folder before it answers `healed`. */
-  function harness(opts: { heal?: (pw: string) => void; healed?: StageResult; rounds?: number; first?: (pw: string) => void; choice?: string; stateDir?: boolean } = {}) {
+  function harness(opts: { heal?: (pw: string, round: number) => void; healed?: StageResult | ((round: number) => StageResult); rounds?: number; first?: (pw: string) => void; choice?: string; choices?: string[]; stateDir?: boolean } = {}) {
     const stateDir = mkdtempSync(join(tmpdir(), "e2e-heal-"));
     const ctx = { ...context(), approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases } }] } as unknown as StageContext;
     const out = join(stateDir, "runs", ctx.runId, "out");
@@ -1033,6 +1033,7 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
         writeFileSync(join(pw, LOGOUT), spec("logout works", "#sign-out"));
         writeFileSync(join(pw, "results.json"), JSON.stringify({ recording: null, scenarios: [{ n: 1, title: "login works", spec: LOGIN, status: "failed", error: "Error: locator('#sign-in') not found" }, { n: 2, title: "logout works", spec: LOGOUT, status: "passed", error: null }] }));
       });
+    let round = 0;
     const runPack = vi.fn(async (_c: StageContext, extra?: { qaSpecs?: unknown }, pack?: string) => {
       const heal = pack === "e2e_heal";
       calls.push({ pack: pack ?? "e2e", qaSpecs: extra?.qaSpecs, files: existsSync(pw) ? readdirSync(pw).sort() : [], stale: existsSync(join(out, "stale.txt")) });
@@ -1042,11 +1043,13 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
         leave(pw);
         return failing;
       }
-      (opts.heal ?? ((folder: string) => writeFileSync(join(folder, LOGIN), spec("login works", "role=button[name=Sign in]"))))(pw);
-      return opts.healed ?? passing;
+      round++;
+      (opts.heal ?? ((folder: string) => writeFileSync(join(folder, LOGIN), spec("login works", "role=button[name=Sign in]"))))(pw, round);
+      return typeof opts.healed === "function" ? opts.healed(round) : (opts.healed ?? passing);
     });
     const policy = async () => ({ qa: "web" as const, factory: { verify: { env_flake_retries: 1, e2e: { ...FACTORY_DEFAULTS.verify.e2e, heal_rounds: opts.rounds ?? 2 } } } });
-    const decide = vi.fn<Decide>(async () => cause(opts.choice ?? "test_bug"));
+    const choices = [...(opts.choices ?? [])];
+    const decide = vi.fn<Decide>(async () => cause(choices.shift() ?? opts.choice ?? "test_bug"));
     const run = () => e2eRunner({ ...ports, runPack: runPack as never, detectWeb: async () => true, decide, overrides: async () => ({}), policy, ...(opts.stateDir === false ? {} : { stateDir }) })(ctx);
     return { run, calls, runPack, pw };
   }
@@ -1080,6 +1083,7 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
 
   it("refuses a heal that deletes a spec or writes a new one", async () => {
     const gone = await harness({ heal: (pw) => rmSync(join(pw, LOGOUT)) }).run();
+    expect(gone.outcome).toBe("fail");
     expect(gone.detail).toMatchObject({ healRefused: [{ scenario: "logout works", spec: LOGOUT, reason: "the heal deleted the spec" }] });
     const added = await harness({ heal: (pw) => writeFileSync(join(pw, "3-extra.spec.ts"), spec("extra", "#x")) }).run();
     expect(added.outcome).toBe("fail");
@@ -1114,7 +1118,96 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
       },
     });
     await h.run();
-    expect(h.calls[1]).toMatchObject({ qaSpecs: [{ name: LOGIN, scenario: "", error: null }], files: [LOGIN] });
+    expect(h.calls[1]).toMatchObject({ qaSpecs: [{ name: LOGIN, scenario: "login works", error: null }], files: [LOGIN] });
+  });
+
+  it("reads no spec through a linked folder: the container wrote the path, and a link could name another run's specs", async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "e2e-other-run-"));
+    writeFileSync(join(elsewhere, LOGIN), spec("login works", "#of-another-card"));
+    for (const linked of ["pw", "qa"]) {
+      const h = harness({
+        first: (pw) => {
+          const folder = linked === "pw" ? pw : join(pw, "..");
+          if (linked === "qa") {
+            mkdirSync(join(elsewhere, "pw"), { recursive: true });
+            writeFileSync(join(elsewhere, "pw", LOGIN), spec("login works", "#of-another-card"));
+          }
+          rmSync(folder, { recursive: true });
+          symlinkSync(elsewhere, folder);
+        },
+      });
+      const result = await h.run();
+      expect(h.calls.map((c) => c.pack), linked).toEqual(["e2e"]);
+      expect(result.outcome).toBe("fail");
+    }
+  });
+
+  it("names a spec's scenario by its number, so the mark does not depend on what the run wrote of its title", async () => {
+    for (const results of [null, "not json", JSON.stringify({ scenarios: [{ n: 1, title: "Login works!", spec: LOGIN, status: "timedOut" }] })]) {
+      const h = harness({
+        first: (pw) => {
+          writeFileSync(join(pw, LOGIN), spec("login works", "#sign-in"));
+          writeFileSync(join(pw, LOGOUT), spec("logout works", "#sign-out"));
+          if (results !== null) writeFileSync(join(pw, "results.json"), results);
+        },
+      });
+      const result = await h.run();
+      expect((h.calls[1]!.qaSpecs as Array<{ scenario: string }>).map((told) => told.scenario), String(results)).toEqual(["login works", "logout works"]);
+      const rows = (result.detail as { manifest: Array<{ title: string; healed?: boolean }> }).manifest;
+      expect(rows.map((r) => [r.title, r.healed ?? false]), String(results)).toEqual([["login works", true], ["logout works", false]]);
+    }
+  });
+
+  it("tells the healer how a scenario ended when the run gave no error text: it did not pass", async () => {
+    const h = harness({
+      first: (pw) => {
+        writeFileSync(join(pw, LOGIN), spec("login works", "#sign-in"));
+        writeFileSync(join(pw, "results.json"), JSON.stringify({ scenarios: [{ n: 1, title: "login works", spec: LOGIN, status: "timedOut", error: null }] }));
+      },
+    });
+    await h.run();
+    expect(h.calls[1]!.qaSpecs).toEqual([{ name: LOGIN, scenario: "login works", error: "ended as timedOut" }]);
+  });
+
+  it("keeps the failure that started the heal when the heal run is no answer: it escalated, crashed, threw, or nothing says why it failed", async () => {
+    const escalated: StageResult = { outcome: "escalated", detail: { escalation: "blocked", reason: "the app did not start" } };
+    const crashed: StageResult = { outcome: "fail", detail: { error: "the e2e pack gave no verdict" } };
+    for (const healed of [escalated, crashed, "throws"] as const) {
+      const h = harness({
+        healed: () => {
+          if (healed === "throws") throw new Error("docker is down");
+          return healed;
+        },
+        heal: () => {},
+      });
+      const result = await h.run();
+      expect(h.calls.map((c) => c.pack), JSON.stringify(healed)).toEqual(["e2e", "e2e_heal"]);
+      expect(result.outcome, JSON.stringify(healed)).toBe("fail");
+      expect(result.detail).toMatchObject({ cause: "test_bug", summary: "login broke" });
+      expect(result.findings!.map((f) => f.title)).toEqual(["scenario failed (test_bug): login works"]);
+    }
+  });
+
+  it("stops the heal when a healed run fails for another cause: a product bug goes to Build, a flake is run again", async () => {
+    const product = harness({ healed: failing, choices: ["test_bug", "product_bug"] });
+    const sent = await product.run();
+    expect(product.calls.map((c) => c.pack)).toEqual(["e2e", "e2e_heal"]);
+    expect(sent.detail).toMatchObject({ cause: "product_bug" });
+    expect(sent.findings!.map((f) => [f.title, /cause: (\w+)/.exec(f.body)?.[1]])).toEqual([["scenario failed: login works", "product_bug"]]);
+    const flake = harness({ healed: failing, choices: ["test_bug", "env_flake"] });
+    await flake.run();
+    expect(flake.calls.map((c) => c.pack)).toEqual(["e2e", "e2e_heal", "e2e"]);
+  });
+
+  it("checks each round against the specs it started from, and marks what changed since the failed run", async () => {
+    const refusedLate = harness({ healed: failing, heal: (pw, round) => writeFileSync(join(pw, LOGIN), round === 1 ? spec("login works", "#login") : spec("login works", "#login", "Hello")) });
+    const refused = await refusedLate.run();
+    expect(refusedLate.calls.map((c) => c.pack)).toEqual(["e2e", "e2e_heal", "e2e_heal"]);
+    expect(refused.detail).toMatchObject({ healRefused: [{ scenario: "login works", spec: LOGIN, reason: expect.stringContaining("changed an assertion") }] });
+    const late = harness({ healed: (round) => (round === 1 ? failing : passing), heal: (pw, round) => (round === 1 ? writeFileSync(join(pw, LOGIN), spec("login works", "#login")) : undefined) });
+    const passed = await late.run();
+    expect(passed.outcome).toBe("pass");
+    expect(passed.detail).toMatchObject({ healed: [{ scenario: "login works", spec: LOGIN }] });
   });
 });
 

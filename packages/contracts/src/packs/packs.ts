@@ -1499,8 +1499,9 @@ export const PACKS: Record<Exclude<PackId, DecisionPackId>, AgentPack> & Record<
     kind: "agent",
     agent: "spec-healer",
     helpers: [],
-    skills: ["playwright-qa", "qa-targets"],
-    access: access(READ_ONLY, { write: true, commands: ["curl", "node", "npx", "command -v", "qa-fill"] }),
+    skills: ["playwright-qa", "agent-browser", "qa-targets"],
+    // What its prompt orders, and no more than the browser run has: a package manager to start the app when the machine did not, a browser to look at the page.
+    access: access(READ_ONLY, { write: true, commands: ["curl", "node", "npm", "pnpm", "npx", "agent-browser", "npx agent-browser", "command -v", "qa-fill"] }),
     writable: true,
     maxTurns: 40,
     timeoutMs: 15 * MINUTE,

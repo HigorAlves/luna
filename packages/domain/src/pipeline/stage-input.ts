@@ -121,6 +121,7 @@ export const WORK_SCALING: Partial<Record<PackId, { measure: keyof Work; per: nu
   code_map: { measure: "criteria", per: 6, max: 3 },
   verifying: { measure: "scenarios", per: 10, max: 4 },
   e2e: { measure: "scenarios", per: 8, max: 4 },
+  e2e_heal: { measure: "scenarios", per: 8, max: 4 },
   a11y_audit: { measure: "scenarios", per: 8, max: 3 },
   design_parity: { measure: "captures", per: 12, max: 3 },
   ci_watch: { measure: "checks", per: 3, max: 4 },

@@ -41,6 +41,8 @@ describe("limits that grow with the work", () => {
   it("scales the browser and UI packs by the scenarios or captures they cover", () => {
     expect(at("e2e", { scenarios: 17 })).toMatchObject({ maxTurns: times("e2e", 3).maxTurns, by: "scenarios×3" });
     expect(at("a11y_audit", { scenarios: 17 })).toMatchObject({ maxTurns: times("a11y_audit", 3).maxTurns, by: "scenarios×3" });
+    // The healer runs every scenario again, as the browser run does.
+    expect(at("e2e_heal", { scenarios: 17 })).toMatchObject({ maxTurns: times("e2e_heal", 3).maxTurns, by: "scenarios×3" });
     expect(at("design_parity", { captures: 30 })).toEqual({ ...times("design_parity", 3), by: "captures×3" });
   });
 
