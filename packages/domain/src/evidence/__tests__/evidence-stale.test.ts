@@ -31,6 +31,11 @@ describe("staleParts", () => {
     expect(staleParts(pack(), now({ e2eRunId: "run-2" }))).not.toContain("film");
   });
 
+  it("the film is stale when a result changed with no newer browser run, as Verify's own verdict can: its last scene shows each result", () => {
+    expect(staleParts(pack(), now({ results: ["fail"] }))).toEqual(["text", "film"]);
+    expect(staleParts(pack(), now({ results: ["pass", "pass"] }))).toEqual(["text", "film"]);
+  });
+
   it("the film is stale when the paths changed between the commits touch a rendered surface, and unknown paths count as touching", () => {
     expect(staleParts(pack(), now({ changedPaths: ["web/cart.tsx"] }))).toEqual(["text", "film"]);
     expect(staleParts(pack(), now({ changedPaths: null }))).toEqual(["text", "film"]);

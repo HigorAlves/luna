@@ -351,6 +351,19 @@ describe("videoPipeline", () => {
       expect(told("video_qa")).toBe(100);
     });
 
+    it("keeps a time for the writer when the budget is very small", async () => {
+      const h = harness({ config: { budgetS: 6 } });
+      await h.pipeline(h.context(), h.input({ checklist: Array.from({ length: 30 }, (_, i) => ({ text: `s${i}`, state: "pass" as const })) }));
+      expect(h.calls.find((c) => c.pack === "video_script")!.extra.video!.budgetS).toBeGreaterThan(0);
+    });
+
+    it("asks no fixer when the critic names only the machine's own scene: it stops with what the critic saw", async () => {
+      const h = harness({ critics: [{ ...rejectAnswer, defects: [{ t: 58, scene: "scenarios", element: "list", symptom: "a row runs over the caption", mechanism: "m", fix: "f", priority: "P0" }], weakestScene: "scenarios" }] });
+      const out = await h.pipeline(h.context(), h.input({ checklist }));
+      expect(out).toMatchObject({ ok: false, degrade: "captures", reason: expect.stringMatching(/last scene.*a row runs over the caption/) });
+      expect(h.calls.some((c) => c.pack === "video_fix")).toBe(false);
+    });
+
     it("gives the fixer the film without the checklist, and no defect of that scene: the machine made it", async () => {
       const critic = { ...rejectAnswer, defects: [...rejectAnswer.defects, { t: 58, scene: "scenarios", element: "list", symptom: "reword the second row", mechanism: "m", fix: "f", priority: "P1" }] };
       const h = harness({ critics: [critic, shipAnswer] });
@@ -416,7 +429,8 @@ describe("videoPipeline", () => {
     expect(out.ok).toBe(true);
     expect(again.calls.map((c) => c.pack)).toEqual(["video_fix", "video_qa"]);
     expect(again.calls[0]!.extra.video!.fixCards).toEqual([card]);
-    expect((again.calls[0]!.extra.video!.timeline as { meta: { dur: number } }).meta.dur).toBe(60);
+    // The film without its last scene: that one is the machine's, and it is made again.
+    expect((again.calls[0]!.extra.video!.timeline as { meta: { dur: number } }).meta.dur).toBe(56);
     if (out.ok) expect(out.jobDir).toBe(join(stateDir, "runs", "run-2-video"));
     expect(again.tools.map((t) => t.tool)).toEqual(["narrate", "cards", "compose", "measure", "frames"]);
   });

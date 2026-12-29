@@ -8,7 +8,7 @@ when_to_use: Use in the video_qa stage.
 
 ## The sheets
 
-The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after each scene starts. The hook sheet has a frame every half second from 0 to 3 s. The phone sheet has one small frame each second. Open each image when your engine can read images. When it cannot, judge from the rest and say so.
+The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after each scene starts, and 2 s after the last one starts. The hook sheet has a frame every half second from 0 to 3 s. The phone sheet has one small frame each second. Open each image when your engine can read images. When it cannot, judge from the rest and say so.
 
 ## Order
 

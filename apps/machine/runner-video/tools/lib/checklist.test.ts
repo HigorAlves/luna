@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHECKLIST_ROWS, type ChecklistItem, checklistSeconds, withChecklist, withoutChecklist } from "./checklist.ts";
+import { CHECKLIST_ROWS, type ChecklistItem, ROWS_PER_PAGE, checklistRows, checklistSeconds, withChecklist, withoutChecklist } from "./checklist.ts";
 import { Timeline, checkTimeline } from "./timeline.ts";
 
 const film: Timeline = {
@@ -55,8 +55,22 @@ describe("the checklist that ends a film", () => {
     expect(withChecklist(tl, [pass("a")])).toEqual(tl);
   });
 
-  it("leaves a film with no scenario as the model wrote it, and takes another id when a scene has its own", () => {
-    expect(withChecklist(film, [])).toEqual(film);
+  it("takes at most a quarter of the film's time, and one page however short the film is", () => {
+    expect(checklistRows(240)).toBe(CHECKLIST_ROWS);
+    expect(checklistRows(60)).toBe(2 * ROWS_PER_PAGE);
+    expect(checklistRows(30)).toBe(ROWS_PER_PAGE);
+    expect(checklistRows(5)).toBe(ROWS_PER_PAGE);
+    const short = withChecklist(film, Array.from({ length: 20 }, (_, i) => pass(`s${i}`)), checklistRows(30));
+    expect(short.scenes.at(-1)!.card).toMatchObject({ sub: "20 of 20 passed", more: 12 });
+    expect(short.meta.dur - 36).toBeCloseTo(checklistSeconds(ROWS_PER_PAGE), 5);
+  });
+
+  it("still ends a film that has no scenario on record: the writer makes no end", () => {
+    expect(withChecklist(film, []).scenes.at(-1)).toMatchObject({ text: "That is the change.", card: { heading: "That is the change", role: "end" } });
+    expect(withChecklist(film, []).scenes.at(-1)!.card).not.toHaveProperty("items");
+  });
+
+  it("takes another id when a scene has its own", () => {
     const taken = { ...film, scenes: film.scenes.map((s) => (s.id === "save10" ? { ...s, id: "scenarios" } : s)) };
     expect(withChecklist(taken, [pass("a")]).scenes.map((s) => s.id)).toEqual(["hook", "scenarios", "scenarios-2"]);
   });

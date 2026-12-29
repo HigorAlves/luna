@@ -19,8 +19,16 @@ export function checklistSeconds(rows: number): number {
   return Math.round(seconds * 10) / 10;
 }
 
+/** How many rows a film of `budgetS` seconds has the time for: the list takes a quarter of it at most, and never less than one page. */
+export function checklistRows(budgetS: number): number {
+  let rows = CHECKLIST_ROWS;
+  while (rows > ROWS_PER_PAGE && checklistSeconds(rows) > budgetS / 4) rows -= ROWS_PER_PAGE;
+  return rows;
+}
+
 function said(items: readonly ChecklistItem[]): string {
   const all = items.length;
+  if (all === 0) return "That is the change.";
   const passed = items.filter((item) => item.state === "pass").length;
   if (all === 1) return `That is the change. The scenario of this ticket ${passed === 1 ? "passed" : "did not pass"}.`;
   if (passed === all) return `That is the change. ${all === 2 ? "Both" : `All ${all}`} scenarios of this ticket passed.`;
@@ -34,17 +42,17 @@ export function withoutChecklist(tl: Timeline): Timeline {
   return { ...tl, meta: { ...tl.meta, dur: scenes.at(-1)!.end }, scenes };
 }
 
-/** The film with the checklist as its end; a ticket with no scenario keeps the end that the writer made. */
-export function withChecklist(tl: Timeline, items: readonly ChecklistItem[]): Timeline {
-  if (items.length === 0) return tl;
+/** The film with the checklist as its end, `rows` of it at most; with no scenario on record the end only closes the film, since no writer makes one. */
+export function withChecklist(tl: Timeline, items: readonly ChecklistItem[], rows: number = CHECKLIST_ROWS): Timeline {
   const film = withoutChecklist(tl);
   const taken = new Set(film.scenes.map((scene) => scene.id));
   let id = SCENE_ID;
   for (let n = 2; taken.has(id); n++) id = `${SCENE_ID}-${n}`;
   const start = film.meta.dur;
-  const end = Math.round((start + checklistSeconds(items.length)) * 1000) / 1000;
+  const end = Math.round((start + Math.max(PAGE_MIN_S, checklistSeconds(Math.min(items.length, rows)))) * 1000) / 1000;
   const passed = items.filter((item) => item.state === "pass").length;
-  const more = items.length - CHECKLIST_ROWS;
-  const card = { heading: "What was tested", sub: `${passed} of ${items.length} passed`, role: "end" as const, items: items.slice(0, CHECKLIST_ROWS), ...(more > 0 ? { more } : {}) };
-  return { ...film, meta: { ...film.meta, dur: end }, scenes: [...film.scenes, { id, title: "What was tested", kind: "card", start, end, text: said(items), card }] };
+  const more = items.length - rows;
+  const heading = items.length > 0 ? "What was tested" : "That is the change";
+  const card = { heading, role: "end" as const, ...(items.length > 0 ? { sub: `${passed} of ${items.length} passed`, items: items.slice(0, rows) } : {}), ...(more > 0 ? { more } : {}) };
+  return { ...film, meta: { ...film.meta, dur: end }, scenes: [...film.scenes, { id, title: heading, kind: "card", start, end, text: said(items), card }] };
 }

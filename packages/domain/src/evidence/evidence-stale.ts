@@ -33,7 +33,9 @@ export function staleParts(previous: EvidencePack | null, now: StaleNow): StaleP
   const parts: StalePart[] = ["text"];
   const newerRun = now.e2eRunId !== source.e2eRunId;
   const before = previous.scenarios.map((s) => s.result);
-  const changedResult = newerRun && (now.results.length !== before.length || now.results.some((r, i) => r !== before[i]) || now.stepsSha !== source.stepsSha);
-  if (now.scenariosKey !== source.scenariosKey || changedResult || now.changedPaths === null || touchesRenderedSurface(now.changedPaths)) parts.push("film");
+  // The film's last scene shows each result: a tick must not outlive a pass, whichever of the browser run and Verify changed it.
+  const changedResult = now.results.length !== before.length || now.results.some((r, i) => r !== before[i]);
+  const changedSteps = newerRun && now.stepsSha !== source.stepsSha;
+  if (now.scenariosKey !== source.scenariosKey || changedResult || changedSteps || now.changedPaths === null || touchesRenderedSurface(now.changedPaths)) parts.push("film");
   return parts;
 }
