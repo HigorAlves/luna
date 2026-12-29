@@ -1378,7 +1378,8 @@ export type CheckContext = z.infer<typeof CheckContext>;
 export const EvidencePack = z.object({
   summary: z.string(),
   format: z.enum(["video", "captures", "text"]),
-  scenarios: z.array(z.object({ text: z.string(), test: z.string().nullable(), result: z.enum(["pass", "fail", "partial", "skipped", "not_run"]) })),
+  /** `healed`: the spec healer repaired the Playwright spec of this scenario within the guard's rule (RFC 0020); absent on the others. */
+  scenarios: z.array(z.object({ text: z.string(), test: z.string().nullable(), result: z.enum(["pass", "fail", "partial", "skipped", "not_run"]), healed: z.boolean().optional() })),
   findings: z.array(z.string()),
   /** Changes outside what the plan mapped. */
   outOfMap: z.array(z.string()),

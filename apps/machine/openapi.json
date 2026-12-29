@@ -7534,6 +7534,9 @@
                         "skipped",
                         "not_run"
                       ]
+                    },
+                    "healed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
