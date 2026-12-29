@@ -8,7 +8,7 @@ when_to_use: Use in the video_qa stage.
 
 ## The sheets
 
-The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after each scene starts. The hook sheet has a frame every half second from 0 to 3 s. The phone sheet has one small frame each second. Open each image when your engine can read images. When it cannot, judge from the rest and say so.
+The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after each scene starts, and 2 s after the last one starts. The hook sheet has a frame every half second from 0 to 3 s. The phone sheet has one small frame each second. Open each image when your engine can read images. When it cannot, judge from the rest and say so.
 
 ## Order
 
@@ -17,6 +17,8 @@ The prompt lists the contact sheets. The beats sheet has a frame 0.3 s after eac
 3. Read the measured report.
 4. Score the nine axes.
 5. List the defects. Name the weakest scene.
+
+The last scene, `scenarios`, is the machine's own: the scenarios of the ticket with their recorded results. A box with no tick is a result, not a defect. Judge if a person can read it. Do not ask for other words on it, and do not name it as the weakest scene.
 
 ## The axes
 

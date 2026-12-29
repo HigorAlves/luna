@@ -13,7 +13,7 @@ import { z } from "zod";
 
 import { safe as safeLine } from "@hardness/domain/shared";
 
-import { Timeline, checkTimeline } from "@hardness/domain/shared";
+import { type ChecklistItem, Timeline, checkTimeline, checklistRows, checklistSeconds, withChecklist, withoutChecklist } from "@hardness/domain/shared";
 import type { SandboxResult, SandboxRun, SandboxSize } from "@application/shared/ports/sandbox.ts";
 import { type Trust, trustOf } from "@hardness/domain/shared";
 import type { FsPort } from "@application/shared/ports/fs.ts";
@@ -63,6 +63,8 @@ export interface VideoInput {
   target: QaTarget | null;
   /** Starts the repository's app from the card's head for a recording (RFC 0020: `verify.e2e.start`), with its services and its seed. With it the film needs no QA target: the recorder joins the app's network, and the app is closed after each recording. */
   app?: (signal?: AbortSignal) => Promise<OpenAppResult>;
+  /** Every scenario of the ticket with its recorded result: the film's last scene, which the machine writes and never a model. */
+  checklist?: ChecklistItem[];
   /** A person's send-back note as cards; with `previousJobDir` the pipeline starts at video_fix. */
   fixCards: VideoFixCard[];
   /** The earlier film's job dir: its script, narration and recording are reused. */
@@ -230,6 +232,10 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       return names.length > 0 ? { dir, names: names.slice(0, QA_SPECS_MAX) } : null;
     };
     const titles = input.scenarios.map((s) => s.title);
+    const checklist = input.checklist ?? [];
+    const rows = checklistRows(budgetS);
+    // At least one second: a budget that has no room for a film fails on the film's own rules, not on a limit below zero.
+    const writerS = Math.max(1, Math.floor(budgetS - checklistSeconds(Math.min(checklist.length, rows))));
 
     await mkdir(jobDir, { recursive: true });
     let reuse = false;
@@ -243,20 +249,23 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
     }
 
     const scriptRound = async (pack: "video_script" | "video_fix", suffix: string, cards: VideoFixCard[], previous: unknown): Promise<{ timeline: Timeline } | { error: string; rateLimited?: boolean; problems?: string[] }> => {
-      const { result, dir } = await run(pack, suffix, { video: base({ fixCards: cards, timeline: previous }) });
+      // The writer has the film's budget less the checklist that the machine puts after it, and never sees the one of an earlier round: it is not the writer's to correct.
+      const earlier = Timeline.safeParse(previous);
+      const { result, dir } = await run(pack, suffix, { video: base({ fixCards: cards, timeline: earlier.success ? withoutChecklist(earlier.data) : previous, budgetS: writerS }) });
       if (result.rateLimited) return { error: `${pack} hit a usage limit`, rateLimited: true };
       if (result.outcome !== "pass") return { error: `${pack} ${result.outcome === "escalated" ? "escalated" : "did not finish"}: ${why(result)}` };
       const answer = result.detail?.answer as { timeline?: unknown } | undefined;
       const parsed = Timeline.safeParse((await readJson(dir, "timeline.json", SMALL)) ?? answer?.timeline);
       if (!parsed.success) return { error: `${pack} left no valid timeline: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}` };
-      const checked = checkTimeline(parsed.data, { scenarios: titles, maxS: budgetS });
+      const checked = checkTimeline(parsed.data, { scenarios: titles, maxS: writerS });
       if (checked.errors.length > 0) return { error: `the timeline breaks its rules: ${checked.errors.join("; ")}`, problems: checked.errors };
-      await writeFile(join(jobDir, "timeline.json"), JSON.stringify(parsed.data, null, 2));
+      const film = withChecklist(parsed.data, checklist, rows);
+      await writeFile(join(jobDir, "timeline.json"), JSON.stringify(film, null, 2));
       // The director has no file tool: the script rides in its answer (a file left by an older image is still read).
       const script = await trusted(dir, "script.md", SMALL);
       const text = script ? await readRegularFile(script, SMALL) : typeof (answer as { script?: unknown } | undefined)?.script === "string" ? ((answer as { script: string }).script).slice(0, SMALL) : null;
       if (text !== null) await writeFile(join(jobDir, "script.md"), text);
-      return { timeline: parsed.data };
+      return { timeline: film };
     };
     /** Script (or fix) with one more try when the timeline breaks the rules; the second error list rides as cards. */
     const scripted = async (pack: "video_script" | "video_fix", cards: VideoFixCard[], previous: unknown, tag: string) => {
@@ -425,8 +434,10 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       const shipped = a.verdict === "ship" && (a.confidence ?? 1) >= CONFIDENCE_MIN && Object.values(a.scores).every((s) => s >= SHIP_SCORE) && !a.defects.some((d) => d.priority === "P0") && measured.length === 0;
       return { shipped, answer: a, measured, report: reportRaw };
     };
+    /** The last scene is the machine's: no writer can correct it. */
+    const onLastScene = (defect: { scene: string | null }) => defect.scene === timeline.scenes.at(-1)?.id;
     const cardsOf = (j: Judged): VideoFixCard[] => [
-      ...(j.answer?.defects.filter((d) => d.priority !== "P2").map((d): VideoFixCard => ({ t: d.t, scene: d.scene, element: d.element, text: `${d.symptom}: ${d.fix}`, priority: d.priority })) ?? []),
+      ...(j.answer?.defects.filter((d) => d.priority !== "P2" && !onLastScene(d)).map((d): VideoFixCard => ({ t: d.t, scene: d.scene, element: d.element, text: `${d.symptom}: ${d.fix}`, priority: d.priority })) ?? []),
       ...(j.answer && j.answer.verdict === "ship" && (j.answer.confidence ?? 1) < CONFIDENCE_MIN
         ? [{ t: null, scene: j.answer.weakestScene, element: null, text: `the critic was not sure (confidence ${j.answer.confidence}): check the weakest scene again`, priority: "P1" } as VideoFixCard]
         : []),
@@ -464,6 +475,8 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
         const weakest = judged.answer?.weakestScene ?? "unknown";
         return fail(`the critic did not pass the ${fixes === 1 ? "second" : `last (${rounds})`} round: ${weakest}${hitKinds.length > 0 ? `; still on screen: ${hitKinds.join(", ")}` : ""}`, { video: await packVideo(judged, rounds, "degraded") });
       }
+      const machines = judged.answer?.defects.find((d) => d.priority !== "P2" && onLastScene(d));
+      if (machines && cardsOf(judged).length === 0) return fail(`the critic did not pass the machine's own last scene: ${safeLine(machines.symptom).slice(0, 200)}`, { video: await packVideo(judged, rounds, "degraded") });
       const fixed = await scripted("video_fix", [...input.fixCards, ...cardsOf(judged)], timeline, fixes === 0 ? "fix" : `fix${fixes + 1}`);
       if ("error" in fixed) return fail(fixed.error, { rateLimited: fixed.rateLimited });
       recordNext = demoChanged(timeline, fixed.timeline);

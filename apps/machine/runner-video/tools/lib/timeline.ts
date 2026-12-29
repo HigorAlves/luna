@@ -7,6 +7,10 @@ import { spokenText } from "./spoken.ts";
 
 const Num = z.number().finite();
 
+/** One scenario of the ticket on the film's last card. The box follows the recorded result: only a pass has a tick. */
+export const ChecklistItem = z.object({ text: z.string(), state: z.enum(["pass", "fail", "open"]), note: z.string().optional() });
+export type ChecklistItem = z.infer<typeof ChecklistItem>;
+
 export const Scene = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "a scene id is letters, digits, _ or -, at most 64"),
   title: z.string(),
@@ -14,7 +18,7 @@ export const Scene = z.object({
   start: Num,
   end: Num,
   text: z.string(),
-  card: z.object({ heading: z.string(), sub: z.string().optional(), role: z.enum(["hook", "chapter", "end"]) }).optional(),
+  card: z.object({ heading: z.string(), sub: z.string().optional(), role: z.enum(["hook", "chapter", "end"]), items: z.array(ChecklistItem).optional(), /** Scenarios that the card leaves out. */ more: z.number().int().optional() }).optional(),
   captions: z.array(z.object({ from: Num, to: Num, text: z.string() })).optional(),
 });
 

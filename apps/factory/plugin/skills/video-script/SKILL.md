@@ -14,11 +14,10 @@ when_to_use: Use in the video_script and video_fix stages.
 
 ```json
 {
-  "meta": { "w": 1920, "h": 1080, "fps": 30, "dur": 60, "clock": "voice", "title": "Discounts in the cart", "commit": "<sha7>" },
+  "meta": { "w": 1920, "h": 1080, "fps": 30, "dur": 56, "clock": "voice", "title": "Discounts in the cart", "commit": "<sha7>" },
   "scenes": [
     { "id": "hook", "title": "Discounts in the cart", "kind": "card", "start": 0, "end": 4, "text": "<narration>", "card": { "heading": "Discounts in the cart", "role": "hook" } },
-    { "id": "add-coupon", "title": "<the approved scenario's title, verbatim>", "kind": "demo", "start": 4, "end": 30, "text": "<narration>" },
-    { "id": "end", "title": "That is the change", "kind": "card", "start": 56, "end": 60, "text": "<narration>", "card": { "heading": "Shipped", "role": "end" } }
+    { "id": "add-coupon", "title": "<the approved scenario's title, verbatim>", "kind": "demo", "start": 4, "end": 56, "text": "<narration>" }
   ],
   "texts": [{ "role": "hook", "text": "Discounts in the cart", "px": 96, "from": 0, "to": 4 }],
   "terms": ["coupon"],
@@ -26,7 +25,8 @@ when_to_use: Use in the video_script and video_fix stages.
 }
 ```
 
-- A scene of kind `card` is a title scene: the hook first, the end last, a chapter only when it helps. A scene of kind `demo` shows one approved scenario.
+- A scene of kind `card` is a title scene: the hook first, a chapter only when it helps. A scene of kind `demo` shows one approved scenario.
+- Do not write an end scene. The machine adds one after your last scene: the scenarios of the ticket, each with its recorded result.
 - Scene ids use lower-case letters, digits, `-` and `_`.
 - The scenes are contiguous. The first starts at 0. Each starts where the last one ended. The last one ends at `meta.dur`.
 - `facts`: each fact has a `claim` and a `source`: a file, a manifest row or a step.

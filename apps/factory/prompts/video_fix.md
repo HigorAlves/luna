@@ -32,8 +32,9 @@ The titles are copied without a change.
 ## Procedure
 1. Use the `video-script` skill.
 2. For a fix that names a scene, change only that scene. A fix that names no scene applies to the whole film: change the fewest scenes that fix it. Keep the id, the text and the times of each scene that no fix needs.
-3. Keep the scenes contiguous. Cite each number in `facts` or label it `SCHEMATIC`.
-4. Answer.
+3. Do not add an end scene. The machine adds the list of the scenarios after your last scene.
+4. Keep the scenes contiguous. Cite each number in `facts` or label it `SCHEMATIC`.
+5. Answer.
 
 ## Rules
 - The limit of the film is {{context.video.budgetS}} seconds. Do not exceed it.

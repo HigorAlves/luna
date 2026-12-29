@@ -59,7 +59,8 @@ export type FfmpegOpts = {
   cards: Record<string, string>;
   out: string;
   captions?: string;
-  fontSize: number;
+  /** The height of the burned captions, in pixels of the film. */
+  captionPx: number;
   /** An ffmetadata file (see chaptersMetadata), written by the caller. */
   metadata?: string;
 };
@@ -96,7 +97,10 @@ export function ffmpegArgs(plan: ComposePlan, o: FfmpegOpts): string[] {
     }
   }
   parts.push(`${plan.segments.map((s) => `[v_${s.scene}]`).join("")}concat=n=${plan.segments.length}:v=1:a=0[vc]`);
-  const style = `force_style='FontSize=${o.fontSize}'`;
+  // ffmpeg reads an SRT file on a grid of 288 lines, whatever the film's size: each length of the style is in those lines.
+  const lines = (px: number) => Math.round(((px * 288) / h) * 100) / 100;
+  // The words are cream on a night plate, Luna's own colours (scripts/mark.mjs); a colour here is &HAABBGGRR. The plate is what makes them readable on a white page.
+  const style = `force_style='FontSize=${lines(o.captionPx)},PrimaryColour=&H00DCF3FC,BorderStyle=3,OutlineColour=&H300F0807,Outline=${lines(10)},Shadow=0,MarginV=${lines(56)}'`;
   parts.push(o.captions ? `[vc]subtitles='${escFilterPath(o.captions)}':${style}[vout]` : "[vc]null[vout]");
   for (const a of plan.audio) parts.push(`[${wavIndex.get(a.scene)}:a]adelay=${Math.round(a.atS * 1000)}:all=1[a_${a.scene}]`);
   parts.push(`${plan.audio.map((a) => `[a_${a.scene}]`).join("")}amix=inputs=${plan.audio.length}:normalize=0:duration=longest[am]`);

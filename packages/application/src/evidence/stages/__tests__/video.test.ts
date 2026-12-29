@@ -331,6 +331,49 @@ describe("videoPipeline", () => {
     expect(h.calls.find((c) => c.pack === "video_script")!.extra.video).not.toHaveProperty("specs");
   });
 
+  describe("the checklist that the machine puts at the end of the film", () => {
+    const checklist = [{ text: "Add an item", state: "pass" as const }, { text: "The API refuses a bad coupon", state: "fail" as const }];
+
+    it("writes the end from the results that it was given, over the end of the script writer, before the voice and the cards are made", async () => {
+      const h = harness();
+      const out = await h.pipeline(h.context(), h.input({ checklist }));
+      expect(out.ok).toBe(true);
+      const made = JSON.parse(readFileSync(join(stateDir, "runs", "run-1-video", "timeline.json"), "utf8")) as { scenes: Array<{ id: string; text: string; card?: { role: string; sub?: string; items?: unknown } }>; meta: { dur: number } };
+      expect(made.scenes.filter((s) => s.card?.role === "end")).toHaveLength(1);
+      expect(made.scenes.at(-1)).toMatchObject({ id: "scenarios", text: "That is the change. 1 of the 2 scenarios of this ticket passed.", card: { sub: "1 of 2 passed", items: checklist } });
+    });
+
+    it("tells the script writer a shorter limit, so the film with the checklist keeps the budget", async () => {
+      const h = harness({ config: { budgetS: 100 } });
+      await h.pipeline(h.context(), h.input({ checklist }));
+      const told = (pack: string) => h.calls.find((c) => c.pack === pack)!.extra.video!.budgetS!;
+      expect(told("video_script")).toBeLessThan(100);
+      expect(told("video_qa")).toBe(100);
+    });
+
+    it("keeps a time for the writer when the budget is very small", async () => {
+      const h = harness({ config: { budgetS: 6 } });
+      await h.pipeline(h.context(), h.input({ checklist: Array.from({ length: 30 }, (_, i) => ({ text: `s${i}`, state: "pass" as const })) }));
+      expect(h.calls.find((c) => c.pack === "video_script")!.extra.video!.budgetS).toBeGreaterThan(0);
+    });
+
+    it("asks no fixer when the critic names only the machine's own scene: it stops with what the critic saw", async () => {
+      const h = harness({ critics: [{ ...rejectAnswer, defects: [{ t: 58, scene: "scenarios", element: "list", symptom: "a row runs over the caption", mechanism: "m", fix: "f", priority: "P0" }], weakestScene: "scenarios" }] });
+      const out = await h.pipeline(h.context(), h.input({ checklist }));
+      expect(out).toMatchObject({ ok: false, degrade: "captures", reason: expect.stringMatching(/last scene.*a row runs over the caption/) });
+      expect(h.calls.some((c) => c.pack === "video_fix")).toBe(false);
+    });
+
+    it("gives the fixer the film without the checklist, and no defect of that scene: the machine made it", async () => {
+      const critic = { ...rejectAnswer, defects: [...rejectAnswer.defects, { t: 58, scene: "scenarios", element: "list", symptom: "reword the second row", mechanism: "m", fix: "f", priority: "P1" }] };
+      const h = harness({ critics: [critic, shipAnswer] });
+      await h.pipeline(h.context(), h.input({ checklist }));
+      const fix = h.calls.find((c) => c.pack === "video_fix")!.extra.video!;
+      expect(JSON.stringify(fix.timeline)).not.toContain("The API refuses a bad coupon");
+      expect(JSON.stringify(fix.fixCards)).not.toContain("reword the second row");
+    });
+  });
+
   it("re-records when the fix changed a demo scene", async () => {
     const h = harness({ reports: ["fail", "pass"], scripts: [timeline(), timeline({ demoText: "Apply the same coupon twice; the total changes once." })] });
     await h.pipeline(h.context(), h.input());
@@ -386,7 +429,8 @@ describe("videoPipeline", () => {
     expect(out.ok).toBe(true);
     expect(again.calls.map((c) => c.pack)).toEqual(["video_fix", "video_qa"]);
     expect(again.calls[0]!.extra.video!.fixCards).toEqual([card]);
-    expect((again.calls[0]!.extra.video!.timeline as { meta: { dur: number } }).meta.dur).toBe(60);
+    // The film without its last scene: that one is the machine's, and it is made again.
+    expect((again.calls[0]!.extra.video!.timeline as { meta: { dur: number } }).meta.dur).toBe(56);
     if (out.ok) expect(out.jobDir).toBe(join(stateDir, "runs", "run-2-video"));
     expect(again.tools.map((t) => t.tool)).toEqual(["narrate", "cards", "compose", "measure", "frames"]);
   });

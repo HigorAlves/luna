@@ -490,6 +490,8 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
         // The film shows what a browser can show: the browser run's scenarios. The rest are proven by their tests (the site card's 25 scenarios,
         // 22 of them checked by tests or by reading, asked for 25 demo scenes and fell back to captures).
         scenarios: browserCases(approvedCases(context.approvals)),
+        // The last card names every scenario of the ticket, those of the tests and of the review too, from the results on record.
+        checklist: scenarioInputs.map((x) => ({ text: x.text, state: x.result === "pass" ? ("pass" as const) : x.result === "fail" ? ("fail" as const) : ("open" as const), ...(x.provenBy === "verify" ? { note: "judged by Verify" } : x.result === "partial" || x.result === "skipped" ? { note: x.result } : {}) })),
         record: task.record ?? null,
         pack: { summary: facts_.summary, howToVerify: facts_.howToVerify, risk: facts_.risk, commitSha },
         e2eDir: facts.qaDir,

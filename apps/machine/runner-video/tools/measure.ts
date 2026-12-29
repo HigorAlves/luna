@@ -104,7 +104,8 @@ async function sheet(name: string, times: number[], tile: number, columns: numbe
   }
   rmSync(dir, { recursive: true, force: true });
 }
-await sheet("beats_sheet", effective.scenes.map((s) => s.start + 0.3), 480, 4);
+// The rows of the last scene come in one after the other: at 0.3 s the critic would see an empty list.
+await sheet("beats_sheet", effective.scenes.map((s) => s.start + (s.card?.items ? 2 : 0.3)), 480, 4);
 await sheet("hook_sheet", [0, 0.5, 1, 1.5, 2, 2.5, 3], 480, 4);
 const perSecond = Array.from({ length: Math.min(60, Math.floor(info.durationS)) }, (_, i) => (i * Math.floor(info.durationS)) / Math.min(60, Math.floor(info.durationS)));
 await sheet("phone_sheet", perSecond, 360, 10);
