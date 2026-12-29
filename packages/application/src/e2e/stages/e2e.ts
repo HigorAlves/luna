@@ -85,8 +85,8 @@ export interface E2eDeps {
   designParity?: (context: StageContext, parity: ParityRun, unplaced: Unplaced[]) => Promise<DesignParityOutcome | { escalate: StageResult } | null>;
   /** Further steps after the accessibility audit, in order, in the same open app session. */
   afterBrowser?: AfterBrowserStep[];
-  /** The card's last finished browser run (RFC 0020): the next attempt starts from the specs that it left. Absent, each attempt writes its specs again. */
-  lastBrowserRun?: (taskId: string) => Promise<{ runId: string } | null>;
+  /** The card's finished e2e runs, newest first (RFC 0020): the next attempt starts from the specs of the newest one that left any. Absent, each attempt writes its specs again. */
+  browserRuns?: (taskId: string) => Promise<Array<{ runId: string; detail?: Record<string, unknown> }>>;
   /** Starts and seeds the repository's app (`verify.e2e.start`); absent, the browser run boots its own server as before. */
   openApp?: (input: OpenAppInput) => Promise<OpenAppResult>;
   /** Waits for the preview the repository's `url_pattern` names (`verify.e2e.deploy`), deploying first when it has a command. */
@@ -130,6 +130,8 @@ const SPEC_BYTES_MAX = 64 * 1024;
 const RESULTS_BYTES_MAX = 512 * 1024;
 /** The most names the machine reads of the folder of the specs: the container wrote it, and a folder of a million files must not be listed whole. */
 const PW_NAMES_MAX = 1000;
+/** How many of the card's earlier runs are looked at for specs: a skipped run, or one whose app did not start, left none. */
+const RUNS_LOOKED_AT = 5;
 /** A spec of a browser run as the machine holds it for a heal: what the healer is told of it, and its text for the guard. */
 type KeptSpec = QaSpec & { text: string };
 /** A repair the guard refused, or a spec the healer deleted or wrote: the scenario it proves (empty when no run named one), its file and why. */
@@ -240,7 +242,8 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       }
     }
     const settle = ([pack, preview, note]: [StageResult, { kind: string; url: string } | null, string | null]): StageResult => {
-      const extra = { ...(preview ? { preview } : {}), ...(note ? { note } : {}) };
+      // Evidence's format decision reads where the run was. With a rendered file in the change, a scenario can be of the repository's own pages: then nothing is said.
+      const extra = { ...(preview ? { preview } : {}), ...(note ? { note } : {}), ...(apiRun.run && !rendered ? { apiDocs: apiRun.docs } : {}) };
       if (pack.outcome !== "pass") return { ...pack, detail: { ...pack.detail, step: "e2e", ...extra } };
       const answer = (pack.detail?.answer ?? {}) as Record<string, unknown>;
       const verdict = typeof answer.verdict === "string" ? answer.verdict : undefined;
@@ -609,13 +612,21 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     /** A spec is carried to another browser run only while the plan still has its scenario under its number: a plan approved again can give the number to another one. */
     const stillApproved = (specs: KeptSpec[]): KeptSpec[] => specs.filter((kept) => specNamesScenario(kept.text, kept.scenario));
     const toldOf = (specs: KeptSpec[]): QaSpec[] => specs.map(({ text: _text, ...told }) => told);
-    /** The specs of the card's last finished browser run, from the files that the machine ingested of it. A card that Build got back runs its scenarios again from them, and does not write them again. */
+    /** The specs of the card's newest browser run that left any, from the files that the machine ingested of it. A card that Build got back runs its scenarios again from them, and does not write them again.
+     *  A spec that the guard refused is not one of them, and neither is any spec of a heal that nobody compared: no guard runs on this run, so a weakened spec would pass here. */
     const lastRunSpecs = async (): Promise<KeptSpec[]> => {
-      if (!deps.stateDir || !deps.lastBrowserRun) return [];
-      const last = await deps.lastBrowserRun(context.task.id).catch(() => null);
-      if (!last || last.runId === context.runId) return [];
-      const files = join(deps.stateDir, "runs", last.runId, "files");
-      return stillApproved(await specsIn(join(files, "qa", "pw"), files));
+      if (!deps.stateDir || !deps.browserRuns) return [];
+      const runs = await deps.browserRuns(context.task.id).catch(() => []);
+      for (const last of runs.slice(0, RUNS_LOOKED_AT)) {
+        const detail = last.detail as { healRefused?: HealRefusal[]; healUnchecked?: boolean } | undefined;
+        if (last.runId === context.runId || detail?.healUnchecked) continue;
+        const files = join(deps.stateDir, "runs", last.runId, "files");
+        const left = await specsIn(join(files, "qa", "pw"), files);
+        if (left.length === 0) continue;
+        const refused = new Set((detail?.healRefused ?? []).map((x) => x.spec));
+        return stillApproved(left).filter((kept) => !refused.has(kept.name));
+      }
+      return [];
     };
     const writeSpecs = async (specs: KeptSpec[]) => {
       await mkdir(pwDir!, { recursive: true });
@@ -668,10 +679,11 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       return { ...r, detail: { ...r.detail, cause: "test_bug", ...(healed.length > 0 ? { healed } : {}), ...(manifest ? { manifest } : {}) } };
     };
 
-    // Only for a run that starts: a run that is entered again has its folder, and its container may still write there.
-    const inherited = pwDir && !(await lstat(pwDir).then(() => true, () => false)) ? await lastRunSpecs() : [];
-    if (inherited.length > 0) {
-      await writeSpecs(inherited);
+    // Never for a run whose container is still alive: it owns the folder, and could have put a link on the way for the machine to write through.
+    if (pwDir && !context.resume) {
+      const entered = await lstat(pwDir).then(() => true, () => false);
+      const inherited = entered ? stillApproved(await keptSpecs()) : await lastRunSpecs();
+      if (inherited.length > 0 && !entered) await writeSpecs(inherited);
       startFrom = toldOf(inherited);
     }
     let result = await run();
@@ -681,6 +693,8 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     // A spec is wrong and the app is not (RFC 0020): the healer repairs the specs and runs the scenarios again, each repair checked against the spec it started from.
     const healRounds = e2eConfig?.heal_rounds ?? 0;
     let original: KeptSpec[] | null = null;
+    /** A heal ended with no verdict: what it left in the folder is no spec to start the next run from. */
+    let healUnchecked = false;
     for (let round = 0; round < healRounds && judgedCause.overall === "test_bug"; round++) {
       const before = await keptSpecs();
       if (before.length === 0) break;
@@ -691,18 +705,24 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
         if (context.signal?.aborted) throw error;
         return null;
       });
-      if (healed === null || (healed.outcome !== "pass" && healed.outcome !== "fail")) break;
+      if (healed === null || (healed.outcome !== "pass" && healed.outcome !== "fail")) {
+        healUnchecked = true;
+        break;
+      }
       const after = await keptSpecs();
       const refused = refusalsOf(before, after);
       if (refused.length > 0) return refusedRun(healed, refused);
       if (healed.outcome === "pass" || fromSteps.has(healed)) return healedRun(healed, original, after);
       const again = await causeOf(healed);
-      if (again === null) break;
+      if (again === null) {
+        healUnchecked = true;
+        break;
+      }
       result = healed;
       judgedCause = again;
     }
     const cause = judgedCause.overall;
-    if (cause !== "env_flake" || flakeRetries === 0) return withFindings({ ...result, detail: { ...result.detail, cause } }, judgedCause.per);
+    if (cause !== "env_flake" || flakeRetries === 0) return withFindings({ ...result, detail: { ...result.detail, cause, ...(healUnchecked ? { healUnchecked } : {}) } }, judgedCause.per);
     // An environment flake: the scenario was never really tried, so once more before a person is asked.
     // The re-run writes into the same run folder: what the first attempt left there must not be read as its packet.
     result = await runAgain();

@@ -4504,14 +4504,16 @@ export class Pipeline {
 
   /** The latest finished run of a stage for a task, with the detail it ended with. */
   async latestStageFinish(id: string, stage: TaskState): Promise<{ runId: string; detail?: Record<string, unknown> } | null> {
-    const finished = await this.store.findFinishedEvents(id);
-    const latest = finished.find((event) => event.payload.stage === stage && event.stageRunId);
-    if (!latest?.stageRunId) return null;
-    const detail = latest.payload.detail;
-    return {
-      runId: latest.stageRunId,
-      ...(detail && typeof detail === "object" ? { detail: detail as Record<string, unknown> } : {}),
-    };
+    return (await this.stageFinishes(id, stage))[0] ?? null;
+  }
+
+  /** Every finished run of a stage for a task, newest first, each with the detail it ended with. */
+  async stageFinishes(id: string, stage: TaskState): Promise<Array<{ runId: string; detail?: Record<string, unknown> }>> {
+    return (await this.store.findFinishedEvents(id)).flatMap((event) => {
+      if (event.payload.stage !== stage || !event.stageRunId) return [];
+      const detail = event.payload.detail;
+      return [{ runId: event.stageRunId, ...(detail && typeof detail === "object" ? { detail: detail as Record<string, unknown> } : {}) }];
+    });
   }
 
   /** The newest slice ledger any implementing run of the task left on its finish row. A run that ended before it had one (a head-moved stop, a tests step that

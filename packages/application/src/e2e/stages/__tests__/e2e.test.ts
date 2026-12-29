@@ -1017,9 +1017,9 @@ describe("the specs a card keeps between its browser runs (RFC 0020)", () => {
   const passing = answered({ verdict: "pass", summary: "ok", criteria: [row("login works", "pass"), row("logout works", "pass")] });
 
   /** A stage whose card has an earlier browser run, `last`, with the files that `leave` writes in its ingested folder. */
-  function harness(opts: { leave?: (pw: string) => void; last?: string | null; answers?: StageResult[]; choice?: string; stateDir?: boolean } = {}) {
+  function harness(opts: { leave?: (pw: string) => void; last?: string | null; lastDetail?: Record<string, unknown>; /** Later runs of the card that left no spec. */ newer?: string[]; resume?: boolean; answers?: StageResult[]; choice?: string; stateDir?: boolean } = {}) {
     const stateDir = mkdtempSync(join(tmpdir(), "e2e-kept-"));
-    const ctx = { ...context(), approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases } }] } as unknown as StageContext;
+    const ctx = { ...context(), ...(opts.resume ? { resume: { container: "hardness-x", inputCommit: null } } : {}), approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases } }] } as unknown as StageContext;
     const last = opts.last === undefined ? "run-before" : opts.last;
     const before = join(stateDir, "runs", last ?? "none", "files", "qa", "pw");
     mkdirSync(before, { recursive: true });
@@ -1041,7 +1041,7 @@ describe("the specs a card keeps between its browser runs (RFC 0020)", () => {
     });
     const policy = async () => ({ qa: "web" as const, factory: { verify: { env_flake_retries: 1, e2e: { ...FACTORY_DEFAULTS.verify.e2e, heal_rounds: 0 } } } });
     const decide = vi.fn<Decide>(async () => ({ cause: { choice: opts.choice ?? "env_flake", confidence: 0.9 } }));
-    const run = () => e2eRunner({ ...ports, runPack: runPack as never, detectWeb: async () => true, decide, overrides: async () => ({}), policy, lastBrowserRun: async () => (last ? { runId: last } : null), ...(opts.stateDir === false ? {} : { stateDir }) })(ctx);
+    const run = () => e2eRunner({ ...ports, runPack: runPack as never, detectWeb: async () => true, decide, overrides: async () => ({}), policy, browserRuns: async () => [...(opts.newer ?? []).map((runId) => ({ runId })), ...(last ? [{ runId: last, ...(opts.lastDetail ? { detail: opts.lastDetail } : {}) }] : [])], ...(opts.stateDir === false ? {} : { stateDir }) })(ctx);
     return { run, calls, pw, ctx };
   }
 
@@ -1059,7 +1059,6 @@ describe("the specs a card keeps between its browser runs (RFC 0020)", () => {
         writeFileSync(join(pw, LOGIN), spec("login works"));
         writeFileSync(join(pw, LOGOUT), spec("the cart shows its total"));
         writeFileSync(join(pw, "3-gone.spec.ts"), spec("a scenario of the old plan"));
-        symlinkSync("/etc/hosts", join(pw, "4-linked.spec.ts"));
       },
     });
     await h.run();
@@ -1067,12 +1066,47 @@ describe("the specs a card keeps between its browser runs (RFC 0020)", () => {
     expect(h.calls[0]!.extra).toEqual({ qaSpecs: [{ name: LOGIN, scenario: "login works", error: null }] });
   });
 
-  it("calls the browser run as before when the card has no earlier run, no spec, or no state folder", async () => {
+  it("follows no link to a spec, although its text names the scenario", async () => {
+    const elsewhere = join(mkdtempSync(join(tmpdir(), "e2e-linked-")), "spec.ts");
+    writeFileSync(elsewhere, spec("logout works"));
+    const h = harness({
+      leave: (pw) => {
+        writeFileSync(join(pw, LOGIN), spec("login works"));
+        symlinkSync(elsewhere, join(pw, LOGOUT));
+      },
+    });
+    await h.run();
+    expect(h.calls[0]!.files).toEqual([LOGIN]);
+  });
+
+  it("takes the newest run that left specs: a later run that was skipped, or whose app did not start, hides none", async () => {
+    const h = harness({ newer: ["run-skipped", "run-with-no-app"] });
+    await h.run();
+    expect(h.calls[0]!.files).toEqual([LOGIN, LOGOUT]);
+  });
+
+  it("calls the browser run as before when the card has no earlier run, no spec, no state folder, or only this same run", async () => {
     for (const opts of [{ last: null }, { leave: () => {} }, { stateDir: false }, { last: "r" }]) {
       const h = harness(opts);
       await h.run();
       expect(h.calls[0], JSON.stringify(opts)).toEqual({ pack: "e2e", extra: undefined, files: [] });
     }
+  });
+
+  it("carries no spec that the guard refused, and none of a heal that nobody checked: a weakened spec must not start the next run", async () => {
+    const refused = harness({ lastDetail: { healRefused: [{ scenario: "login works", spec: LOGIN, reason: "the heal changed an assertion" }] } });
+    await refused.run();
+    expect(refused.calls[0]!.files).toEqual([LOGOUT]);
+    expect(refused.calls[0]!.extra).toEqual({ qaSpecs: [{ name: LOGOUT, scenario: "logout works", error: null }] });
+    const unchecked = harness({ lastDetail: { healUnchecked: true } });
+    await unchecked.run();
+    expect(unchecked.calls[0]).toEqual({ pack: "e2e", extra: undefined, files: [] });
+  });
+
+  it("writes nothing into a run that is entered again: its container is alive and owns the folder", async () => {
+    const h = harness({ resume: true });
+    await h.run();
+    expect(h.calls[0]).toEqual({ pack: "e2e", extra: undefined, files: [] });
   });
 
   it("runs a flake again from the specs that the failed attempt left, not from nothing", async () => {
@@ -1262,7 +1296,7 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
       const result = await h.run();
       expect(h.calls.map((c) => c.pack), JSON.stringify(healed)).toEqual(["e2e", "e2e_heal"]);
       expect(result.outcome, JSON.stringify(healed)).toBe("fail");
-      expect(result.detail).toMatchObject({ cause: "test_bug", summary: "login broke" });
+      expect(result.detail).toMatchObject({ cause: "test_bug", summary: "login broke", healUnchecked: true });
       expect(result.findings!.map((f) => f.title)).toEqual(["scenario failed (test_bug): login works"]);
     }
   });
@@ -1344,6 +1378,12 @@ describe("the browser run of an API on its Swagger page (RFC 0020)", () => {
     expect(rendered.packs).toEqual(["e2e", "a11y_audit"]);
     // The page is named for a rendered change too: its prompt sends only the scenarios of the API there.
     expect(rendered.extras[0]).toMatchObject({ apiDocs: "/docs" });
+  });
+
+  it("records that the run was on the Swagger page only when no rendered file changed: else the scenarios can be of the repository's own pages", async () => {
+    expect((await harness().run()).detail).toMatchObject({ apiDocs: "/docs" });
+    expect((await harness({ web: true, changed: ["server/orders.ts"] }).run()).detail).toMatchObject({ apiDocs: "/docs" });
+    expect((await harness({ web: true, changed: ["src/App.tsx"] }).run()).detail).not.toHaveProperty("apiDocs");
   });
 
   it("keeps \"no web surface\" in each reason of a skip of a repository with no web package: Evidence reads it", async () => {
