@@ -1,0 +1,5 @@
+*
+!runner/fetch-release.sh
+!runner-scan/requirements.lock
+!runner-scan/scan.ts
+!runner-scan/scan-lib.ts
