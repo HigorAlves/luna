@@ -853,12 +853,12 @@ describe("OctokitGitHub: publishing evidence", () => {
     });
 
     /** The real client over a fetch that records each call and answers the next of `answers`. */
-    const recorded = (answers: unknown[], actionsToken: boolean) => {
+    const recorded = (answers: unknown[], actionsToken?: boolean) => {
       const sent: Array<{ method: string; url: string; body: unknown; headers: Headers }> = [];
       const github = createGitHub("secret", (async (url: string, init: RequestInit) => {
         sent.push({ method: init.method!, url, body: init.body, headers: new Headers(init.headers) });
         return new Response(JSON.stringify(answers[sent.length - 1]), { status: 200, headers: { "content-type": "application/json" } });
-      }) as unknown as typeof fetch, undefined, { actionsToken });
+      }) as unknown as typeof fetch, undefined, actionsToken === undefined ? {} : { actionsToken });
       return { github, sent };
     };
 
@@ -882,6 +882,31 @@ describe("OctokitGitHub: publishing evidence", () => {
       expect(Buffer.from(sent[2]!.body as Uint8Array).toString()).toBe("png");
       expect(sent[2]!.headers.get("content-type")).toBe("application/octet-stream");
       expect(sent[1]!.headers.get("x-github-api-version")).toBe("2026-03-10");
+    });
+
+    it("reads from the run's own GITHUB_ACTIONS whose token it holds, when the caller does not say", async () => {
+      const answers = [{ base: { repo: { id: 99 } } }, { upload_token: "tok" }, { url: "https://github.com/user-attachments/assets/be9b3920" }];
+      const calls = async (value: string | undefined) => {
+        vi.stubEnv("GITHUB_ACTIONS", value);
+        const { github, sent } = recorded(value === "true" ? answers : [answers[0], answers[2]]);
+        await github.uploadPrMedia("o/a", 3, "a.png", Buffer.from("png"), "image/png");
+        return sent.length;
+      };
+      try {
+        expect(await calls("true")).toBe(3);
+        expect(await calls("false")).toBe(2);
+        expect(await calls(undefined)).toBe(2);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("stops when the permit of a token of GitHub Actions carries no upload token, and sends no file", async () => {
+      const { github, calls } = stub({ "pulls.get": { base: { repo: { id: 99 } } }, [RESERVE]: {}, [UPLOAD]: { url: "https://github.com/user-attachments/assets/be9b3920" } }, undefined, true);
+      const refused = await github.uploadPrMedia("o/a", 3, "a.png", Buffer.from("png"), "image/png").catch((e: unknown) => e as GitHubError);
+      expect(refused).toMatchObject({ name: "GitHubError" });
+      expect((refused as Error).message).toMatch(/a\.png.*no upload token/);
+      expect(calls.map((c) => c[0])).toEqual(["pulls.get", RESERVE]);
     });
 
     it("carries GitHub's refusal and its status, and never the upload token", async () => {

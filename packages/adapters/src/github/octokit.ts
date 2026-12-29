@@ -1384,7 +1384,10 @@ export class OctokitGitHub implements GitHub {
       const { data: grant } = await call(what, () =>
         this.octokit.request("POST /repositories/{repository_id}/pulls/{pull_number}/artifacts/attachment-uploads", { repository_id: repositoryId, pull_number: number, name, size: data.length, content_type: contentType, headers: ARTIFACTS_API }),
       );
-      permit.upload_token = (grant as { upload_token: string }).upload_token;
+      const token = (grant as { upload_token?: unknown }).upload_token;
+      // With no token the file would go out on the route of a person's token, which GitHub refuses to this one.
+      if (typeof token !== "string" || !token) throw new GitHubError(`${what} failed: GitHub's permit carries no upload token`);
+      permit.upload_token = token;
     }
     const { data: asset } = await call(what, () =>
       // A route for each case: Octokit leaves a `&` at the end of the address for a variable of the template that has no value.
