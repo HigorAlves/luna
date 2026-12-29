@@ -204,6 +204,40 @@ private func apply(_ patch: [String: WireValue], to target: [String: WireValue])
         #expect(t.values.isEmpty)
     }
 
+    @Test func theQaTabsTwoKeysOfVerifyKeepTheRestOfVerifyAndLeaveNothingWhenCleared() {
+        var s = ProjectSettings(values: ["verify": ["ci_rounds": 2]])
+        s.setString(" /docs ", "verify", "e2e", "api", "docs")
+        s.setInt(0, "verify", "e2e", "heal_rounds")
+        #expect(s.values["verify"] == ["ci_rounds": 2, "e2e": ["api": ["docs": "/docs"], "heal_rounds": 0]])
+        #expect(s.string("verify", "e2e", "api", "docs") == "/docs" && s.number("verify", "e2e", "heal_rounds") == 0)
+        s.setString("", "verify", "e2e", "api", "docs")
+        s.setInt(nil, "verify", "e2e", "heal_rounds")
+        #expect(s.values["verify"] == ["ci_rounds": 2])
+    }
+
+    /// A key has one editor: the QA tab's two keys of `verify.e2e` are not in Advanced's text, so an old text there cannot put an old value back.
+    @Test func theQaTabsKeysOfVerifyAreNotAdvancedsAndAnAdvancedSaveKeepsThem() {
+        let s = ProjectSettings(values: ["verify": ["ci_rounds": 2, "e2e": ["api": ["docs": "/docs"], "heal_rounds": 3, "start": ["port": 4000]]], "policy": ["qa": "web"]])
+        #expect(s.advanced == ["verify": ["ci_rounds": 2, "e2e": ["start": ["port": 4000]]]])
+        #expect(ProjectSettings(values: ["verify": ["e2e": ["api": ["docs": "/docs"], "heal_rounds": 3]]]).advanced.isEmpty)
+        // Advanced's text was read before the QA tab changed the rounds to 5: its save keeps the 5, and what it edits.
+        var edited = s
+        edited.setInt(5, "verify", "e2e", "heal_rounds")
+        let saved = edited.replacingAdvanced(["verify": ["ci_rounds": 4, "e2e": ["start": ["port": 4000]]]])
+        #expect(saved.values["verify"] == ["ci_rounds": 4, "e2e": ["api": ["docs": "/docs"], "heal_rounds": 5, "start": ["port": 4000]]])
+        #expect(edited.replacingAdvanced([:]).values["verify"] == ["e2e": ["api": ["docs": "/docs"], "heal_rounds": 5]])
+        for text in ["{\"verify\":{\"e2e\":{\"heal_rounds\":1}}}", "{\"verify\":{\"e2e\":{\"api\":{\"docs\":\"/x\"}}}}"] {
+            if case .failure(let why) = ProjectSettings.sections(text) { #expect(why.words.contains("verify.e2e.") && why.words.contains("its tab")) } else { Issue.record("a tab's path refused: \(text)") }
+        }
+        if case .success = ProjectSettings.sections("{\"verify\":{\"e2e\":{\"start\":{\"port\":1}}}}") {} else { Issue.record("the rest of verify is Advanced's") }
+    }
+
+    @Test func aNumberOfATabIsKeptInsideItsRange() {
+        #expect(ProjectSettings.whole(3, in: 0...5) == 3 && ProjectSettings.whole(9, in: 0...5) == 5 && ProjectSettings.whole(2.7, in: 0...5) == 2 && ProjectSettings.whole(nil, in: 0...5) == nil)
+        // A number too large for an Int, as a person can type it (1e30), must not stop the app.
+        #expect(ProjectSettings.whole(1e30, in: 0...5) == 5 && ProjectSettings.whole(.infinity, in: 0...5) == 5 && ProjectSettings.whole(-1, in: 0...5) == 0)
+    }
+
     @Test func advancedIsEverySectionNoTabOwnsAndTheTabsKeysAreRefusedThere() throws {
         let s = try settings().values
         #expect(Set(s.advanced.keys) == ["triage", "verify", "x_newer"])

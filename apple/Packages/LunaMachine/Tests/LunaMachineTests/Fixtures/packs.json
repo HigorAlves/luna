@@ -16,6 +16,7 @@
   "build_tests",
   "verifying",
   "e2e",
+  "e2e_heal",
   "a11y_audit",
   "design_parity",
   "evidence",

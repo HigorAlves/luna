@@ -103,7 +103,7 @@ struct ProjectSettingsSheet: View {
     }
 
     /// The tabs the machine's refusal is about, by the first key of each issue's path.
-    private var issueTabs: Set<ProjectTab> { Set(desk.issues.compactMap { $0.path.first.map(ProjectTab.owning) }) }
+    private var issueTabs: Set<ProjectTab> { Set(desk.issues.compactMap { ProjectTab.owning(path: $0.path) }) }
 
     @ViewBuilder private var content: some View {
         switch tab {
@@ -241,6 +241,15 @@ enum ProjectTab: String, CaseIterable, Identifiable, Hashable {
         case .compliance: "Compliance"
         case .advanced: "Advanced"
         }
+    }
+
+    /// The tab an issue's path is edited in. The QA tab edits two keys of `verify.e2e` (the Swagger page and the spec repair
+    /// rounds); every other path goes by its first key.
+    static func owning(path: [String]) -> ProjectTab? {
+        guard let first = path.first else { return nil }
+        // `verify.e2e.api` itself too: the Harness names it when `api` is not an object.
+        if path == ["verify", "e2e", "api"] || ProjectSettings.tabPaths.contains(where: { path.starts(with: $0) }) { return .qa }
+        return owning(first)
     }
 
     /// The tab a settings key is edited in: an issue's dot goes there.
