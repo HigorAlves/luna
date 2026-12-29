@@ -100,7 +100,7 @@ describe("the spec healer's commands (RFC 0020)", () => {
   const commands = (id: "e2e" | "e2e_heal") => new Set((PACKS[id] as { access: { commands: string[] } }).access.commands);
 
   it("has what its prompt orders: a package manager to start the app, and a browser to look at the page", () => {
-    for (const command of ["npm", "pnpm", "agent-browser", "npx"]) expect(commands("e2e_heal").has(command), command).toBe(true);
+    for (const command of ["npm", "pnpm", "agent-browser", "npx", "qa-playwright"]) expect(commands("e2e_heal").has(command), command).toBe(true);
     expect((PACKS.e2e_heal as { skills: string[] }).skills).toContain("agent-browser");
   });
 
