@@ -588,7 +588,8 @@
       "Bash(command -v:*)",
       "Bash(ffmpeg:*)",
       "Bash(qa-fill:*)",
-      "Bash(qa-capture:*)"
+      "Bash(qa-capture:*)",
+      "Bash(qa-playwright:*)"
     ],
     "tools": [
       "Read",
@@ -644,7 +645,8 @@
       "Bash(agent-browser:*)",
       "Bash(npx agent-browser:*)",
       "Bash(command -v:*)",
-      "Bash(qa-fill:*)"
+      "Bash(qa-fill:*)",
+      "Bash(qa-playwright:*)"
     ],
     "tools": [
       "Read",

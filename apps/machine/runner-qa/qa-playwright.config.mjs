@@ -1,4 +1,4 @@
-// The Playwright Test config of the QA image (RFC 0020): `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. The e2e agent
+// The Playwright Test config of the QA image (RFC 0020): the command `qa-playwright` runs it. The e2e agent
 // writes the specs under /out/files/qa/pw/ and nothing else: the browser, the proxy, the recording and the names of the files are decided here,
 // the same on each run. One worker and no retry: a scenario runs once, in the order of the file names (`10-` before `2-`), and a failure is what the run saw.
 import { createRequire } from "node:module";
