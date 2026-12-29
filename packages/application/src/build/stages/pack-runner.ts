@@ -1,7 +1,7 @@
 // The stages that run as packs in a sandbox: the machine writes a StageInput, the container
 // runs the factory runner, and the machine ingests what the pack left in /out.
 import { createHash } from "node:crypto";
-import { designSettings, writableHelper, type CheckSpec, type Scenario, AnswerScenario, AnswerStep, type CapturePlan, type DesignSpec, type ParityCapture, type CiContext, type ComplianceReviewContext, type CoverageSummary, type DesignContext, type DocsDriftContext, EscalationReason, type EngineId, Ledger, PACKS, Slice, ENGINES, credentialOwner, helpersOn, type CredentialOwner, resolveEngine, visionProblem, type StageInput, type PackId, type PlanContext, type QuestionsContext, type ReviewContext, type RunSummary, type ServiceSpec, type ShipContext, type TaskState, type ThreadsContext, type VideoContext, criteriaOf, scenariosOfAnswer, stepsOfAnswer, BUNDLES_DIR, GUARD_RUN_ENDED, STAGE_FILE } from "@hardness/contracts";
+import { designSettings, writableHelper, type CheckSpec, type Scenario, AnswerScenario, AnswerStep, type CapturePlan, type QaSpec, type DesignSpec, type ParityCapture, type CiContext, type ComplianceReviewContext, type CoverageSummary, type DesignContext, type DocsDriftContext, EscalationReason, type EngineId, Ledger, PACKS, Slice, ENGINES, credentialOwner, helpersOn, type CredentialOwner, resolveEngine, visionProblem, type StageInput, type PackId, type PlanContext, type QuestionsContext, type ReviewContext, type RunSummary, type ServiceSpec, type ShipContext, type TaskState, type ThreadsContext, type VideoContext, criteriaOf, scenariosOfAnswer, stepsOfAnswer, BUNDLES_DIR, GUARD_RUN_ENDED, STAGE_FILE } from "@hardness/contracts";
 import { existsSync, statSync } from "node:fs";
 import { z } from "zod";
 import { mkdir, readFile, rm } from "node:fs/promises";
@@ -203,7 +203,7 @@ const isFile = (path: string): boolean => {
 const HELPER_BRANCH = /^luna-helper-\d{1,6}$/;
 
 /** The packs that drive the QA target in the browser (RFC 0013): they run in the QA image, hold the one target's credential and may reach its hosts. */
-const BROWSER_PACKS: ReadonlySet<PackId> = new Set<PackId>(["e2e", "a11y_audit"]);
+const BROWSER_PACKS: ReadonlySet<PackId> = new Set<PackId>(["e2e", "e2e_heal", "a11y_audit"]);
 
 export interface AgentExtra {
   /** A retry of a run that ended on its turn cap (RFC 0014): how many steps more of limits it gets. Set by `runAgent` itself. */
@@ -242,6 +242,8 @@ export interface AgentExtra {
   machineChecks?: string[];
   /** e2e: the captures the browser run is asked to take for the frames its scenarios cite (RFC 0013). */
   parityPlan?: CapturePlan;
+  /** e2e_heal: the specs the failed browser run left in the run's folder, by name, each with its scenario and its error (RFC 0020). */
+  qaSpecs?: QaSpec[];
   /** design_parity: what the browser run captured, the plan it followed and the approved spec; the captures themselves are mounted. */
   parity?: { plan: CapturePlan; captures: ParityCapture[]; spec: DesignSpec | null };
   /** question_council: the open triage questions, the card and the answers so far. */
@@ -740,6 +742,7 @@ async function runAgentIn(deps: AgentDeps, context: StageContext, pack: PackId, 
     ...(extra.a11yLevel ? { a11yLevel: extra.a11yLevel } : {}),
     ...(extra.machineChecks?.length ? { machineChecks: extra.machineChecks } : {}),
     ...(extra.parityPlan ? { parityPlan: extra.parityPlan } : {}),
+    ...(extra.qaSpecs?.length ? { qaSpecs: extra.qaSpecs } : {}),
     ...(extra.parity ? { parity: extra.parity } : {}),
     engine: choice.engine,
     ...(effortChoice.source === "config" ? { effort: effortChoice.effort } : {}),

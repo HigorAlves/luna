@@ -19,8 +19,8 @@ describe("context-only packs", () => {
     expect(isContextPack("triage_signals")).toBe(true);
   });
 
-  it("never include a pack a client has nothing to send: eval_judge, compliance_review, docs_drift, ui_design, design_parity", () => {
-    for (const id of ["eval_judge", "compliance_review", "docs_drift", "ui_design", "design_parity"] as const) {
+  it("never include a pack a client has nothing to send: eval_judge, compliance_review, docs_drift, ui_design, design_parity, e2e_heal", () => {
+    for (const id of ["eval_judge", "compliance_review", "docs_drift", "ui_design", "design_parity", "e2e_heal"] as const) {
       expect(packStates(id), id).toEqual([]);
       expect(NOT_ON_DEMAND, id).toContain(id);
       expect(isContextPack(id), id).toBe(false);

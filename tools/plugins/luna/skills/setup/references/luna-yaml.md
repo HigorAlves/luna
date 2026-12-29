@@ -30,6 +30,7 @@ verify:
       ready: /                 # default /
       ready_timeout_s: 180     # default 120
       secrets: []              # names of secrets the app needs, read from the machine's secrets; a draft proof starts no app that names one
+    heal_rounds: 2             # how many times the machine may repair a browser test that failed because of the test, not the app; 0 to 5, default 2, 0 is never
 sandbox:
   egress:
     allow: [fonts.googleapis.com]   # hosts beyond the lockfiles' registries and GitHub; `host`, `host:port` or `*.suffix`

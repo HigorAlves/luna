@@ -1,17 +1,17 @@
 // The e2e stage: skip repos with no web surface and changes that touch none of it; otherwise
 // run the e2e pack in the QA image and turn its verdict into a pass or a fail for the e2e loop.
 import { touchesRenderedSurface } from "@hardness/domain/build";
-import { lstat, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, opendir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { join, sep } from "node:path";
 
 import type { FsPort } from "@application/shared/ports/fs.ts";
 import { cardBaseOf } from "@application/shared/card-base.ts";
 import type { GitPort } from "@application/shared/ports/git.ts";
-import { A11yAuditAnswer, type CapturePlan, type DecisionOverrides, type Finding, type VerifyDesignReport, mergeDuplicateFindings, severityOf } from "@hardness/contracts";
+import { A11yAuditAnswer, QA_SPECS_MAX, QA_SPEC_ERROR_MAX, QA_SPEC_TITLE_MAX, QaSpec, type CapturePlan, type DecisionOverrides, type Finding, type VerifyDesignReport, mergeDuplicateFindings, severityOf } from "@hardness/contracts";
 
 import type { Policy } from "@hardness/domain/projects";
 import { trustOf } from "@hardness/domain/shared";
-import { a11yFindings, skipAccepted } from "@hardness/domain/e2e";
+import { a11yFindings, healGuard, skipAccepted } from "@hardness/domain/e2e";
 import type { DesignBudget } from "@hardness/domain/e2e";
 import { designSteps } from "@hardness/domain/verify";
 import { type ManifestRow, manifestRows } from "@hardness/domain/e2e";
@@ -70,7 +70,7 @@ export interface E2eDeps {
   fs: Pick<FsPort, "copyRegularFile" | "readRegularFile">;
   git: Pick<GitPort, "branchBase" | "diffNameStatus" | "headCommit" | "scopeStartOf">;
   /** Runs the e2e pack; `extra` names the one target the machine chose (the app it started), the network to join and the names to reach directly. */
-  runPack: (context: StageContext, extra?: BrowserExtra & Partial<Pick<AgentExtra, "a11yLevel" | "parityPlan">>, pack?: "e2e" | "a11y_audit") => Promise<StageResult>;
+  runPack: (context: StageContext, extra?: BrowserExtra & Partial<Pick<AgentExtra, "a11yLevel" | "parityPlan" | "qaSpecs">>, pack?: "e2e" | "a11y_audit" | "e2e_heal") => Promise<StageResult>;
   /** The designer agents (RFC 0013): the repo's settings, whether a person turned design off for the card, and the design budget. Absent, no audit runs. */
   design?: {
     settings: (repoPath: string | null, taskId: string) => Promise<{ off: boolean; cardOff: boolean; level: "AA" | "AAA"; mode: "gate" | "advisory" }>;
@@ -123,6 +123,15 @@ function designExcerpt(f: Finding): string {
 
 /** How many failed scenarios the cause decision is asked about. */
 const CAUSE_MAX = 5;
+/** The most the machine reads of one spec and of the reporter's results (RFC 0020): a spec is a page of code, the results a row for each scenario. */
+const SPEC_BYTES_MAX = 64 * 1024;
+const RESULTS_BYTES_MAX = 512 * 1024;
+/** The most names the machine reads of the folder of the specs: the container wrote it, and a folder of a million files must not be listed whole. */
+const PW_NAMES_MAX = 1000;
+/** A spec of a browser run as the machine holds it for a heal: what the healer is told of it, and its text for the guard. */
+type KeptSpec = QaSpec & { text: string };
+/** A repair the guard refused, or a spec the healer deleted or wrote: the scenario it proves (empty when no run named one), its file and why. */
+export interface HealRefusal { scenario: string; spec: string; reason: string }
 type Cause = "product_bug" | "test_bug" | "env_flake";
 
 const WEB_SCRIPTS = ["dev", "start", "preview"];
@@ -420,7 +429,9 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       }
       return { settled, after };
     };
-    const attempt = async (): Promise<Attempted> => {
+    /** The browser run's pack: the healer when a failed run's specs are handed over (RFC 0020), else `e2e`, called as it always was. */
+    const browser = (extra: BrowserExtra & { parityPlan?: CapturePlan }, heal: QaSpec[] | undefined) => (heal ? deps.runPack(context, { ...extra, qaSpecs: heal }, "e2e_heal") : deps.runPack(context, extra));
+    const attempt = async (heal?: QaSpec[]): Promise<Attempted> => {
       const mode = e2eMode;
       const repoPath = context.task.repoPath ?? null;
       if (mode === "deploy" && deps.openPreview && repoPath) {
@@ -438,7 +449,7 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
         if (!preview.ok) return { done: { outcome: "escalated", detail: preview.detail } };
         try {
           const extra = { qaTarget: { ...preview.target, credential: null }, redactValues: preview.redactValues };
-          const pack = await deps.runPack(context, planned(extra));
+          const pack = await browser(planned(extra), heal);
           return await finish(pack, { kind: "deploy", url: preview.target.baseUrl }, null, extra);
         } finally {
           await preview.close();
@@ -458,13 +469,13 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
         if (!opened.ok) return { done: { outcome: "escalated", detail: opened.detail } };
         try {
           const extra = { qaTarget: { ...opened.target, credential: null }, alsoJoin: [opened.network], noProxy: opened.aliases, redactValues: opened.redactValues };
-          const pack = await deps.runPack(context, planned(extra));
+          const pack = await browser(planned(extra), heal);
           return await finish(pack, { kind: "start", url: opened.target.baseUrl }, null, extra);
         } finally {
           await opened.close();
         }
       }
-      const pack = await (parityPlan ? deps.runPack(context, planned({})) : deps.runPack(context));
+      const pack = await (heal ? browser(planned({}), heal) : parityPlan ? deps.runPack(context, planned({})) : deps.runPack(context));
       if (mode === "target") {
         const targets = repoPolicy?.qaTargets ?? [];
         const named = typeof (pack.detail?.answer as { target?: unknown } | undefined)?.target === "string" ? targets.find((t) => t.name === (pack.detail!.answer as { target: string }).target) : undefined;
@@ -475,8 +486,8 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     };
     /** Results a step after the browser run failed: their findings are final and are not judged for a cause. */
     const fromSteps = new WeakSet<StageResult>();
-    const run = async (): Promise<StageResult> => {
-      const a = await attempt();
+    const run = async (heal?: QaSpec[]): Promise<StageResult> => {
+      const a = await attempt(heal);
       if ("done" in a) return a.done;
       let result = a.settled;
       for (const out of a.after) {
@@ -527,10 +538,120 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       return { ...r, findings };
     };
 
+    /** The specs the last browser run left in the run's folder, in scenario order, each with what the image's reporter said of it. Only regular files with the image's names: the container wrote the folder. */
+    const outDir = deps.stateDir ? join(deps.stateDir, "runs", context.runId, "out") : null;
+    const pwDir = outDir ? join(outDir, "files", "qa", "pw") : null;
+    /** At most `PW_NAMES_MAX` names of the folder; none when a part of its path is a link, so the names are of this run's own folder (as the ingest of `/out` checks). */
+    const pwNames = async (): Promise<string[]> => {
+      try {
+        if (!(await realpath(pwDir!)).startsWith(`${await realpath(outDir!)}${sep}`)) return [];
+        const names: string[] = [];
+        const handle = await opendir(pwDir!);
+        try {
+          for await (const entry of handle) {
+            if (entry.isFile()) names.push(entry.name);
+            if (names.length >= PW_NAMES_MAX) break;
+          }
+        } finally {
+          await handle.close().catch(() => {});
+        }
+        return names;
+      } catch {
+        return [];
+      }
+    };
+    const keptSpecs = async (): Promise<KeptSpec[]> => {
+      if (!pwDir) return [];
+      const names = (await pwNames()).filter((name) => QaSpec.shape.name.safeParse(name).success).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)).slice(0, QA_SPECS_MAX);
+      if (names.length === 0) return [];
+      const said = new Map<string, string | null>();
+      try {
+        const results = JSON.parse(await deps.fs.readRegularFile(join(pwDir, "results.json"), RESULTS_BYTES_MAX)) as { scenarios?: unknown };
+        for (const row of Array.isArray(results.scenarios) ? (results.scenarios as Array<Record<string, unknown> | null>) : []) {
+          if (!row || typeof row.spec !== "string") continue;
+          // A scenario that did not pass and gave no text (a timeout) must not read as one that passed.
+          said.set(row.spec, row.status === "passed" ? null : typeof row.error === "string" && row.error ? row.error : `ended as ${typeof row.status === "string" ? row.status : "unknown"}`);
+        }
+      } catch {
+        // no results file, or not the reporter's: the specs are still the run's
+      }
+      const specs: KeptSpec[] = [];
+      for (const name of names) {
+        const text = await deps.fs.readRegularFile(join(pwDir, name), SPEC_BYTES_MAX).catch(() => null);
+        if (text === null) continue; // a link, a FIFO or more than a spec holds
+        // The number in the name is the scenario's place in the prompt: the title the run wrote of it is the agent's word, and the rows are matched by the approved one.
+        const scenario = scenarios[Number.parseInt(name, 10) - 1]?.title ?? "";
+        specs.push({ name, scenario: scenario.slice(0, QA_SPEC_TITLE_MAX), error: said.get(name)?.slice(0, QA_SPEC_ERROR_MAX) ?? null, text });
+      }
+      return specs;
+    };
+    /** A heal starts from the failed run's specs and nothing else of it: the folder is cleared as for a re-run, then the specs are written back as the machine read them. */
+    const seedSpecs = async (specs: KeptSpec[]) => {
+      await clearRun();
+      await mkdir(pwDir!, { recursive: true });
+      for (const kept of specs) await writeFile(join(pwDir!, kept.name), kept.text);
+    };
+    /** What the guard refuses of a heal: a spec whose assertions, title or silencers changed, a spec that is gone, and a spec that was not there. */
+    const refusalsOf = (before: KeptSpec[], after: KeptSpec[]): HealRefusal[] => {
+      const now = new Map(after.map((kept) => [kept.name, kept]));
+      const refused: HealRefusal[] = [];
+      for (const was of before) {
+        const kept = now.get(was.name);
+        const judgement = kept ? healGuard(was.text, kept.text) : { ok: false as const, reason: "the heal deleted the spec" };
+        if (!judgement.ok) refused.push({ scenario: was.scenario || (kept?.scenario ?? ""), spec: was.name, reason: judgement.reason });
+      }
+      const known = new Set(before.map((was) => was.name));
+      for (const kept of after) if (!known.has(kept.name)) refused.push({ scenario: kept.scenario, spec: kept.name, reason: "the heal wrote a new spec" });
+      return refused;
+    };
+    /** A refused heal fails its scenario, whatever the healer answered: the row says why. A refusal that names no approved scenario (a new spec) leaves no row to trust, so each row fails. */
+    const refusedRun = (r: StageResult, refused: HealRefusal[]): StageResult => {
+      const reasons = new Map(refused.map((x) => [x.scenario, x.reason]));
+      const rows = manifestOf(r);
+      const named = rows?.some((row) => reasons.has(row.title)) ?? false;
+      const manifest = rows?.map((row): ManifestRow => {
+        const reason = reasons.get(row.title) ?? (named ? null : refused[0]!.reason);
+        return reason === null ? row : { ...row, result: "fail", seen: `the machine refused the repair of the spec: ${reason}` };
+      });
+      const failed: StageResult = { ...r, outcome: "fail", detail: { ...r.detail, verdict: "fail", cause: "test_bug", healRefused: refused, ...(manifest ? { manifest } : {}) } };
+      return withFindings(failed, new Map((manifest ?? []).filter((row) => row.result !== "pass").map((row) => [row.title, "test_bug"])));
+    };
+    /** A heal that the guard accepted: the rows of the scenarios whose spec changed since the failed run carry the mark. */
+    const healedRun = (r: StageResult, original: KeptSpec[], after: KeptSpec[]): StageResult => {
+      const now = new Map(after.map((kept) => [kept.name, kept]));
+      const healed = original.filter((was) => now.get(was.name)!.text !== was.text).map((was) => ({ scenario: was.scenario || now.get(was.name)!.scenario, spec: was.name }));
+      const titles = new Set(healed.map((h) => h.scenario));
+      const manifest = manifestOf(r)?.map((row): ManifestRow => (titles.has(row.title) ? { ...row, healed: true } : row));
+      return { ...r, detail: { ...r.detail, cause: "test_bug", ...(healed.length > 0 ? { healed } : {}), ...(manifest ? { manifest } : {}) } };
+    };
+
     let result = await run();
     if (result.outcome !== "fail" || fromSteps.has(result)) return result;
-    const judgedCause = await causeOf(result);
+    let judgedCause = await causeOf(result);
     if (judgedCause === null) return withFindings(result, null);
+    // A spec is wrong and the app is not (RFC 0020): the healer repairs the specs and runs the scenarios again, each repair checked against the spec it started from.
+    const healRounds = e2eConfig?.heal_rounds ?? 0;
+    let original: KeptSpec[] | null = null;
+    for (let round = 0; round < healRounds && judgedCause.overall === "test_bug"; round++) {
+      const before = await keptSpecs();
+      if (before.length === 0) break;
+      original ??= before;
+      await seedSpecs(before);
+      // A heal run that is no answer (it threw, it stopped for a person, or nothing says why it failed) repairs nothing: the failure that started it stands, with its cause.
+      const healed = await run(before.map(({ text: _text, ...told }) => told)).catch((error: unknown) => {
+        if (context.signal?.aborted) throw error;
+        return null;
+      });
+      if (healed === null || (healed.outcome !== "pass" && healed.outcome !== "fail")) break;
+      const after = await keptSpecs();
+      const refused = refusalsOf(before, after);
+      if (refused.length > 0) return refusedRun(healed, refused);
+      if (healed.outcome === "pass" || fromSteps.has(healed)) return healedRun(healed, original, after);
+      const again = await causeOf(healed);
+      if (again === null) break;
+      result = healed;
+      judgedCause = again;
+    }
     const cause = judgedCause.overall;
     if (cause !== "env_flake" || flakeRetries === 0) return withFindings({ ...result, detail: { ...result.detail, cause } }, judgedCause.per);
     // An environment flake: the scenario was never really tried, so once more before a person is asked.

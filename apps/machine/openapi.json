@@ -910,6 +910,7 @@
               "ticket_chat",
               "design_spec",
               "a11y_audit",
+              "e2e_heal",
               "design_parity",
               "ui_design",
               "council_security",
@@ -975,6 +976,7 @@
               "design-spec-writer",
               "ui-designer",
               "a11y-auditor",
+              "spec-healer",
               "parity-reviewer",
               "foreman",
               "ticket-planner",
@@ -1577,6 +1579,7 @@
                             "ticket_chat",
                             "design_spec",
                             "a11y_audit",
+                            "e2e_heal",
                             "design_parity",
                             "ui_design",
                             "council_security",
@@ -1968,6 +1971,7 @@
                       "ticket_chat",
                       "design_spec",
                       "a11y_audit",
+                      "e2e_heal",
                       "design_parity",
                       "ui_design",
                       "council_security",
@@ -6722,6 +6726,19 @@
                   "jev"
                 ]
               },
+              "e2e_heal": {
+                "type": "string",
+                "enum": [
+                  "claude:opus",
+                  "claude:sonnet",
+                  "claude:haiku",
+                  "codex:sol",
+                  "codex:luna",
+                  "openai:sol",
+                  "openai:luna",
+                  "jev"
+                ]
+              },
               "design_parity": {
                 "type": "string",
                 "enum": [
@@ -10424,6 +10441,7 @@
                     "ticket_chat",
                     "design_spec",
                     "a11y_audit",
+                    "e2e_heal",
                     "design_parity",
                     "ui_design",
                     "council_security",
@@ -10538,6 +10556,7 @@
               "ticket_chat",
               "design_spec",
               "a11y_audit",
+              "e2e_heal",
               "design_parity",
               "ui_design",
               "council_security",
@@ -12349,6 +12368,9 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "healed": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -14152,6 +14174,7 @@
               "ticket_chat",
               "design_spec",
               "a11y_audit",
+              "e2e_heal",
               "design_parity",
               "ui_design",
               "council_security",
@@ -25370,6 +25393,7 @@
                       "ticket_chat",
                       "design_spec",
                       "a11y_audit",
+                      "e2e_heal",
                       "design_parity",
                       "ui_design",
                       "council_security",
@@ -31363,6 +31387,71 @@
                           ]
                         }
                       },
+                      "e2e_heal": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "engine": {
+                              "type": "string",
+                              "enum": [
+                                "claude:opus",
+                                "claude:sonnet",
+                                "claude:haiku",
+                                "codex:sol",
+                                "codex:luna",
+                                "openai:sol",
+                                "openai:luna",
+                                "jev"
+                              ]
+                            },
+                            "effort": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high",
+                                null
+                              ]
+                            },
+                            "n": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "quality": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "costPerCase": {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "model": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "engine",
+                            "effort",
+                            "n",
+                            "quality",
+                            "costPerCase",
+                            "at"
+                          ]
+                        }
+                      },
                       "design_parity": {
                         "type": "array",
                         "items": {
@@ -33652,6 +33741,7 @@
                       "ticket_chat",
                       "design_spec",
                       "a11y_audit",
+                      "e2e_heal",
                       "design_parity",
                       "ui_design",
                       "council_security",
@@ -33846,6 +33936,7 @@
                       "ticket_chat",
                       "design_spec",
                       "a11y_audit",
+                      "e2e_heal",
                       "design_parity",
                       "ui_design",
                       "council_security",
@@ -35238,6 +35329,19 @@
                         ]
                       },
                       "a11y_audit": {
+                        "type": "string",
+                        "enum": [
+                          "claude:opus",
+                          "claude:sonnet",
+                          "claude:haiku",
+                          "codex:sol",
+                          "codex:luna",
+                          "openai:sol",
+                          "openai:luna",
+                          "jev"
+                        ]
+                      },
+                      "e2e_heal": {
                         "type": "string",
                         "enum": [
                           "claude:opus",
@@ -38814,6 +38918,23 @@
                         ]
                       },
                       "a11y_audit": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "claude:opus",
+                          "claude:sonnet",
+                          "claude:haiku",
+                          "codex:sol",
+                          "codex:luna",
+                          "openai:sol",
+                          "openai:luna",
+                          "jev",
+                          null
+                        ]
+                      },
+                      "e2e_heal": {
                         "type": [
                           "string",
                           "null"
@@ -62070,6 +62191,19 @@
                               ]
                             },
                             "a11y_audit": {
+                              "type": "string",
+                              "enum": [
+                                "claude:opus",
+                                "claude:sonnet",
+                                "claude:haiku",
+                                "codex:sol",
+                                "codex:luna",
+                                "openai:sol",
+                                "openai:luna",
+                                "jev"
+                              ]
+                            },
+                            "e2e_heal": {
                               "type": "string",
                               "enum": [
                                 "claude:opus",

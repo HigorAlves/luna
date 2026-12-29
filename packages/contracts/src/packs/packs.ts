@@ -76,6 +76,8 @@ export const AgentRole = z.enum([
   "ui-designer",
   // Audits a rendered UI change for WCAG 2.2 with axe-core and judged checks, in the QA browser; read-only on the code.
   "a11y-auditor",
+  // Repairs the Playwright specs of a browser run that failed because of a spec: locators and waits only.
+  "spec-healer",
   "parity-reviewer",
   // The foreman: answers a question about the board from a snapshot and suggests actions; no tools, no worktree.
   "foreman",
@@ -314,6 +316,9 @@ export const E2eAnswer = z.object({
     .array(z.object({ text: z.string(), criterion: z.string().nullable().optional(), result: z.enum(["pass", "fail", "partial"]), note: z.string().optional(), evidence: z.array(z.string()) }))
     .optional(),
 });
+
+/** What the spec healer gives back (RFC 0020): the browser run's own answer, and what it changed in each spec it repaired. The machine checks each change itself. */
+export const E2eHealAnswer = E2eAnswer.extend({ healed: z.array(z.object({ scenario: z.string(), change: z.string() })).optional() });
 
 export const EvidenceAnswer = z.object({ outcome: z.enum(["pass", "fail"]).optional() });
 
@@ -1485,6 +1490,25 @@ export const PACKS: Record<Exclude<PackId, DecisionPackId>, AgentPack> & Record<
     effort: "medium",
     answer: E2eAnswer,
     template: "e2e.md",
+    network: "full",
+  },
+  // The spec healer (RFC 0020): a sub-run of the e2e stage after a browser run that failed because of a spec (e2e_failure_cause: test_bug). It runs the browser run again
+  // from the specs that run left, and may change only how a spec finds an element and how long it waits: the machine's guard refuses any other change.
+  e2e_heal: {
+    id: "e2e_heal",
+    kind: "agent",
+    agent: "spec-healer",
+    helpers: [],
+    skills: ["playwright-qa", "agent-browser", "qa-targets"],
+    // What its prompt orders, and no more than the browser run has: a package manager to start the app when the machine did not, a browser to look at the page.
+    access: access(READ_ONLY, { write: true, commands: ["curl", "node", "npm", "pnpm", "npx", "agent-browser", "npx agent-browser", "command -v", "qa-fill", "qa-playwright"] }),
+    writable: true,
+    maxTurns: 40,
+    timeoutMs: 15 * MINUTE,
+    engines: only("claude:sonnet"),
+    effort: "medium",
+    answer: E2eHealAnswer,
+    template: "e2e_heal.md",
     network: "full",
   },
   // The accessibility auditor (RFC 0013): a sub-run of the e2e stage after a passing browser run, against the app the machine started; and on demand (POST /design/audit).

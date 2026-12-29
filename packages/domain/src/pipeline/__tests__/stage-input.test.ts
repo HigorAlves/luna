@@ -497,7 +497,7 @@ describe("buildStageInput", () => {
 
   it("hands implementing and verifying the repo's checks from luna.yaml, and no other pack", () => {
     const checks = [{ name: "board tests", run: "cargo test", cwd: "board", paths: ["board/**"] }];
-    const build = (stage: Exclude<PackId, "escalation_reason" | "build_tests" | "plan" | "code_map" | "council_security" | "council_second" | "question_council" | "plan_fast" | "test_design_fast" | "risk_score" | "coverage_check" | "plan_check" | "red_check" | "scope_check" | "finding_classify" | "e2e_failure_cause" | "ci_failure_class" | "frame_privacy" | "evidence_format" | "size_estimate" | "split_check" | "decompose" | "event_class" | "comment_intent" | "fix_scope" | "evidence_valid" | "worth_learning" | "intake_dedup" | "ticket_validity" | "ticket_safety" | "ticket_assess" | "ticket_recommend" | "ticket_reply" | "pr_link" | "guard_judge" | "loop_judge" | "loop_redirect" | "fact_propose" | "pr_reply" | "video_script" | "recording" | "video_qa" | "video_fix" | "jira_intake" | "triage_signals" | "eval_judge" | "foreman" | "design_spec" | "design_parity" | "ui_design" | "a11y_audit" | "ticket_chat" | "change_exceptions" | "compliance_review" | "review_security" | "review_migration" | "review_iac" | "review_second" | "review_supply" | "review_privacy" | "review_patterns" | "finding_confirm" | "thread_settle" | "rereview_worth" | "pr_risk" | "criteria_met" | "description_met" | "already_raised" | "gate_resolve" | "vuln_triage" | "breach_assess" | "capacity_check" | "status_report" | "release_notes" | "access_review" | "postmortem" | "docs_drift" | "questionnaire">) => buildStageInput({ task, stage, attempt: 1, approvals: [], priorFindings: [], checks });
+    const build = (stage: Exclude<PackId, "e2e_heal" | "escalation_reason" | "build_tests" | "plan" | "code_map" | "council_security" | "council_second" | "question_council" | "plan_fast" | "test_design_fast" | "risk_score" | "coverage_check" | "plan_check" | "red_check" | "scope_check" | "finding_classify" | "e2e_failure_cause" | "ci_failure_class" | "frame_privacy" | "evidence_format" | "size_estimate" | "split_check" | "decompose" | "event_class" | "comment_intent" | "fix_scope" | "evidence_valid" | "worth_learning" | "intake_dedup" | "ticket_validity" | "ticket_safety" | "ticket_assess" | "ticket_recommend" | "ticket_reply" | "pr_link" | "guard_judge" | "loop_judge" | "loop_redirect" | "fact_propose" | "pr_reply" | "video_script" | "recording" | "video_qa" | "video_fix" | "jira_intake" | "triage_signals" | "eval_judge" | "foreman" | "design_spec" | "design_parity" | "ui_design" | "a11y_audit" | "ticket_chat" | "change_exceptions" | "compliance_review" | "review_security" | "review_migration" | "review_iac" | "review_second" | "review_supply" | "review_privacy" | "review_patterns" | "finding_confirm" | "thread_settle" | "rereview_worth" | "pr_risk" | "criteria_met" | "description_met" | "already_raised" | "gate_resolve" | "vuln_triage" | "breach_assess" | "capacity_check" | "status_report" | "release_notes" | "access_review" | "postmortem" | "docs_drift" | "questionnaire">) => buildStageInput({ task, stage, attempt: 1, approvals: [], priorFindings: [], checks });
     expect(build("implementing").context.checks).toEqual(checks);
     expect(build("verifying").context.checks).toEqual(checks);
     expect(build("test_design").context.checks).toEqual(checks);
@@ -645,7 +645,19 @@ describe("buildStageInput's accessibility audit", () => {
   const cases = [{ title: "pay", criterion: null, approach: "x", layer: "e2e" }, { title: "unit", criterion: null, approach: "y", layer: "unit" }];
   const approvals = [approval({ kind: "awaiting_test_check", requested: { cases } })];
   const targets = [{ name: "app", baseUrl: "http://luna-app:4000", credential: null }];
-  const build = (pack: "a11y_audit" | "e2e" | "verifying", extra: object = {}) => buildStageInput({ task, stage: "e2e", pack, attempt: 1, approvals, priorFindings: [], qaTargets: targets, ...extra });
+  const build = (pack: "a11y_audit" | "e2e" | "e2e_heal" | "verifying", extra: object = {}) => buildStageInput({ task, stage: "e2e", pack, attempt: 1, approvals, priorFindings: [], qaTargets: targets, ...extra });
+
+  it("gives e2e_heal the browser scenarios, the one target and the specs of the failed run, and gives no other pack those specs", () => {
+    const qaSpecs = [{ name: "1-pay.spec.ts", scenario: "pay", error: "Error: locator('#pay') not found" }];
+    const input = build("e2e_heal", { qaSpecs });
+    expect(StageInput.parse(input)).toEqual(input);
+    expect(input.pack).toBe("e2e_heal");
+    expect(input.context.testCases!.map((c) => (c as { title: string }).title)).toEqual(["pay"]);
+    expect(input.context.qaTargets).toEqual(targets);
+    expect(input.context.qaSpecs).toEqual(qaSpecs);
+    expect(build("e2e", { qaSpecs }).context.qaSpecs).toBeUndefined();
+    expect(build("e2e_heal").context.qaSpecs).toBeUndefined();
+  });
 
   it("gives a11y_audit the browser scenarios, the one target and the WCAG level", () => {
     const input = build("a11y_audit", { a11yLevel: "AAA" });

@@ -1,5 +1,5 @@
 // Builds the /in/stage.json a stage pack reads. The shape is the StageInput contract.
-import { type A11yContext, type CapturePlan, type ParityCapture, DesignSpec, type DesignContext, type AccessReviewContext, ReleaseNotesContext, type PostmortemContext, type BreachAssessContext, type BridgedTool, type CapacityContext, type StatusReportContext, QuestionnaireContext, VulnTriageContext, type ChangeExceptionsContext, type ComplianceReviewContext, type DocsDriftContext, type ForemanContext, type TicketChatContext, type QuestionsContext, type TicketContext, CodeMapAnswer, Plan, PlanRisk, type Scenario, criteriaOf, scenarioOf, type CheckContext, type CheckSpec, type DedupContext, type SizeContext, type SplitContext, type IntakeContext, type CiContext, type CoverageSummary, type Effort, type EconomyInput, type EngineId, type EvidenceContext, type Finding, type GraphContext, type IssueContext, type JiraIntakeContext, type Ledger, type PlanContext, type PrLinkContext, type ProposeContext, PACK_LIMITS, SIZE_SCALED_PACKS, sizeScale, type PackId, isReviewHelper, type QaTarget, type ReviewContext, type RunSummary, type ShipContext, type StageInput, TestCase, type TaskState, type ThreadsContext, type VideoContext } from "@hardness/contracts";
+import { type A11yContext, type CapturePlan, type QaSpec, type ParityCapture, DesignSpec, type DesignContext, type AccessReviewContext, ReleaseNotesContext, type PostmortemContext, type BreachAssessContext, type BridgedTool, type CapacityContext, type StatusReportContext, QuestionnaireContext, VulnTriageContext, type ChangeExceptionsContext, type ComplianceReviewContext, type DocsDriftContext, type ForemanContext, type TicketChatContext, type QuestionsContext, type TicketContext, CodeMapAnswer, Plan, PlanRisk, type Scenario, criteriaOf, scenarioOf, type CheckContext, type CheckSpec, type DedupContext, type SizeContext, type SplitContext, type IntakeContext, type CiContext, type CoverageSummary, type Effort, type EconomyInput, type EngineId, type EvidenceContext, type Finding, type GraphContext, type IssueContext, type JiraIntakeContext, type Ledger, type PlanContext, type PrLinkContext, type ProposeContext, PACK_LIMITS, SIZE_SCALED_PACKS, sizeScale, type PackId, isReviewHelper, type QaTarget, type ReviewContext, type RunSummary, type ShipContext, type StageInput, TestCase, type TaskState, type ThreadsContext, type VideoContext } from "@hardness/contracts";
 import { isTestCheck, writerRunLine } from "@domain/verify/narrow-runners.ts";
 import { isDocsOnly } from "@domain/shared/docs-only.ts";
 import { FINDING_CONFIDENCE_BAR } from "@domain/verify/finding-bar.ts";
@@ -121,6 +121,7 @@ export const WORK_SCALING: Partial<Record<PackId, { measure: keyof Work; per: nu
   code_map: { measure: "criteria", per: 6, max: 3 },
   verifying: { measure: "scenarios", per: 10, max: 4 },
   e2e: { measure: "scenarios", per: 8, max: 4 },
+  e2e_heal: { measure: "scenarios", per: 8, max: 4 },
   a11y_audit: { measure: "scenarios", per: 8, max: 3 },
   design_parity: { measure: "captures", per: 12, max: 3 },
   ci_watch: { measure: "checks", per: 3, max: 4 },
@@ -171,7 +172,7 @@ export function limitsFor(opts: { pack: PackId; slices?: readonly unknown[]; app
 /** The counts of the work a run is given, from what its input carries: the same facts whoever asks (the input's builder, the pack runner's `limits` event). */
 export function workOf(pack: PackId, facts: { approvals: readonly ApprovalRow[]; criteria: readonly unknown[]; ci?: CiContext | null | undefined; review?: ReviewContext | null | undefined; parity?: { captures: readonly unknown[] } | null | undefined; parityPlan?: CapturePlan | null | undefined }): Work {
   const cases = approvedCases([...facts.approvals]);
-  const scenarios = pack === "e2e" || pack === "a11y_audit" ? browserCases(cases).length : pack === "verifying" ? withoutBrowserCases(cases).length : cases.length;
+  const scenarios = pack === "e2e" || pack === "e2e_heal" || pack === "a11y_audit" ? browserCases(cases).length : pack === "verifying" ? withoutBrowserCases(cases).length : cases.length;
   const failing = (facts.ci?.checks ?? []).filter((check) => /fail|error|cancel|timed|action_required/i.test(check.state)).length;
   return {
     scenarios,
@@ -342,6 +343,8 @@ export function buildStageInput(opts: {
   machineChecks?: string[];
   /** e2e: the captures the browser run is asked to take for the frames its scenarios cite. */
   parityPlan?: CapturePlan;
+  /** e2e_heal: the specs the failed browser run left in the run's folder, by name, each with its scenario and its error (RFC 0020). */
+  qaSpecs?: QaSpec[];
   /** For design_parity: what the browser run captured, the plan it followed and the approved spec. */
   parity?: { plan: CapturePlan; captures: ParityCapture[]; spec: DesignSpec | null };
   /** The MCP tools the machine bridged for this run (RFC 0013); none by default. */
@@ -439,7 +442,7 @@ export function buildStageInput(opts: {
       ...((RECIPE_PACKS as readonly PackId[]).includes(pack) && task.recipe?.text ? { recipe: { name: task.recipe.name.slice(0, 200), text: task.recipe.text.slice(0, 20_000) } } : {}),
       ...(pack === "triage" && task.handoff && (task.handoff.branch || task.handoff.note) ? { handoff: { branch: task.handoff.branch, note: task.handoff.note } } : {}),
       testCases:
-        pack === "e2e" || pack === "a11y_audit"
+        pack === "e2e" || pack === "e2e_heal" || pack === "a11y_audit"
           ? browserCases(approvedCases(approvals))
           : pack === "verifying"
           ? withoutBrowserCases(approvedCases(approvals))
@@ -470,6 +473,7 @@ export function buildStageInput(opts: {
       ...(TEST_RUN_PACKS.has(pack) && testRunOf(opts.checks).length ? { testRun: testRunOf(opts.checks) } : {}),
       ...(pack === "build_tests" && opts.machineChecks?.length ? { machineChecks: opts.machineChecks.slice(0, 200).map((id) => safe(id).slice(0, 40)) } : {}),
       ...(pack === "e2e" && opts.parityPlan ? { parityPlan: opts.parityPlan } : {}),
+      ...(pack === "e2e_heal" && opts.qaSpecs?.length ? { qaSpecs: opts.qaSpecs } : {}),
       ...(pack === "design_parity" && opts.parity ? { parity: opts.parity } : {}),
       ...((pack === "design_spec" || pack === "ui_design") && opts.design ? { design: opts.design } : {}),
       ...(pack === "implementing" && opts.delegation ? { delegation: opts.delegation } : {}),
@@ -477,7 +481,7 @@ export function buildStageInput(opts: {
       ...(pack === "question_council" && opts.questions ? { questions: opts.questions } : {}),
       ...(pack === "verifying" && opts.blastRadius?.length ? { blastRadius: opts.blastRadius } : {}),
       ...(pack === "verifying" && opts.coverage ? { coverage: opts.coverage } : {}),
-      ...((pack === "e2e" || pack === "a11y_audit" || pack === "recording") && opts.qaTargets ? { qaTargets: opts.qaTargets } : {}),
+      ...((pack === "e2e" || pack === "e2e_heal" || pack === "a11y_audit" || pack === "recording") && opts.qaTargets ? { qaTargets: opts.qaTargets } : {}),
       ...(VIDEO_PACKS.has(pack) && opts.video ? { video: opts.video } : {}),
       ...((pack === "implementing" || pack === "verifying" || pack === "ui_design" || pack === "addressing" || pack === "test_design" || pack === "test_design_fast") && opts.checks ? { checks: opts.checks } : {}),
       ...((pack === "reviewing" || pack === "compliance_review" || isReviewHelper(pack)) && opts.review ? { review: opts.review } : {}),

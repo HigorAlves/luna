@@ -1151,6 +1151,8 @@ export function renderPromptReport({ pack, input, template: raw, projectContext,
     "{{context.a11y.level}}": a11yLevelText(input.context.a11y),
     "{{context.machineChecks}}": input.context.machineChecks?.length ? `The scenarios left out of the list above: ${input.context.machineChecks.join(", ")}. Write no test for them.` : "",
     "{{context.parityPlan}}": parityPlanText(input.context.parityPlan),
+    // One line each: an error is a page's and Playwright's text, flattened so it stays in its own bullet.
+    "{{context.qaSpecs}}": bullets((input.context.qaSpecs ?? []).map((s) => `\`${s.name}\`, scenario "${s.scenario}": ${s.error ? `failed: ${s.error.replace(/\s+/g, " ").trim()}` : "passed"}`)),
     "{{context.parityCaptures}}": parity.captures,
     "{{context.parityUncited}}": parity.uncited,
     "{{context.designSpec}}": parity.spec,

@@ -3,6 +3,8 @@ import { z } from "zod";
 
 import {
   A11yAuditAnswer,
+  E2eHealAnswer,
+  QaSpec,
   DesignParityAnswer,
   AGENT_PACKS,
   AgentRole,
@@ -695,6 +697,23 @@ it("a11y_audit is a browser agent pack on Claude, with Mobbin's searches only th
     kind: "agent", agent: "a11y-auditor", writable: true, network: "full", answer: A11yAuditAnswer,
   });
   expect(PACKS.a11y_audit.access.commands).toContain("qa-axe");
+});
+
+it("e2e_heal is a browser agent pack that answers as the browser run does, and names what it changed in each spec", () => {
+  expect(PACKS.e2e_heal).toMatchObject({ kind: "agent", agent: "spec-healer", writable: true, network: "full", answer: E2eHealAnswer, template: "e2e_heal.md" });
+  expect(PACKS.e2e_heal.skills).toContain("playwright-qa");
+  const answer = { verdict: "pass", summary: "s", criteria: [{ text: "A coupon lowers the total", result: "pass", evidence: ["trace-1.zip"] }] };
+  expect(E2eHealAnswer.safeParse({ ...answer, healed: [{ scenario: "A coupon lowers the total", change: "the Apply button is found by its role" }] }).success).toBe(true);
+  expect(E2eHealAnswer.safeParse(answer).success).toBe(true);
+  expect(E2eHealAnswer.safeParse({ ...answer, healed: [{ scenario: "x" }] }).success).toBe(false);
+});
+
+it("a kept spec is named as the QA image names it, with its scenario and the error of the run before", () => {
+  const spec = { name: "2-a-coupon-lowers-the-total.spec.ts", scenario: "A coupon lowers the total", error: null };
+  expect(QaSpec.safeParse(spec).success).toBe(true);
+  expect(QaSpec.safeParse({ ...spec, error: "Error: expect(locator).toHaveText(expected) failed" }).success).toBe(true);
+  for (const name of ["../x.spec.ts", "a.spec.ts", "0-x.spec.ts", "1-X.spec.ts", "1-x.spec.js", "pw/1-x.spec.ts"]) expect(QaSpec.safeParse({ ...spec, name }).success, name).toBe(false);
+  expect(QaSpec.safeParse({ ...spec, error: "x".repeat(2001) }).success).toBe(false);
 });
 
 it("design_parity is a read-only agent pack on Claude with the Figma reading tools only, and a context that carries the captures", () => {

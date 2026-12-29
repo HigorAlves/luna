@@ -249,6 +249,8 @@ export const PackId = z.enum([
   "design_spec",
   // Audits the rendered change for WCAG 2.2 in the QA browser (RFC 0013): a sub-run of the e2e stage after a passing browser run, and on demand.
   "a11y_audit",
+  // Repairs the Playwright specs of a browser run that failed because of a spec (RFC 0020): a sub-run of the e2e stage, each repair checked by the machine's guard.
+  "e2e_heal",
   // Compares the captured build with its Figma frames (RFC 0013, phase 3): a sub-run of the e2e stage after a passing browser run, read-only.
   "design_parity",
   // The writable UI helper of the implementer (RFC 0013, phase 5): builds one pure UI slice in its own container and on its own branch, started and picked by the machine; never a subagent.
@@ -943,6 +945,19 @@ export const QaTarget = z.object({
   /** False when the target must not be driven twice; absent means it may be. */
   reentrant: z.boolean().optional(),
 });
+
+/** How many kept specs a run is told of, and how long a title and an error may be: the machine cuts to these before it sends them. */
+export const QA_SPECS_MAX = 40;
+export const QA_SPEC_TITLE_MAX = 300;
+export const QA_SPEC_ERROR_MAX = 2_000;
+/** A Playwright spec a browser run of the card left in `/out/files/qa/pw/` (RFC 0020): its file name (`<n>-<slug>.spec.ts`), the scenario it proves, and the error of that run when
+ *  the scenario failed. The file itself is in the run's folder: only its name rides here. */
+export const QaSpec = z.object({
+  name: z.string().regex(/^[1-9]\d{0,2}-[a-z0-9][a-z0-9-]{0,59}\.spec\.ts$/),
+  scenario: z.string().max(QA_SPEC_TITLE_MAX),
+  error: z.string().max(QA_SPEC_ERROR_MAX).nullable(),
+});
+export type QaSpec = z.infer<typeof QaSpec>;
 export type QaTarget = z.infer<typeof QaTarget>;
 
 /** What triage_signals said about the issue a task came from, as intake stores it: each answer's
@@ -1786,6 +1801,8 @@ export const StageInput = z.object({
     parity: z.object({ plan: CapturePlan, captures: z.array(ParityCapture), spec: DesignSpec.nullable() }).optional(),
     /** For e2e: the captures the browser run is asked to take for the frames its scenarios cite (RFC 0013, phase 3), one `qa-capture` command each. The machine's own plan. */
     parityPlan: CapturePlan.optional(),
+    /** For e2e and e2e_heal: the Playwright specs the browser run before this one left in `/out/files/qa/pw/` (RFC 0020), each with the error of that run when its scenario failed. A title a model wrote and a page's text in an error: data. */
+    qaSpecs: z.array(QaSpec).max(QA_SPECS_MAX).optional(),
     /** What the token economy hands this run (RFC 0007): the loop guard's settings, the facts learned in this repository, the approved tool mask. Absent with `MACHINE_ECONOMY=off`. */
     economy: EconomyInput.optional(),
     /** implementing and build_tests: the machine answers run slot requests over the `/out/checks` mailbox (RFC 0014), so the factory asks before a shell command that tests, builds or installs. Absent, it never asks. */

@@ -163,7 +163,8 @@ describe("verifyReportOf", () => {
 
   it("is complete: who reviewed, the mutation score, the browser run by scenario, the CI class and the rounds used; a report from before still validates", () => {
     const runs = [run("verifying", 1, { engine: "codex:sol" }), run("ci_watch", 1)];
-    const rows = [{ scenario: "S1", title: "s1", criterion: null, result: "fail", seen: "got a 500", artifacts: ["a.png"] }];
+    // The second row's spec was repaired by the spec healer (RFC 0020): the mark reaches the report, and only as `true`.
+    const rows = [{ scenario: "S1", title: "s1", criterion: null, result: "fail", seen: "got a 500", artifacts: ["a.png"] }, { scenario: "S2", title: "s2", criterion: null, result: "pass", seen: "", artifacts: [], healed: true }];
     const events = [
       finished("verifying", 1, "passed", { findings: [], mutation: { score: 0.4, min: 0.6 } }),
       finished("e2e", 1, "failed", { verdict: "fail", criteria: [{ text: "s1", result: "fail" }], manifest: rows }),
