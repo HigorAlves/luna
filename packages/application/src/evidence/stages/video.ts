@@ -311,7 +311,8 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
         const on = opened ? { alsoJoin: [opened.network], noProxy: opened.aliases, redactValues: opened.redactValues } : {};
         const told = base({ narration: null, timeline, ...(opened ? { target: { ...opened.target, credential: null } } : {}), ...(specs ? { specs: specs.names } : {}) });
         // No narration for the recorder: it paces by the timeline, which is all it is given.
-        const { result, dir } = await run("recording", `record${tag}`, { ...on, video: told, mounts: [{ host: recIn, container: "/video-job", readOnly: true }, ...(specs ? [{ host: specs.dir, container: "/qa-specs", readOnly: true }] : [])] }, undefined, lanes.signal);
+        // The specs go under /evidence: a stage may read only its roots, and that is the one for evidence the machine mounts.
+        const { result, dir } = await run("recording", `record${tag}`, { ...on, video: told, mounts: [{ host: recIn, container: "/video-job", readOnly: true }, ...(specs ? [{ host: specs.dir, container: "/evidence/qa-specs", readOnly: true }] : [])] }, undefined, lanes.signal);
         if (result.rateLimited) return { error: "recording hit a usage limit", rateLimited: true };
         const answer = result.detail?.answer as { kind?: string } | undefined;
         if (result.outcome !== "pass" || answer?.kind === "escalated") return { error: `the recording ${result.outcome === "pass" ? "escalated" : result.outcome}: ${why(result)}` };

@@ -20,7 +20,7 @@ Chapters of that run:
 {{context.video.chapters}}
 
 ### Specs of the browser run
-The Playwright specs that the browser run kept, one for each scenario. They are in `/qa-specs/`, which is read-only.
+The Playwright specs that the browser run kept, one for each scenario. They are in `/evidence/qa-specs/`, which is read-only.
 {{context.video.specs}}
 
 ### Target

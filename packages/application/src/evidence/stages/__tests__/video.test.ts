@@ -284,7 +284,7 @@ describe("videoPipeline", () => {
     await h.pipeline(h.context(), h.input());
     const recording = h.calls.find((c) => c.pack === "recording")!;
     expect(recording.extra.video).toMatchObject({ specs: ["1-add-an-item.spec.ts"] });
-    expect(recording.extra.mounts).toContainEqual({ host: pw, container: "/qa-specs", readOnly: true });
+    expect(recording.extra.mounts).toContainEqual({ host: pw, container: "/evidence/qa-specs", readOnly: true });
     expect(h.calls.find((c) => c.pack === "video_script")!.extra.video).not.toHaveProperty("specs");
   });
 

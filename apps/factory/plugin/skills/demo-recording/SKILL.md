@@ -23,7 +23,7 @@ const context = await browser.newContext({ baseURL: "<base URL>", recordVideo: {
 ```
 
 - Run the spec with `node <file>`, not with `npx playwright test`.
-- A spec in `/qa-specs/` is a Playwright Test spec of the browser run. Do not run it. Copy its actions and its locators into your demo spec, between the marks of the scene.
+- A spec in `/evidence/qa-specs/` is a Playwright Test spec of the browser run. Do not run it. Copy its actions and its locators into your demo spec, between the marks of the scene.
 - After `narration.finish(page)`, save the video with `await page.video().saveAs("/out/files/video/recording.webm")`. Then close the context and the browser.
 
 ## The fixture
