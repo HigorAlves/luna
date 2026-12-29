@@ -144,6 +144,8 @@ services:
       RUNNER_QA_IMAGE: ${RUNNER_QA_IMAGE:-hardness-runner-qa:dev}
       RUNNER_VIDEO_IMAGE: ${RUNNER_VIDEO_IMAGE:-hardness-runner-video:dev}
       RUNNER_GUARD_IMAGE: ${RUNNER_GUARD_IMAGE:-hardness-runner-guard:dev}
+      RUNNER_SCAN_IMAGE: ${RUNNER_SCAN_IMAGE:-hardness-runner-scan:dev}
+      MACHINE_SECURITY_SCAN: ${MACHINE_SECURITY_SCAN:-}
       MACHINE_GUARD_JUDGE_PORT: ${MACHINE_GUARD_JUDGE_PORT:-4319}
       # The environment's GitHub account (`pnpm start` passes `gh auth token`). Git never reads it: the machine answers git's helper below by repository.
       GH_TOKEN: ${GH_TOKEN:-}

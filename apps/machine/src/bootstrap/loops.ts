@@ -34,6 +34,10 @@ export function startLoops(m: Machine): { stop: () => void } {
   startGraph();
   const offGraph = m.settings.onChange(({ area }) => (area === "machine" && config.graphIntervalSecs !== graphEvery ? startGraph() : undefined));
 
+  // The first set of the scan's databases is large: it is here before the first ticket asks for it.
+  if (config.agents) void m.securityScan.warm();
+  console.log(config.securityScan ? "security scan: each change, with the scan image; its databases are refreshed once a day" : "security scan: off (MACHINE_SECURITY_SCAN=off)");
+
   /** The monthly evidence job: a daily tick that builds the previous month once per repo (the cursor says which are done), and a first one shortly after boot. Never one long timer: Node clamps a delay over about 24.8 days to 1 ms. */
   const complianceTicker = config.complianceEvidence ? new Ticker(() => void changeEvidence.tick().catch((error: unknown) => console.warn("compliance evidence failed", error)), 24 * 60 * MINUTE_MS) : null;
   const complianceFirst = complianceTicker ? setTimeout(() => void changeEvidence.tick().catch((error: unknown) => console.warn("compliance evidence failed", error)), 2 * MINUTE_MS) : null;

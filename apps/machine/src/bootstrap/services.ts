@@ -8,13 +8,16 @@ import { machineCredentials } from "@hardness/adapters/credentials";
 import { imageId, imageLabel, removeContainer, runSandbox } from "@hardness/adapters/docker";
 import { fileStore as economyStore } from "@hardness/adapters/economy";
 import { defaultBranchFile } from "@hardness/adapters/git";
+import { answerKeep } from "@hardness/adapters/fs";
 import { graphifyGraph } from "@hardness/adapters/graph";
+import { dockerScanner, scanDb } from "@hardness/adapters/scan";
 import { Bus } from "@hardness/adapters/http";
 import { finishedRunsOf } from "@hardness/adapters/persistence";
 import { PgTaskStore } from "@hardness/adapters/persistence";
 import { economy as economyOver, noEconomy, type Propose } from "@hardness/application/economy";
 import { EngineBudgetWatch, engineBudgetGate, gatedCredentials, runtimeKillSwitch } from "@hardness/application/agents";
 import { RepoMap } from "@hardness/application/projects";
+import { SecurityScan } from "@hardness/application/scan";
 import { currentStackFacts } from "@hardness/application/ship";
 import type { Decide } from "@hardness/application/verify";
 import { CONTEXT_FILE } from "@hardness/application/pipeline";
@@ -38,7 +41,7 @@ export interface StackDeps {
   defaultBranch: (repoPath: string, slug?: string) => Promise<string | null>;
 }
 
-export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stubs" | "factProposer" | "economy" | "graph" | "engineSpend" | "raiseAlert" | "engineBudgets" | "credentials" | "triageSignals" | "planDecisions" | "designDecisions" | "buildDecisions" | "verifyDecisions" | "evidenceDecisions" | "shipDecisions" | "guardJudge" | "stackDeps" | "repoMap"> {
+export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stubs" | "factProposer" | "economy" | "graph" | "securityScan" | "engineSpend" | "raiseAlert" | "engineBudgets" | "credentials" | "triageSignals" | "planDecisions" | "designDecisions" | "buildDecisions" | "verifyDecisions" | "evidenceDecisions" | "shipDecisions" | "guardJudge" | "stackDeps" | "repoMap"> {
   const { config, db, policies } = m;
   /** One port per service for every call the machine makes; without a credential each call says so (`live.ts`). */
   const { github } = m.live;
@@ -53,6 +56,13 @@ export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stu
   /** One Graphify code graph per repo, built from its default branch in the runner image. A graph is built in the repository's own image, so the Graphify
    *  that built it is the one that reads it; the resolver (`m.graphImage`) is bound once the stages, and with them the repository images, exist. */
   const graph = graphifyGraph({ stateDir: config.stateDir, image: (repoPath, signal) => m.graphImage(repoPath, signal), imageId, graphifyVersion: () => imageLabel(config.runnerImage, "dev.hardness.graphify"), worktreesDir: config.worktreesDir, sandbox: runSandbox, removeStale: removeContainer, limitsOf: async (repoPath) => sandboxSizeOf(await policies.for(repoPath), "trusted") });
+  /** One security scan for every stage that asks (RFC 0021). It runs in the machine's own scan image, never in a repository's. */
+  const securityScan = new SecurityScan({
+    enabled: config.securityScan,
+    scanner: dockerScanner({ stateDir: config.stateDir, image: config.runnerScanImage, imageId, sandbox: runSandbox, removeStale: removeContainer }),
+    db: scanDb({ stateDir: config.stateDir }),
+    keep: answerKeep(config.stateDir, "security_scan"),
+  });
   /** Each engine's credential as every part of the machine sees it: an engine on a runtime
    *  MACHINE_DISABLE_RUNTIMES turned off, or at a monthly cap (MACHINE_ENGINE_BUDGETS, a repo's
    *  luna.yaml `budget.engines`), is unavailable, as if its credential were missing. */
@@ -127,5 +137,5 @@ export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stu
   };
   /** Where each `owner/name` lives on this machine, for GitHub intake and the PR inbox alike. */
   const repoMap = new RepoMap({ exec: Container.get(PROCESS).exec, map: config.repoMap, reposDir: config.reposDir, file: join(config.stateDir, "repo-links.json") });
-  return { github, bus, stubs, factProposer, economy, graph, engineSpend, raiseAlert, engineBudgets, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, guardJudge, stackDeps, repoMap };
+  return { github, bus, stubs, factProposer, economy, graph, securityScan, engineSpend, raiseAlert, engineBudgets, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, guardJudge, stackDeps, repoMap };
 }

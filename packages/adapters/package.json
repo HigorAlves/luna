@@ -72,6 +72,10 @@
       "development": "./src/process/index.ts",
       "default": "./dist/process/index.mjs"
     },
+    "./scan": {
+      "development": "./src/scan/index.ts",
+      "default": "./dist/scan/index.mjs"
+    },
     "./sentry": {
       "development": "./src/sentry/index.ts",
       "default": "./dist/sentry/index.mjs"
@@ -142,6 +146,7 @@
       "./mcp": "./dist/mcp/index.mjs",
       "./persistence": "./dist/persistence/index.mjs",
       "./process": "./dist/process/index.mjs",
+      "./scan": "./dist/scan/index.mjs",
       "./sentry": "./dist/sentry/index.mjs",
       "./settings": "./dist/settings/index.mjs",
       "./tickets": "./dist/tickets/index.mjs",

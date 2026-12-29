@@ -49,6 +49,10 @@ export interface Config {
   runnerVideoImage: string;
   /** The Docker image of the stage guard (SafeAgents). `runner:build --guard` builds it, and its label dev.hardness.guard says what it is. */
   runnerGuardImage: string;
+  /** The Docker image of the security scan (RFC 0021). `runner:build --scan` builds it. */
+  runnerScanImage: string;
+  /** The security scan of each change and the daily one. `MACHINE_SECURITY_SCAN=off` stops both for every project. */
+  securityScan: boolean;
   /** The port of the listener the stage guards call for the judge (`MACHINE_GUARD_JUDGE_PORT`, 4319). It binds beyond loopback, because the guards reach it through the egress proxy as host.docker.internal. It takes only a per-run key. */
   guardJudgePort: number;
   /** Task worktrees go in `<worktreesDir>/<repo>/<branch>`. */
@@ -558,6 +562,8 @@ export function loadConfig(given: NodeJS.ProcessEnv = process.env): Config {
     runnerQaImage: env.RUNNER_QA_IMAGE ?? "hardness-runner-qa:dev",
     runnerVideoImage: env.RUNNER_VIDEO_IMAGE ?? "hardness-runner-video:dev",
     runnerGuardImage: env.RUNNER_GUARD_IMAGE ?? "hardness-runner-guard:dev",
+    runnerScanImage: env.RUNNER_SCAN_IMAGE ?? "hardness-runner-scan:dev",
+    securityScan: env.MACHINE_SECURITY_SCAN !== "off" && env.MACHINE_SECURITY_SCAN !== "0",
     guardJudgePort: portFrom(env, "MACHINE_GUARD_JUDGE_PORT", DEFAULT_GUARD_JUDGE_PORT),
     worktreesDir: env.WORKTREES_DIR ?? join(home, "Developer", "worktrees"),
     stateDir,

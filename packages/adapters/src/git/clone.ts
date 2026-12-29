@@ -57,7 +57,7 @@ export const isClone = (path: string): boolean => existsSync(machineGitDir(path)
 const inMachine = (path: string) => ["--git-dir=" + machineGitDir(path)];
 
 /** The objects directory of a repository of the user's (the common one, for a linked worktree). */
-const objectsOf = (repoPath: string): Promise<string> => execOrThrow("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+export const objectsOf = (repoPath: string): Promise<string> => execOrThrow("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--path-format=absolute", "--git-path", "objects"]);
 
 /**
  * A new repository for the workspace at `path`, with `branch` at `sha`. Its history is borrowed in place from `objects`
