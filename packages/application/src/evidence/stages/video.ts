@@ -5,7 +5,7 @@
 // model work is sub-runs of packs with derived run ids, as the plan stage does. Nothing a container or
 // a model wrote is trusted as a path: every file read back is a regular file under the sub-run's own
 // folder or the job dir (realpath, size cap), and the verdict is recomputed from the report's checks.
-import { cp, mkdir, opendir, realpath, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, opendir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
 import { type DecisionOverrides, type EvidencePack, type FactoryConfig, PACKS, QA_SPECS_MAX, QaSpec, type QaTarget, type TestCase, type TriageRecord, type VideoContext, type VideoFixCard, VideoQaAnswer, STAGE_FILE } from "@hardness/contracts";
@@ -21,13 +21,15 @@ import type { TruthSink } from "@application/agents/decision-truth.ts";
 import { judgePrivacy, privacyTexts } from "../frame-privacy.ts";
 import type { Decide } from "@application/verify/stages/check-decide.ts";
 import { type VideoTool, readFrames, runVideoTool } from "../video-jobs.ts";
-import { screenFindings } from "@hardness/domain/evidence";
+import { screenFindings, showsKnownSecret } from "@hardness/domain/evidence";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { AgentExtra } from "@application/build/stages/pack-runner.ts";
 import type { OpenAppResult } from "@application/e2e/app-session.ts";
 
 /** The most entries read of the folder of the kept specs. */
 const SPEC_NAMES_MAX = 1000;
+/** Left in the job folder when a recording showed a secret of the app: a later round has no value to look for, so it must not use that recording again. */
+const SECRET_SHOWN = "recording-shows-secret";
 type VideoPack = "video_script" | "recording" | "video_qa" | "video_fix";
 type Media = EvidencePack["media"][number];
 type PackVideo = NonNullable<EvidencePack["video"]>;
@@ -137,6 +139,8 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
     const sub = (suffix: string, engine?: StageContext["engine"], signal?: AbortSignal): StageContext => ({ ...context, runId: `${context.runId}-${suffix}`, started: undefined, resume: undefined, engine, ...(signal ? { signal } : {}) });
     const subFiles = (runId: string) => join(deps.stateDir, "runs", runId, "files", "video");
     const git = deps.git;
+    /** The values that the machine gave the apps of this film: looked for on its frames and in its narration, never written anywhere. */
+    const appSecrets: Record<string, string> = {};
     const worktree = context.task.worktreePath ?? null;
     const run = async (pack: VideoPack, suffix: string, extra: AgentExtra, engine?: StageContext["engine"], signal?: AbortSignal) => {
       const subContext = sub(suffix, engine, signal);
@@ -298,9 +302,18 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       const recordingLane = async () => {
         note("recording");
         // The machine's own app for this recording: a fresh one each time, as each browser run gets, and closed whatever the recorder does.
-        const opened = input.app ? await input.app(lanes.signal) : null;
-        if (opened && !opened.ok) return { error: `the app did not start for the film: ${safeLine(String(opened.detail.reason ?? opened.detail.escalation ?? "no reason given")).slice(0, 300)}` };
+        const notStarted = (reason: unknown) => ({ error: `the app did not start for the film: ${safeLine(String(reason ?? "no reason given")).slice(0, 300)}` });
+        let opened: OpenAppResult | null = null;
         try {
+          opened = input.app ? await input.app(lanes.signal) : null;
+        } catch (error) {
+          return notStarted(error instanceof Error ? error.message : error);
+        }
+        if (opened && !opened.ok) return notStarted(opened.detail.reason ?? opened.detail.escalation);
+        try {
+          // The app can take minutes to start: the voice may have failed since, and then nobody waits for a recording.
+          if (lanes.signal.aborted) return { error: "the recording was aborted" };
+          if (opened) Object.assign(appSecrets, opened.redactValues);
           return await record(opened);
         } finally {
           await opened?.close().catch(() => {});
@@ -323,6 +336,7 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
         const recording = await trusted(dir, "recording.webm", RECORDING_MAX);
         if (!recording) return { error: "the recorder left no recording.webm" };
         await copyRegularFile(recording, join(jobDir, "recording.webm"));
+        await rm(join(jobDir, SECRET_SHOWN), { force: true });
         // compose reads the recording by its path in the container, which is ours, not the recorder's.
         await writeFile(join(jobDir, "timing.json"), JSON.stringify({ marks: timing.data.marks, videoPath: "/work/recording.webm" }, null, 2));
         return null;
@@ -378,8 +392,14 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       const hits = screenFindings([...read.map((f) => ({ ...(f.t !== undefined ? { t: f.t } : {}), ...(f.file !== undefined ? { file: f.file } : {}), text: f.text, ...(f.kinds ? { kinds: f.kinds } : {}) })), ...(transcript !== null ? [{ file: "transcript", text: transcript }] : [])]);
       for (const hit of hits) measured.push({ t: null, scene: null, element: null, text: hit.place === "transcript" ? `a ${hit.kind} is in the narration: do not say it` : `a ${hit.kind} is on screen at ${hit.place}: do not show it`, priority: "P0" });
       hitKinds = [...new Set(hits.map((h) => h.kind))];
+      const shown = [...read.filter((f) => showsKnownSecret(f.text, appSecrets)).map((f) => (f.t !== undefined ? `on screen at ${f.t}s` : "on a card")), ...(transcript !== null && showsKnownSecret(transcript, appSecrets) ? ["in the narration"] : [])];
+      if (shown.length > 0) {
+        await writeFile(join(jobDir, SECRET_SHOWN), "");
+        for (const place of new Set(shown)) measured.push({ t: null, scene: null, element: null, text: `a secret of the app is ${place}: do not show it`, priority: "P0" });
+        hitKinds.push("a secret of the app");
+      }
       // What no pattern decides: asked once per film, only when the patterns found nothing.
-      if (hits.length === 0) {
+      if (hits.length === 0 && shown.length === 0) {
         const repo = context.task.repoPath ?? null;
         const judgedText = await judgePrivacy(deps.decide?.() ?? null, (await deps.overrides?.(repo).catch(() => ({}))) ?? {}, privacyTexts(read), repo, { truth: deps.truth, taskId: context.task.id });
         if (judgedText === "exposed") {
@@ -424,7 +444,7 @@ export function videoPipeline(deps: VideoPipelineDeps): VideoPipeline {
       if ("error" in fixed) return fail(fixed.error, { rateLimited: fixed.rateLimited });
       timeline = fixed.timeline;
       fixes = 1;
-      recordNext = demoChanged(previous.data, timeline);
+      recordNext = demoChanged(previous.data, timeline) || (await stat(join(jobDir, SECRET_SHOWN)).then(() => true, () => false));
     } else {
       const first = await scripted("video_script", input.fixCards, null, "script");
       if ("error" in first) return fail(first.error, { rateLimited: first.rateLimited });

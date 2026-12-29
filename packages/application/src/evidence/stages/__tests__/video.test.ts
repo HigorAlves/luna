@@ -269,6 +269,49 @@ describe("videoPipeline", () => {
     });
   });
 
+  describe("a film on the machine's app, when something goes wrong (RFC 0020)", () => {
+    const app = (events: string[], redactValues: Record<string, string> = {}) => ({ ok: true as const, target: { name: "app" as const, baseUrl: "http://luna-app:4000" }, network: "net-app", aliases: ["luna-app"], redactValues, close: async () => void events.push("close") });
+
+    it("closes the app once and starts no recorder when the other lane failed while the app was starting", async () => {
+      const events: string[] = [];
+      const h = harness({ narrateFails: true });
+      const slow = async (signal?: AbortSignal) => {
+        await new Promise<void>((resolve) => (signal!.aborted ? resolve() : signal!.addEventListener("abort", () => resolve(), { once: true })));
+        return app(events);
+      };
+      const out = await h.pipeline(h.context(), h.input({ app: slow }));
+      expect(out).toMatchObject({ ok: false, reason: expect.stringMatching(/narrate/) });
+      expect(events).toEqual(["close"]);
+      expect(h.calls.some((c) => c.pack === "recording")).toBe(false);
+    });
+
+    it("degrades when starting the app throws", async () => {
+      const h = harness();
+      const out = await h.pipeline(h.context(), h.input({ app: async () => { throw new Error("docker is down"); } }));
+      expect(out).toMatchObject({ ok: false, degrade: "captures", reason: expect.stringMatching(/app did not start for the film.*docker is down/) });
+      expect(h.calls.some((c) => c.pack === "recording")).toBe(false);
+    });
+
+    it("does not ship a film that shows a secret of the app, whatever its label, and never repeats the value", async () => {
+      const secret = "hunter2-prod-db";
+      const h = harness({ frames: [{ t: 12.5, text: `build id: ${secret}` }] });
+      const out = await h.pipeline(h.context(), h.input({ app: async () => app([], { DB_PASSWORD: secret }) }));
+      expect(out).toMatchObject({ ok: false, degrade: "captures" });
+      const fix = h.calls.find((c) => c.pack === "video_fix")!;
+      expect(JSON.stringify(fix.extra.video)).toContain("a secret of the app is on screen at 12.5s");
+      expect(JSON.stringify([out, h.notes, h.calls.map((c) => c.extra.video)])).not.toContain(secret);
+    });
+
+    it("records again, on a send-back, a film whose recording showed a secret of the app", async () => {
+      const secret = "hunter2-prod-db";
+      const first = harness({ frames: [{ t: 1, text: secret }] });
+      await first.pipeline(first.context("run-a"), first.input({ app: async () => app([], { DB_PASSWORD: secret }) }));
+      const again = harness();
+      await again.pipeline(again.context("run-b"), again.input({ app: async () => app([]), previousJobDir: join(stateDir, "runs", "run-a-video"), fixCards: [{ t: null, scene: null, element: null, text: "shorter", priority: "P1" }] }));
+      expect(again.calls.map((c) => c.pack)).toContain("recording");
+    });
+  });
+
   it("gives the recorder the specs that the browser run kept: its folder read-only and their names, and nothing when the run left none (RFC 0020)", async () => {
     const none = harness();
     await none.pipeline(none.context(), none.input());

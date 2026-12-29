@@ -21,7 +21,9 @@ import { type PublishEvidence, publishAndReady } from "../evidence-publish.ts";
 import { type GitHub, GitHubError, NoAccountError, RepositoryMovedError } from "@application/shared/github.ts";
 import type { FsPort } from "@application/shared/ports/fs.ts";
 import { type FindingKind, trustOf } from "@hardness/domain/shared";
+import { APP_ALIAS } from "@hardness/domain/e2e";
 import { type OpenAppInput, type OpenAppResult, e2eModeOf } from "@application/e2e/app-session.ts";
+import { blockedPayloads } from "@application/sandbox/egress-policy.ts";
 import { screenFindings } from "@hardness/domain/evidence";
 import { scenariosKeyOf, staleParts } from "@hardness/domain/evidence";
 import { privacyTexts } from "../frame-privacy.ts";
@@ -311,10 +313,10 @@ const packResult = (result: string): EvidencePack["scenarios"][number]["result"]
 const dirExists = (path: string): Promise<boolean> => stat(path).then((s) => s.isDirectory(), () => false);
 const fileExists = (path: string): Promise<boolean> => stat(path).then((s) => s.isFile(), () => false);
 
-/** The change's Evidence Pack: a format picked from the record and the browser run, the pack assembled on the host, a local copy of its media, the pack on the task. */
 /** The app sessions of the film are numbered apart from those of the browser run (`attempt * 10 + run`), so a name is never used twice for a card. */
 const FILM_APP_ATTEMPT = 9000;
 
+/** The change's Evidence Pack: a format picked from the record and the browser run, the pack assembled on the host, a local copy of its media, the pack on the task. */
 export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
   const store = new EvidenceStore(deps.stateDir, deps.fs);
   const now = deps.now ?? (() => new Date());
@@ -489,8 +491,9 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
         record: task.record ?? null,
         pack: { summary: facts_.summary, howToVerify: facts_.howToVerify, risk: facts_.risk, commitSha },
         e2eDir: facts.qaDir,
-        target: startsApp ? null : target ? { name: target.name, baseUrl: target.baseUrl, credential: target.credential ?? null } : null,
-        ...(startsApp ? { app: (signal?: AbortSignal) => deps.openApp!({ taskId: task.id, repoPath: task.repoPath!, workspace: task.worktreePath!, commit: commitSha, attempt: FILM_APP_ATTEMPT + context.attempt * 10 + filmApps++, trust: trustOf(task), ...(signal ? { signal } : {}), onBlocked: () => {} }) } : {}),
+        // The app does not run yet, but its address is known: the script writer is told where the film is recorded.
+        target: startsApp ? { name: "app", baseUrl: `http://${APP_ALIAS}:${filmPolicy.factory!.verify.e2e.start.port}`, credential: null } : target ? { name: target.name, baseUrl: target.baseUrl, credential: target.credential ?? null } : null,
+        ...(startsApp ? { app: (signal?: AbortSignal) => deps.openApp!({ taskId: task.id, repoPath: task.repoPath!, workspace: task.worktreePath!, commit: commitSha, attempt: FILM_APP_ATTEMPT + context.attempt * 10 + filmApps++, trust: trustOf(task), ...(signal ? { signal } : {}), onBlocked: (step, rows) => void Promise.all(blockedPayloads(rows, step).map((payload) => context.emit?.("sandbox.egress_blocked", payload))).catch(() => {}) }) } : {}),
         fixCards: card ? [card] : [],
         previousJobDir: card ? previous : null,
       });

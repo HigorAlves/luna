@@ -7,3 +7,4 @@ export * from "./preview-url.ts";
 export * from "./screen-text.ts";
 export * from "./terminal-capture.ts";
 export * from "./evidence-tag.ts";
+export * from "./known-secret.ts";

@@ -500,12 +500,18 @@ describe("evidenceStage", () => {
       const video = vi.fn(async () => film);
       const openApp = vi.fn(async () => ({ ok: false as const, detail: {} }));
       const { run } = stage({ videoImage: async () => true, video, policies: { for: async () => starts }, openApp, decideFormat: async () => ({ format: { choice: "video", confidence: 0.9 } }) });
-      await run(taskContext());
+      const emitted: unknown[] = [];
+      await run({ ...taskContext(), emit: async (kind: string, payload: unknown) => void emitted.push([kind, payload]) } as unknown as StageContext);
       expect(video).toHaveBeenCalledTimes(1);
       const input = (video.mock.calls[0] as unknown as [unknown, { target: unknown; app?: (signal?: AbortSignal) => Promise<unknown> }])[1];
-      expect(input.target).toBeNull();
+      // The script writer is told where the film is recorded, before the app starts.
+      expect(input.target).toEqual({ name: "app", baseUrl: "http://luna-app:4000", credential: null });
       await input.app!();
       expect(openApp).toHaveBeenCalledWith(expect.objectContaining({ taskId: "t1", repoPath: "/repo", commit: "abc1234def" }));
+      // A host that the app's proxy refused is on the card's record, as it is for the browser run.
+      const { onBlocked } = (openApp.mock.calls[0] as unknown as [{ onBlocked: (step: string, rows: unknown[]) => void }])[0];
+      onBlocked("app", [{ host: "attacker.example", port: 443, reason: "not_listed", count: 1 }]);
+      expect(emitted).toContainEqual(["sandbox.egress_blocked", expect.objectContaining({ step: "app" })]);
     });
 
     it("makes no film there when the machine cannot start an app, as before", async () => {
