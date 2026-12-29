@@ -345,7 +345,7 @@ export function buildStageInput(opts: {
   parityPlan?: CapturePlan;
   /** e2e: the path of the Swagger page on the started app, when the stage runs for the scenarios of an API (RFC 0020). */
   apiDocs?: string;
-  /** e2e_heal: the specs the failed browser run left in the run's folder, by name, each with its scenario and its error (RFC 0020). */
+  /** e2e_heal: the specs the failed browser run left in the run's folder, by name, each with its scenario and its error. e2e: the specs the card kept from its last browser run (RFC 0020). */
   qaSpecs?: QaSpec[];
   /** For design_parity: what the browser run captured, the plan it followed and the approved spec. */
   parity?: { plan: CapturePlan; captures: ParityCapture[]; spec: DesignSpec | null };
@@ -475,7 +475,7 @@ export function buildStageInput(opts: {
       ...(TEST_RUN_PACKS.has(pack) && testRunOf(opts.checks).length ? { testRun: testRunOf(opts.checks) } : {}),
       ...(pack === "build_tests" && opts.machineChecks?.length ? { machineChecks: opts.machineChecks.slice(0, 200).map((id) => safe(id).slice(0, 40)) } : {}),
       ...(pack === "e2e" && opts.parityPlan ? { parityPlan: opts.parityPlan } : {}),
-      ...(pack === "e2e_heal" && opts.qaSpecs?.length ? { qaSpecs: opts.qaSpecs } : {}),
+      ...((pack === "e2e" || pack === "e2e_heal") && opts.qaSpecs?.length ? { qaSpecs: opts.qaSpecs } : {}),
       ...((pack === "e2e" || pack === "e2e_heal") && opts.apiDocs ? { apiDocs: opts.apiDocs } : {}),
       ...(pack === "design_parity" && opts.parity ? { parity: opts.parity } : {}),
       ...((pack === "design_spec" || pack === "ui_design") && opts.design ? { design: opts.design } : {}),

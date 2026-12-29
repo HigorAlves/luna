@@ -193,6 +193,19 @@ describe("the token economy around a stage", () => {
     expect(seen).toEqual([undefined, "d".repeat(40)]);
   });
 
+  it("answers every finished run of a stage, newest first with its detail, and the latest is the first of them", async () => {
+    let runs = 0;
+    const p = build(noEconomy(), async () => ({ outcome: "escalated" as const, detail: { escalation: "other", reason: `stop ${++runs}` } }));
+    const id = await approvedCard(p);
+    await p.decide(id, "approved");
+    const finishes = await p.stageFinishes(id, "implementing");
+    expect(finishes.map((run) => run.detail?.reason)).toEqual(["stop 2", "stop 1"]);
+    expect(new Set(finishes.map((run) => run.runId)).size).toBe(2);
+    expect(await p.latestStageFinish(id, "implementing")).toEqual(finishes[0]);
+    expect(await p.stageFinishes(id, "e2e")).toEqual([]);
+    expect(await p.latestStageFinish(id, "e2e")).toBeNull();
+  });
+
   it("folds what parallel writers landed into the ledger a run left before them, and keeps what they declared outside the plan", async () => {
     const ledger = { schema: 1 as const, slices: [{ id: 1, title: "Add export", status: "committed" as const, commit: "a".repeat(40) }, { id: 2, title: "Wire it", status: "red" as const, commit: null }] };
     const accepted: unknown[] = [];

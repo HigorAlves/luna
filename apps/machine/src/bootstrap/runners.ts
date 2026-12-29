@@ -58,6 +58,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     verifyDecisions,
     {
       latestFinish: (taskId, stage) => m.pipeline.latestStageFinish(taskId, stage),
+      browserRuns: (taskId) => m.pipeline.stageFinishes(taskId, "e2e"),
       reports: (taskId) => m.pipeline.reports(taskId),
       save: (id, patch) => engineSpend.updateTask(id, patch),
       load: async (id) => (await m.pipeline.get(id)).evidence,
