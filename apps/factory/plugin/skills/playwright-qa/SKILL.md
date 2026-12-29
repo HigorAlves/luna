@@ -10,9 +10,9 @@ Each command here is one simple command on the allow-list of the stage: no `cd`,
 
 ## 0. Preconditions
 
-- `command -v node` and `command -v npx` must succeed. Else write `Playwright unavailable (node missing)` in `steps.md` and return `fallback`. Do not install Node.
+- `command -v qa-playwright` must succeed. Else write `Playwright unavailable (qa-playwright missing)` in `steps.md` and return `fallback`.
 - Do not install Playwright or a browser: the image has them. Do not write in the worktree.
-- Do not write a Playwright config. The image has one: `/usr/local/lib/qa-playwright.config.mjs`. It sets the browser, the proxy, the video, the trace and the screenshot.
+- Do not write a Playwright config. The image has one, and `qa-playwright` uses it. It sets the browser, the proxy, the video, the trace and the screenshot.
 
 ## 1. Write the specs
 
@@ -46,7 +46,7 @@ test("<scenario title>", async ({ page }) => {
 
 ## 2. Run the specs
 
-Run `npx playwright test --config /usr/local/lib/qa-playwright.config.mjs`. It runs each spec once, in the order of the file names: `10-…` runs before `2-…`.
+Run `qa-playwright`. It takes no argument. It runs each spec once, in the order of the file names: `10-…` runs before `2-…`.
 
 - A spec starts from its own first step. It never needs what another spec did.
 - A file with another name does not run. "No tests found" means that a name is wrong.

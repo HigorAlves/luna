@@ -69,7 +69,11 @@ describe("the Playwright Test driver of the QA image", () => {
       expect(qa).toMatch(new RegExp(`^COPY ${file.replace(/\./g, "\\.")} /usr/local/lib/${file.replace(/\./g, "\\.")}$`, "m"));
       expect(existsSync(join(machineDir, "runner-qa", file)), file).toBe(true);
     }
-    expect(skill).toContain("npx playwright test --config /usr/local/lib/qa-playwright.config.mjs");
+    // By name: a stage's tool may name no path outside its roots, and the image's own files are outside them.
+    expect(qa).toMatch(/^COPY qa-playwright\.sh \/usr\/local\/bin\/qa-playwright$/m);
+    expect(qa).toMatch(/chmod 0755[^\n]*\/usr\/local\/bin\/qa-playwright/);
+    expect(readFileSync(join(machineDir, "runner-qa", "qa-playwright.sh"), "utf8")).toContain("test --config /usr/local/lib/qa-playwright.config.mjs");
+    expect(skill).toContain("Run `qa-playwright`.");
     expect(config).toContain('["/usr/local/lib/qa-reporter.mjs"]');
   });
 
