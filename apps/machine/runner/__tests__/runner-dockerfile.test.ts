@@ -71,6 +71,10 @@ describe("the Playwright Test driver of the QA image", () => {
     expect(config).toContain('["/usr/local/lib/qa-reporter.mjs"]');
   });
 
+  it("is part of the QA image's build key, as each file of the image's folder is", () => {
+    expect(readFileSync(join(machineDir, "runner", "build.sh"), "utf8")).toContain('qa_key="$(key_of <(echo "$key") "${qa_inputs[@]}")"');
+  });
+
   it("starts the browser through chromium-qa and loads Playwright from the image, as the skill's spec does", () => {
     expect(config).toContain('executablePath: "/usr/local/bin/chromium-qa"');
     for (const text of [config, skill]) expect(text).toContain("/opt/luna/lib/node_modules/playwright/test");
