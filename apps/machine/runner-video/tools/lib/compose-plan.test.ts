@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { TRIM_SLACK_S, chaptersMetadata, composePlan, ffmpegArgs } from "./compose-plan.ts";
+import { MAX_TRUE_PEAK } from "./measure.ts";
 import type { Timeline } from "./timeline.ts";
 
 const tl: Timeline = {
@@ -94,7 +95,9 @@ describe("ffmpegArgs", () => {
     expect(graph).toContain("tpad=stop_mode=clone:stop_duration=5");
     expect(graph).toContain("subtitles=");
     expect(graph).toContain("adelay=24100:all=1");
-    expect(graph).toContain("loudnorm=I=-14:TP=-1:LRA=11");
+    // The encoder adds a few tenths of a decibel to the peak of the mix, so the mix aims under the limit that measure holds the film to.
+    const peak = Number(/loudnorm=I=-14:TP=(-?[\d.]+):LRA=11/.exec(graph)![1]);
+    expect(peak).toBeLessThanOrEqual(MAX_TRUE_PEAK - 1);
     expect(args).toEqual(expect.arrayContaining(["-map", "[vout]", "[aout]", "-map_metadata"]));
   });
 

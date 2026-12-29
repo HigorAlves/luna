@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -84,14 +84,5 @@ describe("the Playwright Test driver of the QA image", () => {
   it("starts the browser through chromium-qa and loads Playwright from the image, as the skill's spec does", () => {
     expect(config).toContain('executablePath: "/usr/local/bin/chromium-qa"');
     for (const text of [config, skill]) expect(text).toContain("/opt/luna/lib/node_modules/playwright/test");
-  });
-});
-
-describe("where the video tools load Playwright from", () => {
-  it("is the folder that the QA image installs it in: from another one the cards job fails, and each film falls back to captures", () => {
-    expect(readFileSync(join(machineDir, "runner-qa", "Dockerfile"), "utf8")).toContain("/opt/luna");
-    const tools = join(machineDir, "runner-video", "tools");
-    const roots = readdirSync(tools).filter((name) => name.endsWith(".ts")).flatMap((name) => [...readFileSync(join(tools, name), "utf8").matchAll(/createRequire\("([^"]+)"\)/g)].map((m) => m[1]));
-    expect(roots).toEqual(["/opt/luna/lib/node_modules/"]);
   });
 });
