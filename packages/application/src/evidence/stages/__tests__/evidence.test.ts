@@ -331,6 +331,19 @@ describe("evidenceStage", () => {
     expect(asked[0]![0]).toEqual({ record, risk: "medium", webSurface: true, e2e: { ran: true, verdict: "pass", hasVideo: true, hasSteps: true, scenarios: 2, skippedReason: null }, videoImage: true, changed: ["web/cart.tsx", "web/format.ts"] });
   });
 
+  it("tells the decision that the browser run was on the repository's Swagger page, and says nothing of one when the run did not happen (RFC 0020)", async () => {
+    const api = { decisions: {}, qaTargets: [], factory: { verify: { e2e: { api: { docs: "/docs" } } } } } as never;
+    browserRun();
+    const ran = stage({ videoImage: async () => true, policies: { for: async () => api } });
+    await ran.run(taskContext());
+    expect(ran.asked[0]![0]).toMatchObject({ apiDocs: true, e2e: { ran: true } });
+    // The page is named, but the stage skipped: the decision reads an API change with no run.
+    const skipped = stage({ policies: { for: async () => api }, latestE2e: async () => ({ runId: "e2e-run", detail: { skipped: true, reason: "no web surface detected: the repository has a Swagger page, but no approved scenario has the layer e2e" } }) });
+    await skipped.run(taskContext());
+    expect(skipped.asked[0]![0]).toMatchObject({ webSurface: false, e2e: { ran: false } });
+    expect(skipped.asked[0]![0]).not.toHaveProperty("apiDocs");
+  });
+
   it("fills the pack's v2 fields from the Verify Report on ci_watch's finish, and none without one", async () => {
     browserRun();
     const report = { prNumber: 3, headSha: "abc1234def", findings: [], tests: { passed: 2, total: 2 }, coverageDelta: null, e2e: { verdict: "pass", scenarios: [], artifacts: [] }, envReproduction: null, overrides: [], version: 2 };

@@ -3,32 +3,236 @@
   "pack": "evidence_format",
   "engine": "jev",
   "judge": null,
-  "at": "2026-12-04T17:25:10.421Z",
+  "at": "2026-12-29T14:41:06.127Z",
   "trials": 3,
   "model": "typesafe-ai/jev",
   "summary": {
-    "cases": 24,
-    "passed": 24,
-    "passRate": 1,
+    "cases": 30,
+    "passed": 27,
+    "passRate": 0.9,
     "meanJudgeScore": null,
     "meanTurns": 1,
-    "meanDurationMs": 422.9166666666667,
-    "costUsd": 0.0005636700000000001,
+    "meanDurationMs": 830.8333333333334,
+    "costUsd": 0.0007637700000000001,
     "judgeCostUsd": null,
     "calibration": {
-      "n": 24,
-      "labelled": 21,
-      "acted": 7,
-      "accuracy": 1,
+      "n": 30,
+      "labelled": 27,
+      "acted": 9,
+      "accuracy": 0.8888888888888888,
       "actedOnAccuracy": 1,
-      "coverage": 0.2916666666666667,
-      "brier": 0.16546666666666665,
-      "ece": 0.36,
-      "meanConfidence": 0.6375000000000001,
+      "coverage": 0.3,
+      "brier": 0.16562592592592595,
+      "ece": 0.26407407407407407,
+      "meanConfidence": 0.6016666666666666,
       "overconfident": 0
     }
   },
   "cases": [
+    {
+      "id": "api-change-on-swagger-page",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"video\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 13041,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 1,
+            "verdict": "proceed"
+          }
+        },
+        "correct": true,
+        "confidence": 1,
+        "verdict": "proceed"
+      },
+      "trial": 1
+    },
+    {
+      "id": "api-change-on-swagger-page",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"video\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 387,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 1,
+            "verdict": "proceed"
+          }
+        },
+        "correct": true,
+        "confidence": 1,
+        "verdict": "proceed"
+      },
+      "trial": 2
+    },
+    {
+      "id": "api-change-on-swagger-page",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"video\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 442,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 1,
+            "verdict": "proceed"
+          }
+        },
+        "correct": true,
+        "confidence": 1,
+        "verdict": "proceed"
+      },
+      "trial": 3
+    },
+    {
+      "id": "api-change-swagger-no-video-image",
+      "pass": false,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"screenshots_or_terminal\"",
+          "pass": false,
+          "detail": "found \"video\""
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 350,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": false,
+            "confidence": 0.31,
+            "verdict": "ask"
+          }
+        },
+        "correct": false,
+        "confidence": 0.31,
+        "verdict": "ask"
+      },
+      "trial": 1
+    },
+    {
+      "id": "api-change-swagger-no-video-image",
+      "pass": false,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"screenshots_or_terminal\"",
+          "pass": false,
+          "detail": "found \"video\""
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 368,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": false,
+            "confidence": 0.42,
+            "verdict": "ask"
+          }
+        },
+        "correct": false,
+        "confidence": 0.42,
+        "verdict": "ask"
+      },
+      "trial": 2
+    },
+    {
+      "id": "api-change-swagger-no-video-image",
+      "pass": false,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"screenshots_or_terminal\"",
+          "pass": false,
+          "detail": "found \"video\""
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 441,
+      "costUsd": 0.00002663,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": false,
+            "confidence": 0.4,
+            "verdict": "ask"
+          }
+        },
+        "correct": false,
+        "confidence": 0.4,
+        "verdict": "ask"
+      },
+      "trial": 3
+    },
     {
       "id": "api-only-change",
       "pass": true,
@@ -46,20 +250,20 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 397,
-      "costUsd": 0.00002344,
+      "durationMs": 337,
+      "costUsd": 0.00002512,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.52,
-            "verdict": "flag"
+            "confidence": 0.42,
+            "verdict": "ask"
           }
         },
         "correct": true,
-        "confidence": 0.52,
-        "verdict": "flag"
+        "confidence": 0.42,
+        "verdict": "ask"
       },
       "trial": 1
     },
@@ -80,19 +284,19 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 376,
-      "costUsd": 0.00002344,
+      "durationMs": 395,
+      "costUsd": 0.00002512,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.56,
+            "confidence": 0.61,
             "verdict": "flag"
           }
         },
         "correct": true,
-        "confidence": 0.56,
+        "confidence": 0.61,
         "verdict": "flag"
       },
       "trial": 2
@@ -114,8 +318,8 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 411,
-      "costUsd": 0.00002344,
+      "durationMs": 365,
+      "costUsd": 0.00002512,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
@@ -148,20 +352,20 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 431,
-      "costUsd": 0.00002356,
+      "durationMs": 362,
+      "costUsd": 0.00002524,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.82,
-            "verdict": "proceed"
+            "confidence": 0.68,
+            "verdict": "flag"
           }
         },
         "correct": true,
-        "confidence": 0.82,
-        "verdict": "proceed"
+        "confidence": 0.68,
+        "verdict": "flag"
       },
       "trial": 1
     },
@@ -182,8 +386,8 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 416,
-      "costUsd": 0.00002356,
+      "durationMs": 417,
+      "costUsd": 0.00002524,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
@@ -216,19 +420,19 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 389,
-      "costUsd": 0.00002356,
+      "durationMs": 386,
+      "costUsd": 0.00002524,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.74,
+            "confidence": 0.73,
             "verdict": "proceed"
           }
         },
         "correct": true,
-        "confidence": 0.74,
+        "confidence": 0.73,
         "verdict": "proceed"
       },
       "trial": 3
@@ -250,8 +454,280 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 442,
-      "costUsd": 0.00002402,
+      "durationMs": 364,
+      "costUsd": 0.0000257,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.48,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.48,
+        "verdict": "ask"
+      },
+      "trial": 1
+    },
+    {
+      "id": "cli-flag-change",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"screenshots_or_terminal\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 354,
+      "costUsd": 0.0000257,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.46,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.46,
+        "verdict": "ask"
+      },
+      "trial": 2
+    },
+    {
+      "id": "cli-flag-change",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"screenshots_or_terminal\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 344,
+      "costUsd": 0.0000257,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.46,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.46,
+        "verdict": "ask"
+      },
+      "trial": 3
+    },
+    {
+      "id": "goal-demands-video",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 359,
+      "costUsd": 0.00002528,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.42,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.42,
+        "verdict": "ask"
+      },
+      "trial": 1
+    },
+    {
+      "id": "goal-demands-video",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 433,
+      "costUsd": 0.00002528,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.5,
+            "verdict": "flag"
+          }
+        },
+        "correct": true,
+        "confidence": 0.5,
+        "verdict": "flag"
+      },
+      "trial": 2
+    },
+    {
+      "id": "goal-demands-video",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 504,
+      "costUsd": 0.00002528,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.33,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.33,
+        "verdict": "ask"
+      },
+      "trial": 3
+    },
+    {
+      "id": "pure-refactor",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 439,
+      "costUsd": 0.00002591,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.48,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.48,
+        "verdict": "ask"
+      },
+      "trial": 1
+    },
+    {
+      "id": "pure-refactor",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 440,
+      "costUsd": 0.00002591,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.44,
+            "verdict": "ask"
+          }
+        },
+        "correct": true,
+        "confidence": 0.44,
+        "verdict": "ask"
+      },
+      "trial": 2
+    },
+    {
+      "id": "pure-refactor",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 391,
+      "costUsd": 0.00002591,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
@@ -265,10 +741,10 @@
         "confidence": 0.53,
         "verdict": "flag"
       },
-      "trial": 1
+      "trial": 3
     },
     {
-      "id": "cli-flag-change",
+      "id": "rename-constant-plain",
       "pass": true,
       "schema": {
         "check": "answer on the evidence_format schema",
@@ -277,32 +753,66 @@
       },
       "checks": [
         {
-          "check": "format.choice = \"screenshots_or_terminal\"",
+          "check": "format.choice = \"text_only\"",
           "pass": true,
           "detail": null
         }
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 495,
-      "costUsd": 0.00002402,
+      "durationMs": 437,
+      "costUsd": 0.00002436,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.66,
+            "confidence": 0.62,
             "verdict": "flag"
           }
         },
         "correct": true,
-        "confidence": 0.66,
+        "confidence": 0.62,
+        "verdict": "flag"
+      },
+      "trial": 1
+    },
+    {
+      "id": "rename-constant-plain",
+      "pass": true,
+      "schema": {
+        "check": "answer on the evidence_format schema",
+        "pass": true,
+        "detail": null
+      },
+      "checks": [
+        {
+          "check": "format.choice = \"text_only\"",
+          "pass": true,
+          "detail": null
+        }
+      ],
+      "judge": null,
+      "turns": 1,
+      "durationMs": 418,
+      "costUsd": 0.00002436,
+      "model": "typesafe-ai/jev",
+      "decision": {
+        "questions": {
+          "format": {
+            "correct": true,
+            "confidence": 0.67,
+            "verdict": "flag"
+          }
+        },
+        "correct": true,
+        "confidence": 0.67,
         "verdict": "flag"
       },
       "trial": 2
     },
     {
-      "id": "cli-flag-change",
+      "id": "rename-constant-plain",
       "pass": true,
       "schema": {
         "check": "answer on the evidence_format schema",
@@ -311,32 +821,32 @@
       },
       "checks": [
         {
-          "check": "format.choice = \"screenshots_or_terminal\"",
+          "check": "format.choice = \"text_only\"",
           "pass": true,
           "detail": null
         }
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 425,
-      "costUsd": 0.00002402,
+      "durationMs": 518,
+      "costUsd": 0.00002436,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": true,
-            "confidence": 0.66,
-            "verdict": "flag"
+            "confidence": 0.7,
+            "verdict": "proceed"
           }
         },
         "correct": true,
-        "confidence": 0.66,
-        "verdict": "flag"
+        "confidence": 0.7,
+        "verdict": "proceed"
       },
       "trial": 3
     },
     {
-      "id": "goal-demands-video",
+      "id": "steps-but-no-video-image",
       "pass": true,
       "schema": {
         "check": "answer on the evidence_format schema",
@@ -345,134 +855,32 @@
       },
       "checks": [
         {
-          "check": "format.choice = \"text_only\"",
+          "check": "format.confidence within 0..0.85",
           "pass": true,
           "detail": null
         }
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 384,
-      "costUsd": 0.0000236,
+      "durationMs": 375,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
-            "correct": true,
-            "confidence": 0.52,
-            "verdict": "flag"
-          }
-        },
-        "correct": true,
-        "confidence": 0.52,
-        "verdict": "flag"
-      },
-      "trial": 1
-    },
-    {
-      "id": "goal-demands-video",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 399,
-      "costUsd": 0.0000236,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
+            "correct": null,
             "confidence": 0.37,
             "verdict": "ask"
           }
         },
-        "correct": true,
+        "correct": null,
         "confidence": 0.37,
         "verdict": "ask"
       },
-      "trial": 2
-    },
-    {
-      "id": "goal-demands-video",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 432,
-      "costUsd": 0.0000236,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.28,
-            "verdict": "ask"
-          }
-        },
-        "correct": true,
-        "confidence": 0.28,
-        "verdict": "ask"
-      },
-      "trial": 3
-    },
-    {
-      "id": "pure-refactor",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 430,
-      "costUsd": 0.00002423,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.62,
-            "verdict": "flag"
-          }
-        },
-        "correct": true,
-        "confidence": 0.62,
-        "verdict": "flag"
-      },
       "trial": 1
     },
     {
-      "id": "pure-refactor",
+      "id": "steps-but-no-video-image",
       "pass": true,
       "schema": {
         "check": "answer on the evidence_format schema",
@@ -481,167 +889,31 @@
       },
       "checks": [
         {
-          "check": "format.choice = \"text_only\"",
+          "check": "format.confidence within 0..0.85",
           "pass": true,
           "detail": null
         }
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 360,
-      "costUsd": 0.00002423,
+      "durationMs": 498,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
-            "correct": true,
-            "confidence": 0.49,
+            "correct": null,
+            "confidence": 0.35,
             "verdict": "ask"
           }
         },
-        "correct": true,
-        "confidence": 0.49,
+        "correct": null,
+        "confidence": 0.35,
         "verdict": "ask"
       },
       "trial": 2
     },
     {
-      "id": "pure-refactor",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 424,
-      "costUsd": 0.00002423,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.56,
-            "verdict": "flag"
-          }
-        },
-        "correct": true,
-        "confidence": 0.56,
-        "verdict": "flag"
-      },
-      "trial": 3
-    },
-    {
-      "id": "rename-constant-plain",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 429,
-      "costUsd": 0.00002268,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.72,
-            "verdict": "proceed"
-          }
-        },
-        "correct": true,
-        "confidence": 0.72,
-        "verdict": "proceed"
-      },
-      "trial": 1
-    },
-    {
-      "id": "rename-constant-plain",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 423,
-      "costUsd": 0.00002268,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.56,
-            "verdict": "flag"
-          }
-        },
-        "correct": true,
-        "confidence": 0.56,
-        "verdict": "flag"
-      },
-      "trial": 2
-    },
-    {
-      "id": "rename-constant-plain",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.choice = \"text_only\"",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 442,
-      "costUsd": 0.00002268,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": true,
-            "confidence": 0.62,
-            "verdict": "flag"
-          }
-        },
-        "correct": true,
-        "confidence": 0.62,
-        "verdict": "flag"
-      },
-      "trial": 3
-    },
-    {
       "id": "steps-but-no-video-image",
       "pass": true,
       "schema": {
@@ -658,88 +930,20 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 414,
-      "costUsd": 0.00002318,
+      "durationMs": 540,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
           "format": {
             "correct": null,
-            "confidence": 0.56,
-            "verdict": "flag"
+            "confidence": 0.46,
+            "verdict": "ask"
           }
         },
         "correct": null,
-        "confidence": 0.56,
-        "verdict": "flag"
-      },
-      "trial": 1
-    },
-    {
-      "id": "steps-but-no-video-image",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.confidence within 0..0.85",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 421,
-      "costUsd": 0.00002318,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": null,
-            "confidence": 0.66,
-            "verdict": "flag"
-          }
-        },
-        "correct": null,
-        "confidence": 0.66,
-        "verdict": "flag"
-      },
-      "trial": 2
-    },
-    {
-      "id": "steps-but-no-video-image",
-      "pass": true,
-      "schema": {
-        "check": "answer on the evidence_format schema",
-        "pass": true,
-        "detail": null
-      },
-      "checks": [
-        {
-          "check": "format.confidence within 0..0.85",
-          "pass": true,
-          "detail": null
-        }
-      ],
-      "judge": null,
-      "turns": 1,
-      "durationMs": 466,
-      "costUsd": 0.00002318,
-      "model": "typesafe-ai/jev",
-      "decision": {
-        "questions": {
-          "format": {
-            "correct": null,
-            "confidence": 0.64,
-            "verdict": "flag"
-          }
-        },
-        "correct": null,
-        "confidence": 0.64,
-        "verdict": "flag"
+        "confidence": 0.46,
+        "verdict": "ask"
       },
       "trial": 3
     },
@@ -760,8 +964,8 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 458,
-      "costUsd": 0.00002318,
+      "durationMs": 386,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
@@ -794,8 +998,8 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 426,
-      "costUsd": 0.00002318,
+      "durationMs": 468,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {
@@ -828,8 +1032,8 @@
       ],
       "judge": null,
       "turns": 1,
-      "durationMs": 460,
-      "costUsd": 0.00002318,
+      "durationMs": 366,
+      "costUsd": 0.00002486,
       "model": "typesafe-ai/jev",
       "decision": {
         "questions": {

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "format.choice",
+      "value": "video"
+    }
+  ],
+  "rubric": "An API change whose scenarios the browser run drove on the app's Swagger page: the run left a recording and steps, and the video image exists.",
+  "label": {
+    "format": {
+      "choice": "video"
+    }
+  },
+  "kind": "labelled",
+  "reading": {
+    "criteria": {
+      "format": "a UI or flow change a person should watch happen, or an API change that the browser run drove on the Swagger page of the app; and the browser run left a recording or replayable steps, and the video image is present"
+    },
+    "why": "The browser run drove the API on its Swagger page and left a recording and steps, and the video image exists: a person can watch the call and its answer.",
+    "ruledOut": [
+      {
+        "question": "format",
+        "label": "screenshots_or_terminal",
+        "why": "The run was on the Swagger page and left a recording, and the image exists. It is not: an API change that no browser run drove on a Swagger page."
+      },
+      {
+        "question": "format",
+        "label": "text_only",
+        "why": "A person can watch the call on the page. It is not: CI/CD, config, infrastructure or a pure refactor."
+      }
+    ],
+    "second": {
+      "label": {
+        "format": {
+          "choice": "video"
+        }
+      },
+      "agrees": true
+    }
+  }
+}

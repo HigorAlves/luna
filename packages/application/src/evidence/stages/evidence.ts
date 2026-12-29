@@ -340,14 +340,17 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
     const changed = (Array.isArray(objectOf(objectOf(implementing?.detail?.scope)?.facts)?.changed) ? (objectOf(objectOf(implementing!.detail!.scope)!.facts)!.changed as unknown[]) : [])
       .filter((p): p is string => typeof p === "string")
       .slice(0, CHANGED_CAP);
+    const ran = !skipped && facts.e2e !== null;
     const evidenceContext: EvidenceContext = {
       record: task.record ?? null,
       risk: risk.success ? risk.data : null,
       webSurface: !(skipped && /no web surface/i.test(skippedReason ?? "")),
-      e2e: { ran: !skipped && facts.e2e !== null, verdict: facts.verdict === "skipped" ? null : facts.verdict, hasVideo, hasSteps, scenarios: facts.approvedCount, skippedReason },
+      e2e: { ran, verdict: facts.verdict === "skipped" ? null : facts.verdict, hasVideo, hasSteps, scenarios: facts.approvedCount, skippedReason },
       videoImage,
       ...(changed.length > 0 ? { changed } : {}),
       ...(verifyChecks ? { checks: verifyChecks.length } : {}),
+      // An API change has a film too when its scenarios ran on the Swagger page (RFC 0020): the decision must know that the run was there.
+      ...(ran && (await deps.policies.for(task.repoPath)).factory?.verify?.e2e?.api?.docs ? { apiDocs: true as const } : {}),
     };
 
     // 1. The format: kept from a previous pack, else decided; then a mechanical veto.

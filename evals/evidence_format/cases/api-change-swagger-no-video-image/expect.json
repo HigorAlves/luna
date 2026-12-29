@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "format.choice",
+      "value": "screenshots_or_terminal"
+    }
+  ],
+  "rubric": "An API change that ran on the Swagger page, but this machine has no video image: a film is not possible, so screenshots of the page or a terminal capture.",
+  "label": {
+    "format": {
+      "choice": "screenshots_or_terminal"
+    }
+  },
+  "kind": "labelled",
+  "reading": {
+    "criteria": {
+      "format": "an API or CLI change that no browser run drove on a Swagger page, or a change with a browser run when a film is not possible: a terminal capture of the API or CLI, or screenshots of the run"
+    },
+    "why": "The run was on the Swagger page, but the video image is missing: no film can be made, so the screenshots of the run or a terminal capture show the change.",
+    "ruledOut": [
+      {
+        "question": "format",
+        "label": "video",
+        "why": "The video image is missing. It is not: a change with a recording where the video image is present."
+      },
+      {
+        "question": "format",
+        "label": "text_only",
+        "why": "The run left screenshots a person can look at. It is not: CI/CD, config, infrastructure or a pure refactor."
+      }
+    ],
+    "second": {
+      "label": {
+        "format": {
+          "choice": "screenshots_or_terminal"
+        }
+      },
+      "agrees": true
+    }
+  }
+}

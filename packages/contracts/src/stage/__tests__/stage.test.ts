@@ -589,6 +589,10 @@ describe("EvidenceContext and head_moved", () => {
   it("is what evidence_format reads, and rides on the stage input's context", () => {
     expect(EvidenceContext.parse(context)).toEqual(context);
     expect(EvidenceContext.parse({ ...context, record: null, risk: null, changed: ["a.ts"] }).changed).toEqual(["a.ts"]);
+    // RFC 0020: the browser run drove the scenarios of an API on the repository's Swagger page.
+    expect(EvidenceContext.parse({ ...context, apiDocs: true }).apiDocs).toBe(true);
+    expect(EvidenceContext.parse(context).apiDocs).toBeUndefined();
+    expect(EvidenceContext.safeParse({ ...context, apiDocs: "/docs" }).success).toBe(false);
     expect(EvidenceContext.safeParse({ ...context, risk: "huge" }).success).toBe(false);
     expect(EvidenceContext.safeParse({ ...context, e2e: { ...e2e, scenarios: 1.5 } }).success).toBe(false);
     expect(StageInput.parse({ ...stageInputExample, schema: 3, context: { projectContext: null, evidence: context } }).context.evidence).toEqual(context);

@@ -16,7 +16,7 @@
   "kind": "labelled",
   "reading": {
     "criteria": {
-      "format": "an API or CLI change, or a UI change when a film is not possible: a terminal capture of the API or CLI, or screenshots of the UI"
+      "format": "an API or CLI change that no browser run drove on a Swagger page, or a change with a browser run when a film is not possible: a terminal capture of the API or CLI, or screenshots of the run"
     },
     "why": "A batch endpoint with no web surface and no browser run: an API change, so a terminal capture of the checks.",
     "ruledOut": [
