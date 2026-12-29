@@ -11,3 +11,4 @@ export * from "./app-alias.ts";
 export * from "./skip-verdict.ts";
 export * from "./heal-guard.ts";
 export * from "./api-run.ts";
+export * from "./kept-spec.ts";

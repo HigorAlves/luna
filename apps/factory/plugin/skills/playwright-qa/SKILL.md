@@ -18,6 +18,8 @@ Each command here is one simple command on the allow-list of the stage: no `cd`,
 
 Write one spec for each approved scenario with the Write tool: `/out/files/qa/pw/<n>-<slug>.spec.ts`.
 
+When the folder has a spec already, the machine put it there from the last run of this ticket. Read it first. Keep it when it still proves its scenario, and write no second spec for that scenario.
+
 - `<n>` is the number of the scenario in the order of the prompt. The first one is 1.
 - `<slug>` is the scenario title in lowercase letters, digits and `-`. Use 60 characters at most.
 

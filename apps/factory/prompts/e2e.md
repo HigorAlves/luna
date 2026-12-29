@@ -15,6 +15,10 @@ Drive these approved scenarios and no other. Each one is a given, when and then 
 The plan criteria, for context only:
 {{plan.criteria}}
 
+### Specs of the last run
+The specs that this ticket kept from its last browser run. Each line is a file name, its scenario and how it ended then.
+{{context.qaSpecs}}
+
 ### QA target
 The machine chose this target. Each line is `name: base URL`, with the credential when the target has one.
 {{context.qaTargets}}
@@ -41,6 +45,8 @@ The machine chose this target. Each line is `name: base URL`, with the credentia
    - The machine refuses `skipped` when an approved scenario needs a browser, or when it started the app. A person then decides.
    - An app that exists and does not start is an escalation (see "Rules").
 3. Choose the driver as the `browser-qa` skill says. Drive each scenario as the skill of your driver says.
+   - The specs that "Specs of the last run" lists are in `/out/files/qa/pw/`. Start from them: keep a spec that still proves its scenario, and correct one that does not.
+   - Write a new spec only for a scenario that has none.
 4. Reach the web only through the proxy in `HTTPS_PROXY`. Give Playwright the proxy as `proxy.server`.
    - Start the browser with `/usr/local/bin/chromium-qa`. The proxy closes a connection that sends an encrypted ClientHello, and `chromium-qa` turns that off.
    - A browser that you start another way must pass `--disable-features=EncryptedClientHello`.
