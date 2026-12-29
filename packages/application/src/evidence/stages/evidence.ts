@@ -349,8 +349,8 @@ export function evidenceStage(deps: EvidenceStageDeps): StageRunner {
       videoImage,
       ...(changed.length > 0 ? { changed } : {}),
       ...(verifyChecks ? { checks: verifyChecks.length } : {}),
-      // An API change has a film too when its scenarios ran on the Swagger page (RFC 0020): the decision must know that the run was there.
-      ...(ran && (await deps.policies.for(task.repoPath)).factory?.verify?.e2e?.api?.docs ? { apiDocs: true as const } : {}),
+      // An API change has a film too when its scenarios ran on the Swagger page (RFC 0020): the decision must know that the run was there. The browser run recorded it.
+      ...(ran && typeof facts.e2e?.detail?.apiDocs === "string" ? { apiDocs: true as const } : {}),
     };
 
     // 1. The format: kept from a previous pack, else decided; then a mechanical veto.
