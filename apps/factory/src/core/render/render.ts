@@ -916,7 +916,9 @@ const NO_BROWSER_SCENARIOS = "This repository has no browser checks. Do not use 
 const API_BROWSER_SCENARIOS = "This repository serves its API on a Swagger page, and the browser check drives that page. Use layer `e2e` for a scenario that a caller of the HTTP API can see.";
 /** Said to the browser run when the stage runs for the scenarios of an API: where the page is. The path is the repository's own text (luna.yaml `verify.e2e.api.docs`). */
 const apiDocsText = (path: string | undefined): string =>
-  path ? `The app serves its API on a Swagger page. Open \`${path}\` on the target and drive each scenario on that page, as the \`playwright-qa\` skill says. Do not answer \`skipped\`.` : "";
+  path
+    ? `The app serves its API on a Swagger page: \`${path}\` on the target. Drive each scenario of the HTTP API on that page, as the section "A scenario of an API" of the \`playwright-qa\` skill says. Drive each other scenario on the pages of the app. The machine starts this stage for that page also when the worktree has no web package: then do not answer \`skipped\`.`
+    : "";
 /** Said to the test designer when every file the plan touches is documentation. */
 const DOCS_ONLY_SCENARIOS =
   "This plan touches only documentation (the machine read it off the plan's files). Every scenario is a check a reviewer makes by reading the files or the diff, or the repo's existing command that already covers them: never a new test or test file, and never a command the repo does not have.";

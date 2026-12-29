@@ -222,14 +222,18 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     // An API with a Swagger page is a surface too (RFC 0020): the run drives the plan's `e2e` scenarios on that page, in an app the machine can open.
     const apiRun = apiRunOf({ docs: e2eConfig?.api?.docs ?? null, startable: e2eMode !== "agent", e2eScenarios: approvedScenarios(context.approvals).filter((sc) => sc.layer === "e2e").length });
     if (!worktree) return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "no web surface detected" } };
+    /** The change touches a page of the repository's own: false for a run that is only for the Swagger page, whose markup is not the repository's to audit. */
+    let rendered = false;
     if (!(await detect(worktree))) {
-      if (!apiRun.run) return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: apiRun.reason ?? "no web surface detected" } };
+      // Evidence reads "no web surface" in the reason of a skip: a repository with a Swagger page and no run still has none.
+      if (!apiRun.run) return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: apiRun.reason ? `no web surface detected: ${apiRun.reason}` : "no web surface detected" } };
     } else {
       // A browser can only show what the change touched: a pure library or docs change on a
       // web repo has nothing to drive, and used to cost a QA run per attempt.
       const files = await changed(worktree, context.task.repoPath ?? null, context.firstInputCommit);
       const rootDirs = await roots(worktree);
-      if (files !== null && !touchesRenderedSurface(files, rootDirs) && !apiRun.run) {
+      rendered = files === null || touchesRenderedSurface(files, rootDirs);
+      if (!rendered && !apiRun.run) {
         return { outcome: "pass", detail: { step: "e2e", skipped: true, reason: "the change touches no rendered surface", files } };
       }
     }
@@ -354,7 +358,7 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     const auditStep: AfterBrowserStep = async ({ extra, browserRun }) => {
       const settings = deps.design ? await deps.design.settings(context.task.repoPath ?? null, context.task.id) : null;
       if (!settings) return null;
-      const steps = designSteps({ off: settings.off, cardOff: settings.cardOff, qa: repoPolicy?.qa ?? "web", touchesRendered: true, browserRun });
+      const steps = designSteps({ off: settings.off, cardOff: settings.cardOff, qa: repoPolicy?.qa ?? "web", touchesRendered: rendered, browserRun });
       if (!steps.includes("a11y_audit")) return null;
       // Agent mode (no `verify.e2e.start`, no deploy): the browser run boots its own server, so there is no app URL to audit.
       if (e2eMode === "agent") return { key: "a11y", detail: { skipped: "no app URL in agent mode" } };

@@ -109,6 +109,7 @@ describe("the projects routes", () => {
     const saved = await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: "/docs" } } } }, { "if-match": "1" });
     expect(saved).toMatchObject({ status: 200, body: { rev: 2, values: { verify: { e2e: { api: { docs: "/docs" } } } }, effective: { verify: { e2e: { api: { docs: "/docs" }, heal_rounds: 2 } } } } });
     expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: "//example.com/docs" } } } }, { "if-match": "2" })).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: ["verify", "e2e", "api", "docs"] }] } });
+    expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: "/\\example.com/docs" } } } }, { "if-match": "2" })).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: ["verify", "e2e", "api", "docs"] }] } });
     expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { api: { docs: "docs" } } } } })).toMatchObject({ status: 200, body: { ok: false, issues: [{ path: ["verify", "e2e", "api", "docs"] }] } });
     expect(await a.send("PATCH", `/projects/${id}/settings`, { verify: { e2e: { api: { docs: null } } } }, { "if-match": "2" })).toMatchObject({ status: 200, body: { effective: { verify: { e2e: { api: { docs: null } } } } } });
   });

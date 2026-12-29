@@ -125,8 +125,8 @@ export const FactoryConfigInput = {
       deploy: section({ command: opaque.nullable().optional(), url_pattern: previewPattern.nullable().optional(), health_check: urlPath.optional(), timeout_minutes: minutes(120).optional(), secrets: secrets.optional() }).nullable().optional(),
       start: section({ command: opaque.nullable().optional(), port: z.number().int().min(1).max(65535).optional(), ready: urlPath.optional(), ready_timeout_s: z.number().int().min(1).max(900).optional(), secrets: secrets.optional() }).nullable().optional(),
       seed: section({ command: opaque.nullable().optional(), secrets: secrets.optional() }).nullable().optional(),
-      /** Where the started app serves its Swagger page (RFC 0020): with it, the browser run drives the approved `e2e` scenarios of an API on that page. A path of the app, never another host's address. */
-      api: section({ docs: urlPath.refine((path) => !path.startsWith("//"), "a path of the app, not an address").nullable().optional() }).nullable().optional(),
+      /** Where the started app serves its Swagger page (RFC 0020): with it, the browser run drives the approved `e2e` scenarios of an API on that page. A path of the app, never another host's address: a browser reads `//host` and `/\host` as one. */
+      api: section({ docs: urlPath.refine((path) => !/^\/[\\/]/.test(path), "a path of the app, not an address").nullable().optional() }).nullable().optional(),
       /** How many times the spec healer may repair the specs of one browser run that failed because of a spec (RFC 0020); 0 turns it off. */
       heal_rounds: count(5).optional(),
     }).optional(),

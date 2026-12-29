@@ -49,11 +49,13 @@ policy: { qa: web }          # only keys that the repository states: qa, monthly
 qa_targets: []               # only documented targets: { name, url, credential: env:NAME }
 verify:
   e2e:
-    start:                   # how the browser check starts the app from the ticket's branch; only for a repository that renders a page
+    start:                   # how the browser check starts the app from the ticket's branch; only for a repository that renders a page or serves a Swagger page
       command: "pnpm --filter web dev --hostname 0.0.0.0 --port 3000"   # bound to 0.0.0.0: the browser runs in another container
       port: 3000
       ready: /               # the path that answers once the app is up
       ready_timeout_s: 180
+    api:
+      docs: /docs            # only when the code serves a Swagger page at this path: the browser check then drives an API change on it
 sandbox:
   egress:
     allow: [index.crates.io, static.crates.io]   # hosts that a check or the app reaches and the proxy does not allow (below)
@@ -62,6 +64,7 @@ sandbox:
 Every key is optional.
 - A `run` line goes through `sh -c` in `cwd`. It runs in a container of the image that the devcontainer builds. With no devcontainer, it runs in the stage image.
 - Every check and the app run behind a proxy. The proxy allows GitHub and the package registries of the lockfiles of the repository. A lockfile in a subfolder (`board/Cargo.lock`) adds the public registry of its ecosystem, not a custom registry that it names.
+- A Swagger page that loads its script from another host needs that host in `sandbox.egress.allow`. Read the page's HTML in the code to find it.
 - The machine proves the proposal before the person approves it. It writes your files on a branch of its own, never in `/work`. It runs every check once there with the services beside it, and it starts the app. It shows the person a pass or a fail for each check, and the hosts that the proxy refused.
 
 ## The stage image

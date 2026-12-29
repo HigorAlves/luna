@@ -1222,19 +1222,56 @@ describe("the browser run of an API on its Swagger page (RFC 0020)", () => {
   function harness(opts: { policy?: unknown; cases?: unknown[]; web?: boolean; changed?: string[] | null } = {}) {
     const extras: Array<Record<string, unknown> | undefined> = [];
     const opened = { ok: true as const, target: { name: "app" as const, baseUrl: "http://luna-app:4000" }, network: "net-app", aliases: ["luna-app"], close: async () => {}, redactValues: {} };
+    const packs: string[] = [];
     const runner = e2eRunner({
       ...ports,
-      runPack: async (_c: StageContext, extra?: unknown) => (extras.push(extra as never), { outcome: "pass", detail: { answer } }),
+      runPack: async (_c: StageContext, extra?: unknown, pack?: string) => {
+        packs.push(pack ?? "e2e");
+        if (pack === "a11y_audit") return { outcome: "pass", detail: { answer: { summary: "audited", pages: [], findings: [] } } };
+        extras.push(extra as never);
+        return { outcome: "pass", detail: { answer } };
+      },
       detectWeb: async () => opts.web ?? false,
       webRoots: async () => (opts.web ? [""] : []),
       changedFiles: async () => (opts.changed === undefined ? ["src/routes/orders.ts"] : opts.changed),
       policy: async () => opts.policy ?? api,
       headCommit: async () => "c".repeat(40),
       openApp: async () => opened,
+      openPreview: async () => ({ ok: true as const, target: { name: "preview" as const, baseUrl: "https://x.preview.example.com" }, close: async () => {}, redactValues: {} }),
+      // The design checks are on: the audit runs after each passing browser run of a rendered change.
+      design: { settings: async () => ({ off: false, cardOff: false, level: "AA" as const, mode: "gate" as const }) },
     } as never);
     const context = { task: { id: "t1", repoPath: "/repo", worktreePath: dir, branch: "task/x" }, stage: "e2e", attempt: 1, runId: "r1", approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases: opts.cases ?? layered } }], signal: new AbortController().signal } as unknown as StageContext;
-    return { run: () => runner(context), extras };
+    return { run: () => runner(context), extras, packs };
   }
+
+  it("runs in each mode that gives the machine an app: a QA target and a preview, as a start command does", async () => {
+    const target = harness({ policy: parseLunaConfig("qa_targets:\n  - name: staging\n    url: https://staging.example.com\nverify:\n  e2e:\n    api:\n      docs: /docs\n") });
+    expect(await target.run()).toMatchObject({ outcome: "pass", detail: { preview: { kind: "target", url: "https://staging.example.com" } } });
+    expect(target.extras).toEqual([{ apiDocs: "/docs" }]);
+    const preview = harness({ policy: yaml("    deploy:\n      url_pattern: https://{branch}.preview.example.com\n    api:\n      docs: /docs\n") });
+    expect(await preview.run()).toMatchObject({ outcome: "pass", detail: { preview: { kind: "deploy", url: "https://x.preview.example.com" } } });
+    expect(preview.extras[0]).toMatchObject({ qaTarget: { name: "preview", baseUrl: "https://x.preview.example.com" }, apiDocs: "/docs" });
+  });
+
+  it("does not audit the accessibility of a Swagger page: the audit is for a rendered file that the change touches", async () => {
+    const noWeb = harness();
+    await noWeb.run();
+    const apiChange = harness({ web: true, changed: ["server/orders.ts"] });
+    await apiChange.run();
+    expect([noWeb.packs, apiChange.packs]).toEqual([["e2e"], ["e2e"]]);
+    const rendered = harness({ web: true, changed: ["src/App.tsx"] });
+    await rendered.run();
+    expect(rendered.packs).toEqual(["e2e", "a11y_audit"]);
+    // The page is named for a rendered change too: its prompt sends only the scenarios of the API there.
+    expect(rendered.extras[0]).toMatchObject({ apiDocs: "/docs" });
+  });
+
+  it("keeps \"no web surface\" in each reason of a skip of a repository with no web package: Evidence reads it", async () => {
+    for (const h of [harness({ policy: yaml("    api:\n      docs: /docs\n") }), harness({ cases: [layered[1]] })]) {
+      expect(String((await h.run()).detail?.reason)).toMatch(/^no web surface detected: the repository has a Swagger page, but /);
+    }
+  });
 
   it("runs for a repository with no web package: the app is started and the agent is told the page", async () => {
     const h = harness();

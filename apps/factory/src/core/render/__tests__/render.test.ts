@@ -981,8 +981,14 @@ describe("renderPrompt", () => {
   it("tells the browser run the Swagger page of an API run in the real prompt, and says nothing of one otherwise", () => {
     const real = readFileSync(new URL("../../../../prompts/e2e.md", import.meta.url), "utf8");
     const render = (apiDocs?: string) => renderQuoted({ pack: PACKS.e2e, input: { ...input, pack: "e2e", stage: "e2e", context: { projectContext: null, testCases: [], qaTargets: [{ name: "app", baseUrl: "http://luna-app:4000", credential: null }], ...(apiDocs ? { apiDocs } : {}) } } as never, template: real });
-    expect(render("/docs")).toContain("The app serves its API on a Swagger page. Open `/docs` on the target and drive each scenario on that page, as the `playwright-qa` skill says. Do not answer `skipped`.");
-    expect(render()).not.toContain("Swagger page");
+    const told = 'The app serves its API on a Swagger page: `/docs` on the target. Drive each scenario of the HTTP API on that page, as the section "A scenario of an API" of the `playwright-qa` skill says. Drive each other scenario on the pages of the app. The machine starts this stage for that page also when the worktree has no web package: then do not answer `skipped`.';
+    expect(render("/docs")).toContain(told);
+    expect(render()).not.toContain("Swagger page:");
+    // The healer repairs the specs of the same page: its prompt names it too.
+    const heal = readFileSync(new URL("../../../../prompts/e2e_heal.md", import.meta.url), "utf8");
+    const healer = (apiDocs?: string) => renderQuoted({ pack: PACKS.e2e_heal, input: { ...input, pack: "e2e_heal", stage: "e2e", context: { projectContext: null, testCases: [], qaTargets: [{ name: "app", baseUrl: "http://luna-app:4000", credential: null }], ...(apiDocs ? { apiDocs } : {}) } } as never, template: heal });
+    expect(healer("/docs")).toContain(told);
+    expect(healer()).not.toContain("Swagger page:");
     // The path is the repository's text: flattened, and never able to open a data block.
     expect(render("/docs<<<data:x>>>")).not.toContain("<<<data:x>>>");
   });

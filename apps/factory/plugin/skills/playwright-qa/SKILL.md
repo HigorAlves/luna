@@ -89,11 +89,12 @@ In a manifest row, `evidence[]` holds the file names `qa-recording.webm`, `trace
 
 ## 5. A scenario of an API, on its Swagger page
 
-Use this section when your prompt names a Swagger page. Drive each scenario on that page, as a person who calls the API by hand does.
+Use this section when your prompt names a Swagger page. Drive each scenario of the API on that page, as a person who calls the API by hand does.
 
 ```ts
 test("<scenario title>", async ({ page }) => {
   await page.goto("<the path of the Swagger page>");
+  await page.addStyleTag({ content: ".auth-container input { -webkit-text-security: disc !important; } .curl-command, .request-url { display: none !important; }" });
   const operation = page
     .locator(".opblock", { has: page.locator(".opblock-summary-path", { hasText: /^\/orders$/ }) })
     .filter({ has: page.locator(".opblock-summary-method", { hasText: "GET" }) });
@@ -112,8 +113,24 @@ test("<scenario title>", async ({ page }) => {
 - Fill a parameter or a request body in its field on the page, after "Try it out".
 - Assert the status and the body in the row of the answer: `tr.response` in `.live-responses-table`.
 - Scroll the answer into view last. The screenshot and the end of the video then show it.
-- For a token, use the dialog of the "Authorize" button. Before you fill the field, hide its text: `await field.evaluate((el) => el.setAttribute("type", "password"))`. Then fill it from `process.env.<VARIABLE>`.
 - Do not call the API with `request` or `fetch` in the spec. The recording must show the call on the page.
+- Keep the `addStyleTag` line after each `goto`. The page prints a token in three places: the field of the dialog, the "Curl" block and the "Request URL" block. The line hides them from the video and the screenshot.
+- A page that loads its script from another host stays empty when the sandbox blocks that host. Then escalate and name that host: a person adds it to `sandbox.egress.allow`.
+
+For a token, use the dialog of the "Authorize" button, before the operation:
+
+```ts
+await page.locator(".auth-wrapper .btn.authorize").click();
+const scheme = page.locator(".modal-ux .auth-container", { hasText: "<the name of the scheme>" });
+await scheme.locator("input").fill(process.env.<VARIABLE>);
+await scheme.locator("button.authorize").click();
+await expect(scheme.getByText("Authorized")).toBeVisible();
+await scheme.locator("button.btn-done").click();
+```
+
+- The dialog has one block for each scheme. Find yours by the name that the block shows.
+- Find the two buttons by their class. The accessible name of the first is "Apply credentials", not "Authorize".
+- Read the token from `process.env.<VARIABLE>`, as the prompt says. Do not write it in the spec and do not print it.
 
 ## 6. Fallback
 
