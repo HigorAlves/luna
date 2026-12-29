@@ -1,6 +1,7 @@
 // How the film is cut together: which stretch of the recording or which card clip plays in each
 // scene, where each narration clip lands, the chapters, and the ffmpeg arguments that do it. Pure:
 // the tool runs ffmpeg, this only decides what to ask of it.
+import { MAX_TRUE_PEAK } from "./measure.ts";
 import type { Timeline } from "./timeline.ts";
 
 export type Narration = { scenes: { id: string; wav: string; durationS: number }[] };
@@ -99,7 +100,8 @@ export function ffmpegArgs(plan: ComposePlan, o: FfmpegOpts): string[] {
   parts.push(o.captions ? `[vc]subtitles='${escFilterPath(o.captions)}':${style}[vout]` : "[vc]null[vout]");
   for (const a of plan.audio) parts.push(`[${wavIndex.get(a.scene)}:a]adelay=${Math.round(a.atS * 1000)}:all=1[a_${a.scene}]`);
   parts.push(`${plan.audio.map((a) => `[a_${a.scene}]`).join("")}amix=inputs=${plan.audio.length}:normalize=0:duration=longest[am]`);
-  parts.push("[am]loudnorm=I=-14:TP=-1:LRA=11[aout]");
+  // The AAC encoder adds a few tenths of a decibel to the peak of the mix: a mix at the limit itself gives a film that measure refuses each time.
+  parts.push(`[am]loudnorm=I=-14:TP=${MAX_TRUE_PEAK - 1}:LRA=11[aout]`);
 
   return [
     "-y",

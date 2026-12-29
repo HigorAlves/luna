@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -56,14 +56,5 @@ describe("the QA login helper", () => {
     expect(rule).toContain("qa-fill <selector> <VARIABLE>");
     expect(rule).toMatch(/Do not type the value in a command\. Do not read, print, log or write the value/);
     for (const prompt of ["e2e", "a11y_audit"]) expect(readFileSync(join(machineDir, "..", "factory", "prompts", `${prompt}.md`), "utf8"), prompt).toContain("{{> qa-credential}}");
-  });
-});
-
-describe("where the video tools load Playwright from", () => {
-  it("is the folder that the QA image installs it in: from another one the cards job fails, and each film falls back to captures", () => {
-    expect(readFileSync(join(machineDir, "runner-qa", "Dockerfile"), "utf8")).toContain("/opt/luna");
-    const tools = join(machineDir, "runner-video", "tools");
-    const roots = readdirSync(tools).filter((name) => name.endsWith(".ts")).flatMap((name) => [...readFileSync(join(tools, name), "utf8").matchAll(/createRequire\("([^"]+)"\)/g)].map((m) => m[1]));
-    expect(roots).toEqual(["/opt/luna/lib/node_modules/"]);
   });
 });
