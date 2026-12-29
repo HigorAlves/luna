@@ -24,12 +24,15 @@ services:                      # what the checks need beside them; the key is th
 toolchains: { node: "24", rust: "1.99" }   # compared with the image's versions. An exact pin that differs stops a ticket; a range that differs is a note
 verify:
   e2e:
-    start:                     # how the browser check starts the app from a ticket's branch (repos with pages only)
+    start:                     # how the browser check starts the app from a ticket's branch (repos with pages, or an API with a Swagger page)
       command: "pnpm --filter web dev --hostname 0.0.0.0 --port 3000"
       port: 3000               # default 3000
       ready: /                 # default /
       ready_timeout_s: 180     # default 120
       secrets: []              # names of secrets the app needs, read from the machine's secrets; a draft proof starts no app that names one
+    api:
+      docs: /docs              # the path of the Swagger page that the started app serves; with it the browser check also drives an API change on that page (needs start, a preview or a QA target)
+                               # a page that loads its script from another host (cdn.jsdelivr.net, unpkg.com) needs that host in sandbox.egress.allow
     heal_rounds: 2             # how many times the machine may repair a browser test that failed because of the test, not the app; 0 to 5, default 2, 0 is never
 sandbox:
   egress:

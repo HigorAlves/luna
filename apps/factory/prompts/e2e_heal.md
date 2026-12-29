@@ -20,6 +20,8 @@ The specs are in `/out/files/qa/pw/`. Each line is a file name, its scenario and
 The machine chose this target. Each line is `name: base URL`, with the credential when the target has one.
 {{context.qaTargets}}
 
+{{context.apiDocs}}
+
 {{> qa-credential}}
 
 ### Project context

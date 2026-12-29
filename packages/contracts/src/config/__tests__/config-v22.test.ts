@@ -262,7 +262,16 @@ describe("the e2e app, its seed and its preview", () => {
       start: { command: null, port: 3000, ready: "/", ready_timeout_s: 120, secrets: [] },
       seed: { command: null, secrets: [] },
       heal_rounds: 2,
+      api: { docs: null },
     });
+  });
+
+  it("takes the path of the app's Swagger page (`verify.e2e.api.docs`): a path from the root, null for none, never an address", () => {
+    for (const docs of ["/docs", "/api/swagger-ui/index.html", null]) expect(ok({ verify: { e2e: { api: { docs } } } }).success, String(docs)).toBe(true);
+    // `//host/path` is an address of another host to a browser: the page is always the started app's.
+    for (const docs of ["docs", "https://example.com/docs", "//example.com/docs", "/\\example.com/docs", "/a b", "", 7]) expect(ok({ verify: { e2e: { api: { docs } } } }).success, String(docs)).toBe(false);
+    expect(factoryConfigOf({ verify: { e2e: { api: { docs: "/docs" } } } }).verify.e2e).toMatchObject({ api: { docs: "/docs" }, heal_rounds: 2 });
+    expect(factoryConfigOf({ verify: { e2e: { api: null } } }).verify.e2e.api).toEqual({ docs: null });
   });
 
   it("takes 0 to 5 repair rounds for the spec healer, 0 for none, and keeps 2 when the repository says nothing", () => {

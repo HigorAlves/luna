@@ -19,6 +19,8 @@ The plan criteria, for context only:
 The machine chose this target. Each line is `name: base URL`, with the credential when the target has one.
 {{context.qaTargets}}
 
+{{context.apiDocs}}
+
 {{> qa-credential}}
 
 ### Decisions
@@ -34,8 +36,8 @@ The machine chose this target. Each line is `name: base URL`, with the credentia
 
 ## Procedure
 1. Use the target above. If no target is listed, start the dev server from the `dev` or `start` script of `package.json`, in the background. Wait for its URL.
-2. The machine started this stage because it found a web package and the change touches a rendered file. The package can be under `apps/`, `packages/`, `services/` or `sites/`.
-   - Answer `{"verdict":"skipped","summary":"<reason>"}` only when no package in the worktree has a page that a browser can open.
+2. The machine started this stage because the change touches a rendered file of a web package, or because the app serves a Swagger page. A web package can be under `apps/`, `packages/`, `services/` or `sites/`.
+   - Answer `{"verdict":"skipped","summary":"<reason>"}` only when no package in the worktree has a page that a browser can open, and the prompt names no Swagger page.
    - The machine refuses `skipped` when an approved scenario needs a browser, or when it started the app. A person then decides.
    - An app that exists and does not start is an escalation (see "Rules").
 3. Choose the driver as the `browser-qa` skill says. Drive each scenario as the skill of your driver says.

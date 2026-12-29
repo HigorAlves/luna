@@ -11,7 +11,7 @@ import type { Learned } from "@application/agents/decision-truth.ts";
 import { tagged } from "@application/agents/decision-truth.ts";
 import { waiverHash } from "@hardness/domain/e2e";
 import type { Decide } from "@application/verify/stages/check-decide.ts";
-import { changedFilesSinceBase, detectWeb, e2eRunner, missingQaImageRunner, touchesRenderedSurface, webRoots } from "../e2e.ts";
+import { browserRunOf, changedFilesSinceBase, detectWeb, e2eRunner, missingQaImageRunner, touchesRenderedSurface, webRoots } from "../e2e.ts";
 import type { StageContext, StageResult } from "@application/shared/ports.ts";
 import type { OpenAppInput } from "../../app-session.ts";
 import { parseLunaConfig } from "@hardness/domain/projects";
@@ -1208,5 +1208,128 @@ describe("the spec healer after a browser run that failed because of a spec (RFC
     const passed = await late.run();
     expect(passed.outcome).toBe("pass");
     expect(passed.detail).toMatchObject({ healed: [{ scenario: "login works", spec: LOGIN }] });
+  });
+});
+
+describe("the browser run of an API on its Swagger page (RFC 0020)", () => {
+  const yaml = (lines: string) => parseLunaConfig(`verify:\n  e2e:\n${lines}`);
+  const api = yaml("    start:\n      command: npm start\n      port: 4000\n    api:\n      docs: /docs\n");
+  const layered = [
+    { id: "S1", title: "GET /orders lists the orders", criterion: null, approach: "a", layer: "e2e" },
+    { id: "S2", title: "the total is the sum of the lines", criterion: null, approach: "b", layer: "unit" },
+  ];
+  const answer = { verdict: "pass", summary: "ok", criteria: [{ text: "GET /orders lists the orders", result: "pass", evidence: [] }] };
+  function harness(opts: { policy?: unknown; cases?: unknown[]; web?: boolean; changed?: string[] | null } = {}) {
+    const extras: Array<Record<string, unknown> | undefined> = [];
+    const opened = { ok: true as const, target: { name: "app" as const, baseUrl: "http://luna-app:4000" }, network: "net-app", aliases: ["luna-app"], close: async () => {}, redactValues: {} };
+    const packs: string[] = [];
+    const runner = e2eRunner({
+      ...ports,
+      runPack: async (_c: StageContext, extra?: unknown, pack?: string) => {
+        packs.push(pack ?? "e2e");
+        if (pack === "a11y_audit") return { outcome: "pass", detail: { answer: { summary: "audited", pages: [], findings: [] } } };
+        extras.push(extra as never);
+        return { outcome: "pass", detail: { answer } };
+      },
+      detectWeb: async () => opts.web ?? false,
+      webRoots: async () => (opts.web ? [""] : []),
+      changedFiles: async () => (opts.changed === undefined ? ["src/routes/orders.ts"] : opts.changed),
+      policy: async () => opts.policy ?? api,
+      headCommit: async () => "c".repeat(40),
+      openApp: async () => opened,
+      openPreview: async () => ({ ok: true as const, target: { name: "preview" as const, baseUrl: "https://x.preview.example.com" }, close: async () => {}, redactValues: {} }),
+      // The design checks are on: the audit runs after each passing browser run of a rendered change.
+      design: { settings: async () => ({ off: false, cardOff: false, level: "AA" as const, mode: "gate" as const }) },
+    } as never);
+    const context = { task: { id: "t1", repoPath: "/repo", worktreePath: dir, branch: "task/x" }, stage: "e2e", attempt: 1, runId: "r1", approvals: [{ kind: "awaiting_approval", decision: "approved", requested: { cases: opts.cases ?? layered } }], signal: new AbortController().signal } as unknown as StageContext;
+    return { run: () => runner(context), extras, packs };
+  }
+
+  it("runs in each mode that gives the machine an app: a QA target and a preview, as a start command does", async () => {
+    const target = harness({ policy: parseLunaConfig("qa_targets:\n  - name: staging\n    url: https://staging.example.com\nverify:\n  e2e:\n    api:\n      docs: /docs\n") });
+    expect(await target.run()).toMatchObject({ outcome: "pass", detail: { preview: { kind: "target", url: "https://staging.example.com" } } });
+    expect(target.extras).toEqual([{ apiDocs: "/docs" }]);
+    const preview = harness({ policy: yaml("    deploy:\n      url_pattern: https://{branch}.preview.example.com\n    api:\n      docs: /docs\n") });
+    expect(await preview.run()).toMatchObject({ outcome: "pass", detail: { preview: { kind: "deploy", url: "https://x.preview.example.com" } } });
+    expect(preview.extras[0]).toMatchObject({ qaTarget: { name: "preview", baseUrl: "https://x.preview.example.com" }, apiDocs: "/docs" });
+  });
+
+  it("does not audit the accessibility of a Swagger page: the audit is for a rendered file that the change touches", async () => {
+    const noWeb = harness();
+    await noWeb.run();
+    const apiChange = harness({ web: true, changed: ["server/orders.ts"] });
+    await apiChange.run();
+    expect([noWeb.packs, apiChange.packs]).toEqual([["e2e"], ["e2e"]]);
+    const rendered = harness({ web: true, changed: ["src/App.tsx"] });
+    await rendered.run();
+    expect(rendered.packs).toEqual(["e2e", "a11y_audit"]);
+    // The page is named for a rendered change too: its prompt sends only the scenarios of the API there.
+    expect(rendered.extras[0]).toMatchObject({ apiDocs: "/docs" });
+  });
+
+  it("keeps \"no web surface\" in each reason of a skip of a repository with no web package: Evidence reads it", async () => {
+    for (const h of [harness({ policy: yaml("    api:\n      docs: /docs\n") }), harness({ cases: [layered[1]] })]) {
+      expect(String((await h.run()).detail?.reason)).toMatch(/^no web surface detected: the repository has a Swagger page, but /);
+    }
+  });
+
+  it("runs for a repository with no web package: the app is started and the agent is told the page", async () => {
+    const h = harness();
+    const result = await h.run();
+    expect(h.extras).toHaveLength(1);
+    expect(h.extras[0]).toMatchObject({ qaTarget: { name: "app", baseUrl: "http://luna-app:4000" }, apiDocs: "/docs" });
+    expect(result).toMatchObject({ outcome: "pass", detail: { step: "e2e", preview: { kind: "start", url: "http://luna-app:4000" } } });
+  });
+
+  it("runs for a web repository too, when the change touches no rendered file", async () => {
+    const h = harness({ web: true, changed: ["server/orders.ts"] });
+    await h.run();
+    expect(h.extras[0]).toMatchObject({ apiDocs: "/docs" });
+  });
+
+  it("skips with the old reason when the repository names no page", async () => {
+    const h = harness({ policy: yaml("    start:\n      command: npm start\n") });
+    expect(await h.run()).toEqual({ outcome: "pass", detail: { step: "e2e", skipped: true, reason: "no web surface detected" } });
+    expect(h.extras).toHaveLength(0);
+  });
+
+  it("skips, and says why, when nothing starts the app or no approved scenario has the layer e2e", async () => {
+    const noStart = harness({ policy: yaml("    api:\n      docs: /docs\n") });
+    expect((await noStart.run()).detail).toMatchObject({ skipped: true, reason: expect.stringContaining("nothing starts its app") });
+    const noScenario = harness({ cases: [layered[1]] });
+    expect((await noScenario.run()).detail).toMatchObject({ skipped: true, reason: expect.stringContaining("no approved scenario has the layer e2e") });
+    // A plan with no layers names no scenario for the browser: the API run needs the plan's own word.
+    const unlayered = harness({ cases: [{ title: "x", criterion: null, approach: "a" }] });
+    expect((await unlayered.run()).detail).toMatchObject({ skipped: true });
+    expect([noStart, noScenario, unlayered].flatMap((h) => h.extras)).toHaveLength(0);
+  });
+
+  it("does not tell a web run of a rendered change the page, when the plan has no scenario for the API", async () => {
+    const h = harness({ web: true, changed: ["src/App.tsx"], cases: [{ title: "x", criterion: null, approach: "a" }] });
+    await h.run();
+    expect(h.extras).toHaveLength(1);
+    expect((h.extras[0] as { apiDocs?: string }).apiDocs).toBeUndefined();
+  });
+});
+
+describe("what the plan stage is told of a repository's browser run", () => {
+  const policy = (text: string) => parseLunaConfig(text);
+  const web = (answer: boolean) => vi.fn(async () => answer);
+
+  it("says `api` for a repository that names its Swagger page and has an app the machine can open, with or without a web package", async () => {
+    const api = policy("verify:\n  e2e:\n    start:\n      command: npm start\n    api:\n      docs: /docs\n");
+    const detect = web(false);
+    expect(await browserRunOf(api, detect)).toBe("api");
+    expect(detect).not.toHaveBeenCalled();
+    expect(await browserRunOf(policy("qa_targets:\n  - name: staging\n    url: https://staging.example.com\nverify:\n  e2e:\n    api:\n      docs: /docs\n"), web(true))).toBe("api");
+  });
+
+  it("says what the web surface says when no page is named, or when nothing starts the app", async () => {
+    expect(await browserRunOf(policy("verify:\n  e2e:\n    start:\n      command: npm start\n"), web(true))).toBe(true);
+    expect(await browserRunOf(policy("verify:\n  e2e:\n    api:\n      docs: /docs\n"), web(false))).toBe(false);
+  });
+
+  it("says no for `qa: none`, whatever else the repository names", async () => {
+    expect(await browserRunOf(policy("policy: { qa: none }\nverify:\n  e2e:\n    start:\n      command: npm start\n    api:\n      docs: /docs\n"), web(true))).toBe(false);
   });
 });

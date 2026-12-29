@@ -23,7 +23,7 @@ import { Container } from "../container.ts";
 import { EVIDENCE_STORAGE, FREEZE, FS, GIT, PROCESS, SANDBOX, type SandboxResult, type SandboxRun } from "@hardness/application/shared";
 import { type AgentDeps, type AgentExtra, agentRunners, runAgent } from "@hardness/application/build";
 import { ciWatchRunner } from "@hardness/application/verify";
-import { detectWeb, e2eRunner, missingQaImageRunner } from "@hardness/application/e2e";
+import { browserRunOf, detectWeb, e2eRunner, missingQaImageRunner } from "@hardness/application/e2e";
 import { runDesignParity } from "@hardness/application/e2e";
 import { pairImages } from "@hardness/adapters/image";
 import { designSpecOf } from "@hardness/domain/pipeline";
@@ -801,11 +801,8 @@ export async function buildRealStages(
       repos: { candidates: (task) => (planDecisions?.repos ? planDecisions.repos.candidates(task) : Promise.resolve([])) },
       policies: { for: (repoPath) => policies.for(repoPath) },
       // The e2e stage's two skips known before the change (FT-001): luna.yaml `qa: none`, or no web surface in the user's checkout.
-      browserChecks: async (repoPath) => {
-        if (!repoPath) return true;
-        if ((await policies.for(repoPath)).qa === "none") return false;
-        return detectWeb(Container.get(FS), repoPath);
-      },
+      // A repository that names its Swagger page gets a browser run with no web surface (RFC 0020).
+      browserChecks: async (repoPath) => (repoPath ? browserRunOf(await policies.for(repoPath), () => detectWeb(Container.get(FS), repoPath)) : true),
       ...(graphs ? { graph: graphs.graph, graphReady } : {}),
     }),
     // Setup reads the repo checkout itself (no worktree yet) and proves what it proposes in the image.

@@ -912,6 +912,13 @@ const WHOLE_CHANGE =
 const fixDeltaText = (base: string): string =>
   `This run checks one fix on a shipped pull request, not the whole change. The fix is \`git diff ${base}..HEAD\`. Check that the fix does what the review asked: the request is below. Check that the fix breaks no criterion. Do not fail a criterion that the fix does not touch. In this run, add no test, write no file in /work and do not commit: a commit stops the push of the fix. Skip the steps that add, format and commit tests, and skip step 6. Prove a scenario with the tests that exist, or by reading the code. The machine refuses \`git add\` and \`git commit\` in this run.`;
 const NO_BROWSER_SCENARIOS = "This repository has no browser checks. Do not use layer `e2e`.";
+/** Said to the test designer when the repository's app serves a Swagger page that the browser run drives (RFC 0020). */
+const API_BROWSER_SCENARIOS = "This repository serves its API on a Swagger page, and the browser check drives that page. Use layer `e2e` for a scenario that a caller of the HTTP API can see.";
+/** Said to the browser run when the stage runs for the scenarios of an API: where the page is. The path is the repository's own text (luna.yaml `verify.e2e.api.docs`). */
+const apiDocsText = (path: string | undefined): string =>
+  path
+    ? `The app serves its API on a Swagger page: \`${path}\` on the target. Drive each scenario of the HTTP API on that page, as the section "A scenario of an API" of the \`playwright-qa\` skill says. Drive each other scenario on the pages of the app. The machine starts this stage for that page also when the worktree has no web package: then do not answer \`skipped\`.`
+    : "";
 /** Said to the test designer when every file the plan touches is documentation. */
 const DOCS_ONLY_SCENARIOS =
   "This plan touches only documentation (the machine read it off the plan's files). Every scenario is a check a reviewer makes by reading the files or the diff, or the repo's existing command that already covers them: never a new test or test file, and never a command the repo does not have.";
@@ -1092,7 +1099,8 @@ export function renderPromptReport({ pack, input, template: raw, projectContext,
     "{{context.fixDelta}}": input.context.fixDelta ? fixDeltaText(input.context.fixDelta.base) : WHOLE_CHANGE,
     "{{context.fixDelta.request}}": input.context.fixDelta?.request ?? "",
     "{{context.plan.docsOnly}}": input.context.plan?.docsOnly ? DOCS_ONLY_SCENARIOS : "",
-    "{{context.plan.browser}}": input.context.plan?.browser === "none" ? NO_BROWSER_SCENARIOS : "",
+    "{{context.plan.browser}}": input.context.plan?.browser === "none" ? NO_BROWSER_SCENARIOS : input.context.plan?.browser === "api" ? API_BROWSER_SCENARIOS : "",
+    "{{context.apiDocs}}": apiDocsText(input.context.apiDocs),
     // The machine's own words around a hex sha it checked; the files are the writer's, so they go in as data.
     "{{context.testsCommit}}": input.context.testsCommit
       ? `The machine made commit \`${input.context.testsCommit.sha}\` itself, before the implementing stage ran, for the tests of the approved scenarios. Its files, listed below, are the machine's. They are not the change that the ticket asks for. When a criterion or a scenario limits which files the change touches, judge it on the change without these files (\`git diff --name-only ${input.context.baseCommit ?? "<base>"}..HEAD\`, minus them). They are tests like any other: run them, and judge them as tests.`
