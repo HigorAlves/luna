@@ -876,6 +876,7 @@ export async function buildRealStages(
             ),
           openApp: (input) => openApp(appDeps, input),
           openPreview: (input) => openPreview(appDeps, input),
+          lastBrowserRun: latestE2e,
           policy: (repoPath) => policies.for(repoPath),
           get decide() {
             return verifyDecisions?.decide ?? null;

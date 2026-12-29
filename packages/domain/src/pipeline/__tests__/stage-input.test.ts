@@ -647,7 +647,7 @@ describe("buildStageInput's accessibility audit", () => {
   const targets = [{ name: "app", baseUrl: "http://luna-app:4000", credential: null }];
   const build = (pack: "a11y_audit" | "e2e" | "e2e_heal" | "verifying", extra: object = {}) => buildStageInput({ task, stage: "e2e", pack, attempt: 1, approvals, priorFindings: [], qaTargets: targets, ...extra });
 
-  it("gives e2e_heal the browser scenarios, the one target and the specs of the failed run, and gives no other pack those specs", () => {
+  it("gives e2e_heal the browser scenarios, the one target and the specs of the failed run, and gives the browser run the specs that the card kept", () => {
     const qaSpecs = [{ name: "1-pay.spec.ts", scenario: "pay", error: "Error: locator('#pay') not found" }];
     const input = build("e2e_heal", { qaSpecs });
     expect(StageInput.parse(input)).toEqual(input);
@@ -655,8 +655,10 @@ describe("buildStageInput's accessibility audit", () => {
     expect(input.context.testCases!.map((c) => (c as { title: string }).title)).toEqual(["pay"]);
     expect(input.context.qaTargets).toEqual(targets);
     expect(input.context.qaSpecs).toEqual(qaSpecs);
-    expect(build("e2e", { qaSpecs }).context.qaSpecs).toBeUndefined();
+    expect(build("e2e", { qaSpecs }).context.qaSpecs).toEqual(qaSpecs);
+    expect(build("a11y_audit", { qaSpecs }).context.qaSpecs).toBeUndefined();
     expect(build("e2e_heal").context.qaSpecs).toBeUndefined();
+    expect(build("e2e").context.qaSpecs).toBeUndefined();
   });
 
   it("tells the browser run and the healer the Swagger page of an API run, and no other pack", () => {
