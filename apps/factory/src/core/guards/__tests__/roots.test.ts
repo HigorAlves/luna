@@ -1,10 +1,12 @@
 // The allow-roots: every path a tool names, symlinks followed, must lie in the run's roots. The
 // reviewer's probes (a glob over the Codex home, /proc's environ files, a symlink in the worktree
 // to the login, a write back through a glob) are cases here, against a real filesystem.
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { PACKS } from "@hardness/contracts";
 
 import { type GuardContext, checkCall } from "../guards.ts";
 
@@ -227,5 +229,21 @@ describe("the code graph root", () => {
       expect(read("/graph/graphify-out/graph.json", {}, { ...policy, workRoot: work }).allow).toBe(true);
       expect(write("/graph/graphify-out/graph.json", { ...policy, workRoot: work })).toMatchObject({ allow: false });
     }
+  });
+});
+
+describe("the commands that the playwright-qa skill orders (RFC 0020)", () => {
+  // The e2e eval of 2026-12-29 found that the run named the image's config by its path, which no stage may name: each run fell back to agent-browser.
+  const skill = readFileSync(new URL("../../../../plugin/skills/playwright-qa/SKILL.md", import.meta.url), "utf8");
+  const commands = (PACKS.e2e as { access: { commands: string[] } }).access.commands;
+  const ordered = [...skill.matchAll(/`((?:npx|qa-[a-z]+|command -v)(?: [^`]*)?)`/g)].map((m) => m[1]!).filter((command) => !command.includes("…"));
+
+  it("pass the guard of the stage, with the roots of a real run", () => {
+    expect(ordered).toContain("qa-playwright");
+    for (const command of ordered) expect(bash(command, { ...WRITABLE, commands }), command).toEqual({ allow: true });
+  });
+
+  it("are on the command list of the pack", () => {
+    for (const command of ordered) expect(commands.some((allowed) => command === allowed || command.startsWith(`${allowed} `)), command).toBe(true);
   });
 });
