@@ -15,8 +15,8 @@ const narration = JSON.parse(readFileSync(regularFile(need(args, "narration"), 2
 const out = underJob(need(args, "out"));
 mkdirSync(out, { recursive: true });
 
-// Playwright is installed globally by the QA image; the browser is the one the QA image links.
-const playwright = createRequire("/usr/local/lib/node_modules/")("playwright") as typeof import("playwright");
+// The QA image installs Playwright under /opt/luna, apart from the project's own packages; the browser is the one that image links.
+const playwright = createRequire("/opt/luna/lib/node_modules/")("playwright") as typeof import("playwright");
 const CARD = pathToFileURL("/video-tools/cards/card.html").href;
 const FPS = 30;
 const safe = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, "_");
