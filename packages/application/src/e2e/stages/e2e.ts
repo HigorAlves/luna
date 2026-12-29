@@ -1,8 +1,8 @@
 // The e2e stage: skip repos with no web surface and changes that touch none of it; otherwise
 // run the e2e pack in the QA image and turn its verdict into a pass or a fail for the e2e loop.
 import { touchesRenderedSurface } from "@hardness/domain/build";
-import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, opendir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { join, sep } from "node:path";
 
 import type { FsPort } from "@application/shared/ports/fs.ts";
 import { cardBaseOf } from "@application/shared/card-base.ts";
@@ -126,6 +126,8 @@ const CAUSE_MAX = 5;
 /** The most the machine reads of one spec and of the reporter's results (RFC 0020): a spec is a page of code, the results a row for each scenario. */
 const SPEC_BYTES_MAX = 64 * 1024;
 const RESULTS_BYTES_MAX = 512 * 1024;
+/** The most names the machine reads of the folder of the specs: the container wrote it, and a folder of a million files must not be listed whole. */
+const PW_NAMES_MAX = 1000;
 /** A spec of a browser run as the machine holds it for a heal: what the healer is told of it, and its text for the guard. */
 type KeptSpec = QaSpec & { text: string };
 /** A repair the guard refused, or a spec the healer deleted or wrote: the scenario it proves (empty when no run named one), its file and why. */
@@ -537,17 +539,38 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
     };
 
     /** The specs the last browser run left in the run's folder, in scenario order, each with what the image's reporter said of it. Only regular files with the image's names: the container wrote the folder. */
-    const pwDir = deps.stateDir ? join(deps.stateDir, "runs", context.runId, "out", "files", "qa", "pw") : null;
+    const outDir = deps.stateDir ? join(deps.stateDir, "runs", context.runId, "out") : null;
+    const pwDir = outDir ? join(outDir, "files", "qa", "pw") : null;
+    /** At most `PW_NAMES_MAX` names of the folder; none when a part of its path is a link, so the names are of this run's own folder (as the ingest of `/out` checks). */
+    const pwNames = async (): Promise<string[]> => {
+      try {
+        if (!(await realpath(pwDir!)).startsWith(`${await realpath(outDir!)}${sep}`)) return [];
+        const names: string[] = [];
+        const handle = await opendir(pwDir!);
+        try {
+          for await (const entry of handle) {
+            if (entry.isFile()) names.push(entry.name);
+            if (names.length >= PW_NAMES_MAX) break;
+          }
+        } finally {
+          await handle.close().catch(() => {});
+        }
+        return names;
+      } catch {
+        return [];
+      }
+    };
     const keptSpecs = async (): Promise<KeptSpec[]> => {
       if (!pwDir) return [];
-      const entries = await readdir(pwDir, { withFileTypes: true }).catch(() => []);
-      const names = entries.filter((e) => e.isFile() && QaSpec.shape.name.safeParse(e.name).success).map((e) => e.name).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)).slice(0, QA_SPECS_MAX);
-      const said = new Map<string, { title: string; error: string | null }>();
+      const names = (await pwNames()).filter((name) => QaSpec.shape.name.safeParse(name).success).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)).slice(0, QA_SPECS_MAX);
+      if (names.length === 0) return [];
+      const said = new Map<string, string | null>();
       try {
         const results = JSON.parse(await deps.fs.readRegularFile(join(pwDir, "results.json"), RESULTS_BYTES_MAX)) as { scenarios?: unknown };
         for (const row of Array.isArray(results.scenarios) ? (results.scenarios as Array<Record<string, unknown> | null>) : []) {
           if (!row || typeof row.spec !== "string") continue;
-          said.set(row.spec, { title: typeof row.title === "string" ? row.title : "", error: row.status !== "passed" && typeof row.error === "string" ? row.error : null });
+          // A scenario that did not pass and gave no text (a timeout) must not read as one that passed.
+          said.set(row.spec, row.status === "passed" ? null : typeof row.error === "string" && row.error ? row.error : `ended as ${typeof row.status === "string" ? row.status : "unknown"}`);
         }
       } catch {
         // no results file, or not the reporter's: the specs are still the run's
@@ -556,8 +579,9 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       for (const name of names) {
         const text = await deps.fs.readRegularFile(join(pwDir, name), SPEC_BYTES_MAX).catch(() => null);
         if (text === null) continue; // a link, a FIFO or more than a spec holds
-        const row = said.get(name);
-        specs.push({ name, scenario: (row?.title ?? "").slice(0, QA_SPEC_TITLE_MAX), error: row?.error ? row.error.slice(0, QA_SPEC_ERROR_MAX) : null, text });
+        // The number in the name is the scenario's place in the prompt: the title the run wrote of it is the agent's word, and the rows are matched by the approved one.
+        const scenario = scenarios[Number.parseInt(name, 10) - 1]?.title ?? "";
+        specs.push({ name, scenario: scenario.slice(0, QA_SPEC_TITLE_MAX), error: said.get(name)?.slice(0, QA_SPEC_ERROR_MAX) ?? null, text });
       }
       return specs;
     };
@@ -613,15 +637,19 @@ export function e2eRunner(deps: E2eDeps): StageRunner {
       if (before.length === 0) break;
       original ??= before;
       await seedSpecs(before);
-      const healed = await run(before.map(({ text: _text, ...told }) => told));
-      if (healed.outcome !== "pass" && healed.outcome !== "fail") return healed;
+      // A heal run that is no answer (it threw, it stopped for a person, or nothing says why it failed) repairs nothing: the failure that started it stands, with its cause.
+      const healed = await run(before.map(({ text: _text, ...told }) => told)).catch((error: unknown) => {
+        if (context.signal?.aborted) throw error;
+        return null;
+      });
+      if (healed === null || (healed.outcome !== "pass" && healed.outcome !== "fail")) break;
       const after = await keptSpecs();
       const refused = refusalsOf(before, after);
       if (refused.length > 0) return refusedRun(healed, refused);
       if (healed.outcome === "pass" || fromSteps.has(healed)) return healedRun(healed, original, after);
+      const again = await causeOf(healed);
+      if (again === null) break;
       result = healed;
-      const again = await causeOf(result);
-      if (again === null) return withFindings(result, null);
       judgedCause = again;
     }
     const cause = judgedCause.overall;

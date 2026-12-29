@@ -638,7 +638,11 @@
       "Bash(graphify god-nodes:*)",
       "Bash(curl:*)",
       "Bash(node:*)",
+      "Bash(npm:*)",
+      "Bash(pnpm:*)",
       "Bash(npx:*)",
+      "Bash(agent-browser:*)",
+      "Bash(npx agent-browser:*)",
       "Bash(command -v:*)",
       "Bash(qa-fill:*)"
     ],
