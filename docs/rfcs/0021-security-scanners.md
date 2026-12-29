@@ -66,7 +66,7 @@ The licence of the Semgrep rules allows use for "your own internal business purp
 
 The scan runs on the changed files at the head and at the base, with the same databases. A finding that the base also has is old. It is dropped.
 
-A finding is matched by its tool, its rule, its path and the text of its line. It is not matched by its line number, because a change above it moves the line. A vulnerability is matched by its package, its version and its advisory.
+A finding is matched by its tool, its rule, its path and the text of its line. It is not matched by its line number, because a change above it moves the line. A vulnerability is matched by its package and its advisory. So an upgrade that keeps an old advisory adds nothing new.
 
 ### What is serious
 
@@ -92,7 +92,7 @@ Two findings go to a person, because Build cannot repair them:
 
 ### A secret is never shown
 
-`gitleaks` runs with `--redact=100`. The report holds the rule, the path, the line and the commit. The text of the line is not kept.
+`gitleaks` runs with `--redact=100`. The report holds the rule, the path, the line number and the commit. The text of the line is not kept. The match key is a keyed hash, so nobody can guess a short secret from it.
 
 ### A scan that cannot run
 
