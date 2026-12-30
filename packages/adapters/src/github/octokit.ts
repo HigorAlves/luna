@@ -1204,7 +1204,7 @@ export class OctokitGitHub implements GitHub {
       number: number;
       created_at: string;
       html_url: string;
-      rule?: { id?: string | null; severity?: string | null; security_severity_level?: string | null };
+      rule?: { id?: string | null; severity?: string | null; security_severity_level?: string | null; tags?: string[] | null };
       tool?: { name?: string | null };
       most_recent_instance?: { location?: { path?: string } };
     };
@@ -1217,6 +1217,7 @@ export class OctokitGitHub implements GitHub {
       severity: alertSeverity(r.rule?.security_severity_level ?? r.rule?.severity),
       tool: r.tool?.name ?? "",
       path: r.most_recent_instance?.location?.path ?? "",
+      cwe: (r.rule?.tags ?? []).filter((t) => /cwe-\d+/i.test(t)),
       url: r.html_url,
       createdAt: r.created_at,
     }));

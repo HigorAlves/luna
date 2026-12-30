@@ -4,6 +4,7 @@
 // its card is archived when nobody has started it, else a comment on it says the alert closed.
 // An alert still open after its deadline is marked overdue: a card's P0 flags are computed when its ticket is assessed and are
 // kept nowhere a job can set them, so the mark lives in this state file, on the card's log and in `GET /compliance/vulns`.
+// The daily security scan (RFC 0021) is a third source: what it finds and GitHub does not report goes the same way, at most 10 new cards a day for a repository.
 // The safety screen reads the text of an alert, and the triage answer's title and goal, before the card is made. A held alert gets no card.
 // Its entry is `held` with the hash of the alert's text. The job reads the alert again only when that text changes.
 import { createHash } from "node:crypto";
@@ -11,18 +12,23 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type VulnRow, defaultDeadline, vulnLane } from "@hardness/domain/compliance";
+import { type ScanAlert, fixedVersion, scanAlerts } from "@hardness/domain/scan";
 export type { VulnRow };
-import { type ArchiveReason, type TaskState, VulnLane, VulnTriageAnswer, type VulnTriageContext } from "@hardness/contracts";
+import { type ArchiveReason, ScanTool, type TaskState, VulnLane, VulnTriageAnswer, type VulnTriageContext } from "@hardness/contracts";
 import { z } from "zod";
 
 import { COMPLIANCE_DIR } from "./compliance-drafts.ts";
 import { type CodeScanningAlert, type DependabotAlert, type GitHub, messageOf } from "@application/shared/github.ts";
 import type { NewTask } from "@application/pipeline/pipeline.ts";
+import type { DailyFindings } from "@application/scan/daily-scan.ts";
 import type { Wiki } from "./wiki.ts";
 
 /** The company's vulnerability policy, a page of the repository's wiki. */
 export const POLICY_PATH = "Compliance/Policies/Vulnerability-Management.md";
 const POLICY_CAP = 12_000;
+/** An old project can have many problems: its first scans must not flood the board. */
+const MAX_SCAN_CARDS_A_DAY = 10;
+const MAX_PLACES = 10;
 
 const Entry = z.object({
   cardId: z.string(),
@@ -30,6 +36,10 @@ const Entry = z.object({
   lane: VulnLane,
   severity: z.enum(["critical", "high", "medium", "low"]),
   overdue: z.boolean().default(false),
+  /** For a card of the daily scan: the day it was made. */
+  madeOn: z.string().optional(),
+  /** For a card of the daily scan: the alerts of GitHub that came later for the same problem. They get no card. */
+  covers: z.array(z.string()).optional(),
 });
 type Entry = z.infer<typeof Entry>;
 /** An alert that the safety screen holds: no card. `hash` is the hash of the alert's text, so a change of the text reads it again. */
@@ -39,8 +49,8 @@ const State = z.object({ schema: z.literal(1), alerts: z.record(z.string(), z.un
 type State = z.infer<typeof State>;
 
 
-/** An alert of either source, in the pack's shape. */
-type Alert = { key: string; context: VulnTriageContext["alert"] };
+/** An alert of any source, in the pack's shape. `scan` is what the daily scan found. */
+type Alert = { key: string; context: VulnTriageContext["alert"]; scan?: ScanAlert };
 
 const cap = (value: string, max: number): string => value.slice(0, max);
 
@@ -98,6 +108,52 @@ const fromScanning = (a: CodeScanningAlert): Alert => ({
   },
 });
 
+/** `HEAD`: the link follows the default branch, so the text of an alert does not change with each commit. */
+const fromScan = (repo: string, scan: ScanAlert): Alert => {
+  const { findings } = scan;
+  const first = findings[0]!;
+  const own = first.package;
+  const ids = findings.flatMap((f) => f.package?.ids ?? []);
+  const title = findings.length === 1 ? first.title : own ? `${own.name} ${own.version} has ${findings.length} known vulnerabilities` : `${first.title} (${findings.length} places)`;
+  return {
+    key: scan.key,
+    scan,
+    context: {
+      source: "luna_scan",
+      number: null,
+      severity: first.severity,
+      title: cap(title, 500),
+      url: `https://github.com/${repo}/blob/HEAD/${first.path.split("/").map(encodeURIComponent).join("/")}#L${first.line}`,
+      createdAt: null,
+      package: own ? cap(own.name, 200) : null,
+      ecosystem: own ? cap(own.ecosystem, 50) : null,
+      manifestPath: own ? cap(first.path, 300) : null,
+      vulnerableRange: own ? cap(`= ${own.version}`, 200) : null,
+      patchedVersion: own ? fixedVersion(findings) : null,
+      ghsa: ids.find((id) => id.startsWith("GHSA-")) ?? null,
+      cve: ids.find((id) => id.startsWith("CVE-")) ?? null,
+      rule: cap([...new Set(findings.map((f) => f.rule))].join(", "), 200),
+      tool: first.tool,
+      path: cap(first.path, 300),
+    },
+  };
+};
+
+// A `security` label on the source knocks the card's priority out to P0 when triage reads its signals: only a critical alert earns it.
+function sourceOf(repo: string, { context: a, scan }: Alert): NonNullable<NewTask["source"]> {
+  const labels = a.severity === "critical" ? ["security"] : [];
+  if (scan) return { kind: "security_scan", repo, tool: scan.findings[0]!.tool, rule: scan.findings[0]!.rule, path: scan.findings[0]!.path, url: a.url, labels };
+  return { kind: "github_alert", repo, alert: a.number!, tool: a.source as "dependabot" | "code_scanning", url: a.url, labels };
+}
+
+/** Where the scan found it, for the card. */
+const placesOf = ({ findings }: ScanAlert): string => {
+  const first = findings[0]!;
+  if (first.package) return `Found by the daily security scan (${first.tool}) in ${first.path}: ${findings.slice(0, MAX_PLACES).map((f) => f.rule).join(", ")}${findings.length > MAX_PLACES ? " and more" : ""}.`;
+  const lines = [...new Set(findings.map((f) => f.line))].sort((a, b) => a - b);
+  return `Found by the daily security scan (${first.tool}, rule ${first.rule}) in ${first.path}, line${lines.length > 1 ? "s" : ""} ${lines.slice(0, MAX_PLACES).join(", ")}${lines.length > MAX_PLACES ? " and more" : ""}.`;
+};
+
 const LANE_NOTE: Record<Entry["lane"], string> = {
   fast: "advice: a small bump; triage decides the lane",
   full: "advice: the usual plan and review",
@@ -125,6 +181,8 @@ export interface VulnsDeps {
   screen?: (text: { key: string; title: string; description: string }) => Promise<{ verdict: "safe" | "suspicious" | "unsafe" }>;
   /** The `owner/name` of every repository the machine knows. */
   repos(): Promise<string[]>;
+  /** The daily security scan of a checkout; null when the project does not want it. Absent, the machine has none. */
+  dailyScan?: (repoPath: string) => Promise<DailyFindings | null>;
   /** The checkout of a repository, or null when the machine has none. */
   repoPathOf(slug: string): Promise<string | null>;
   stateDir: string;
@@ -181,10 +239,21 @@ export class Vulns {
     if (dependabot === "unknown") unreadable.push("dependabot");
     if (scanning === "unknown") unreadable.push("code_scanning");
     for (const source of unreadable) this.log(`compliance vulns: ${repo}: the token cannot read ${source === "dependabot" ? "Dependabot" : "code-scanning"} alerts, that source is skipped`);
-    const open = [...(dependabot === "unknown" ? [] : dependabot.map(fromDependabot)), ...(scanning === "unknown" ? [] : scanning.map(fromScanning))];
     const state = await this.load(repo);
+    const github = [...(dependabot === "unknown" ? [] : dependabot.map(fromDependabot)), ...(scanning === "unknown" ? [] : scanning.map(fromScanning))];
+    const daily = await this.daily(repo, dependabot === "unknown" ? [] : dependabot, scanning === "unknown" ? [] : scanning, state);
+    // A tool that did not read the project says nothing of its findings: their cards stay.
+    for (const tool of ScanTool.options) if (!daily?.read.includes(tool)) unreadable.push(`luna_scan:${tool}`);
+    const open = [...github, ...(daily?.alerts ?? [])];
     const openKeys = new Set(open.map((a) => a.key));
     let changed = false;
+    for (const { key, scan } of daily?.alerts ?? []) {
+      const entry = state.alerts[key];
+      const news = !entry || "held" in entry ? [] : scan!.covers.filter((k) => !entry.covers?.includes(k));
+      if (!entry || "held" in entry || news.length === 0) continue;
+      entry.covers = [...(entry.covers ?? []), ...news];
+      changed = true;
+    }
     for (const [key, entry] of Object.entries(state.alerts)) {
       if (openKeys.has(key) || unreadable.some((source) => key.startsWith(`${source}:`))) continue;
       try {
@@ -198,17 +267,24 @@ export class Vulns {
       }
     }
     const today = this.now().toISOString().slice(0, 10);
+    const covered = new Set(Object.values(state.alerts).flatMap((e) => ("held" in e ? [] : (e.covers ?? []))));
     // An alert with a card is done. A held alert is read again only when its text changed.
     const pending = (alert: Alert): boolean => {
+      if (covered.has(alert.key)) return false;
       const stored = state.alerts[alert.key];
       return !stored || ("held" in stored && stored.hash !== hashOf(alert));
     };
     const repoPath = open.some(pending) ? await this.deps.repoPathOf(repo) : null;
+    let left = MAX_SCAN_CARDS_A_DAY - Object.values(state.alerts).filter((e) => !("held" in e) && e.madeOn === today).length;
     for (const alert of open) {
-      if (!pending(alert)) continue;
+      if (!pending(alert) || (alert.scan && left <= 0)) continue;
+      // Counted before it is made: a triage that fails must not try each one of them.
+      if (alert.scan) left -= 1;
       try {
         if (!repoPath) throw new Error("the machine has no checkout of the repository");
-        state.alerts[alert.key] = await this.cardFor(repo, repoPath, alert, today);
+        const entry = await this.cardFor(repo, repoPath, alert, today);
+        if (alert.scan && !("held" in entry)) entry.madeOn = today;
+        state.alerts[alert.key] = entry;
         changed = true;
         await this.save(repo, state);
       } catch (error) {
@@ -224,6 +300,25 @@ export class Vulns {
     if (changed) await this.save(repo, state);
   }
 
+  /** What the daily scan found, less what GitHub reports already. Null when it is off or did not run: the cards that it made stay as they are. */
+  private async daily(repo: string, dependabot: DependabotAlert[], scanning: CodeScanningAlert[], state: State): Promise<{ alerts: Alert[]; read: ScanTool[] } | null> {
+    if (!this.deps.dailyScan) return null;
+    try {
+      const repoPath = await this.deps.repoPathOf(repo);
+      const found = repoPath ? await this.deps.dailyScan(repoPath) : null;
+      if (!found) return null;
+      const twins = {
+        packages: dependabot.map((a) => ({ key: fromDependabot(a).key, package: a.package, manifestPath: a.manifestPath, ids: [a.ghsa, ...(a.cve ? [a.cve] : [])] })),
+        code: scanning.map((a) => ({ key: fromScanning(a).key, path: a.path, cwe: a.cwe })),
+      };
+      const ticketed = new Set(Object.entries(state.alerts).flatMap(([key, e]) => ("held" in e ? [] : [key])));
+      return { alerts: scanAlerts(found.findings, twins, ticketed).map((a) => fromScan(repo, a)), read: found.read };
+    } catch (error) {
+      this.log(`compliance vulns: ${repo}: the daily security scan did not run: ${messageOf(error)}`);
+      return null;
+    }
+  }
+
   /** The card of an alert that GitHub no longer shows as open: archived while it is still a draft, told otherwise, left alone once ended. */
   private async alertClosed(repo: string, key: string, cardId: string): Promise<void> {
     const state = await this.deps.stateOf(cardId);
@@ -232,8 +327,8 @@ export class Vulns {
     if (state === "draft") await this.deps.pipeline.archive(cardId, "alert_closed", { onlyFrom: new Set<TaskState>(["draft"]) });
     else {
       const [source, number] = key.split(":");
-      const name = source === "dependabot" ? "Dependabot" : "Code-scanning";
-      await this.deps.comment(cardId, `${name} alert #${number} is no longer open on GitHub: it was fixed or dismissed there. Check whether this work is still needed.`, `alert-closed:${repo}:${key}`);
+      const gone = source === "luna_scan" ? "The daily security scan no longer reports this problem: it was fixed, or a person accepted it." : `${source === "dependabot" ? "Dependabot" : "Code-scanning"} alert #${number} is no longer open on GitHub: it was fixed or dismissed there.`;
+      await this.deps.comment(cardId, `${gone} Check whether this work is still needed.`, `alert-closed:${repo}:${key}`);
     }
     await this.deps.pipeline.record(cardId, "compliance.alert_closed", { key, repo });
   }
@@ -256,10 +351,14 @@ export class Vulns {
     // Date arithmetic, the severity and the lane are the machine's: the model only reads the policy's date and whether the fix needs the person.
     const deadline = policy && answer.deadline ? answer.deadline : fallback;
     const severity = a.severity;
-    const lane = vulnLane({ source: a.source, severity, vulnerableRange: a.vulnerableRange, patchedVersion: a.patchedVersion, needsDecision: answer.needs_decision });
+    const secret = alert.scan?.findings[0]!.tool === "gitleaks";
+    // Only a person can revoke a key.
+    const lane = vulnLane({ source: a.source, severity, vulnerableRange: a.vulnerableRange, patchedVersion: a.patchedVersion, needsDecision: secret || answer.needs_decision });
     const task = await this.deps.pipeline.createTask({
       title: answer.title,
       description: [
+        // The repository's history keeps the key: a commit that takes it out does not make it safe.
+        ...(secret ? ["Revoke this key first, where it was made. Then take it out of the code. The scan does not show its value.", ""] : []),
         answer.goal,
         "",
         `Security alert: ${a.url}`,
@@ -267,11 +366,11 @@ export class Vulns {
         `Deadline: ${deadline}`,
         `Lane: ${lane}, ${LANE_NOTE[lane]}.`,
         `Why: ${answer.reason}`,
+        ...(alert.scan ? [placesOf(alert.scan)] : []),
       ].join("\n"),
-      criteria: answer.acceptance_criteria,
+      criteria: [...(secret ? ["The key is revoked where it was made."] : []), ...answer.acceptance_criteria],
       repoPath,
-      // A `security` label on the source knocks the card's priority out to P0 when triage reads its signals: only a critical alert earns it.
-      source: { kind: "github_alert", repo, alert: a.number, tool: a.source, url: a.url, labels: severity === "critical" ? ["security"] : [] },
+      source: sourceOf(repo, alert),
       originMachine: "automation",
       hints: { kind: "security", urgency: severity },
       // An alert's text can carry a key that names someone's Jira issue: the card is not that issue's work.

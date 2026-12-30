@@ -122,16 +122,18 @@ A person accepts a finding on a ticket, with a reason: it is a false alarm, or i
 
 ### The daily scan
 
-Once a day the machine scans the whole tree of each default branch. High and critical findings, and secrets, go through the triage that GitHub alerts use: the policy, the deadline, the safety screen and the ticket. An alert that is gone closes as a GitHub alert does. A project gets at most 10 new tickets a day, the most severe first.
+Once a day the machine scans the whole tree of each default branch. High and critical findings, and secrets, go through the triage that GitHub alerts use: the policy, the deadline, the safety screen and the ticket. An alert that is gone closes as a GitHub alert does. A project gets at most 10 new tickets a day, the most severe first. The scan reads the tree, not the history.
 
 A script removes the duplicates:
 
-1. A vulnerability that shares a CVE or GHSA id with an open Dependabot alert, for the same package and manifest, is dropped.
+1. A vulnerability that shares a CVE or GHSA id with an open Dependabot alert, for the same package and folder, is dropped. Dependabot can name `package.json` where the scan reads the lockfile beside it. When the ticket of the scan is there first, the later alert of GitHub gets no ticket.
 2. The vulnerabilities of one package in one manifest are one ticket, because one upgrade repairs them.
 3. A code finding with the file and the CWE of an open code scanning alert is dropped.
 4. The findings of one rule in one file are one ticket.
 
 The daily scan obeys the inline marks, because a person merged them.
+
+The `gitleaks` rule `generic-api-key` knows no key's shape. It guesses from how random a text looks. On this repository it made 8 of the first 10 tickets, mostly for test data. So its findings are `high`, not `critical`, and they come last in the order of the day. They still block a change.
 
 ### The settings
 

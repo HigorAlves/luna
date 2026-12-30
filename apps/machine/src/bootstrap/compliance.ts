@@ -148,6 +148,8 @@ export function buildCompliance(m: Machine): Pick<Machine, "incidentSources" | "
       await new Planner(m.ticketStores.planner).comment(cardId, body, { key: once, sent: body });
     },
     screen: screenText,
+    // With agents off there is no triage, so a scan would find work that nothing can take.
+    ...(config.agents ? { dailyScan: (repoPath: string) => m.dailyScan.at(repoPath) } : {}),
     repos: complianceRepos,
     repoPathOf: async (slug) => {
       for (const path of await knownRepos()) if ((await originSlugOf(path).catch(() => null)) === slug) return path;

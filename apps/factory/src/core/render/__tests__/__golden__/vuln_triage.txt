@@ -11,7 +11,7 @@ Turn the security alert below into a ticket for the board: the policy's deadline
 (none), (none)
 
 ### The alert
-An alert of Dependabot has a package, its ecosystem, the manifest, the vulnerable range, the patched version and the advisory. An alert of code scanning has a rule, a tool and a path. Each alert has its severity and the date when it was created.
+An alert of Dependabot has a package, its ecosystem, the manifest, the vulnerable range, the patched version and the advisory. An alert of code scanning has a rule, a tool and a path. An alert of `luna_scan` comes from the daily security scan of Luna. It has a tool, a rule and a path, and the package fields when a package is vulnerable. It has no number and no creation date. Each alert has its severity. Each alert of GitHub has the date when it was created.
 (none)
 
 ### The vulnerability policy of the company

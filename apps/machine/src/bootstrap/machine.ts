@@ -24,7 +24,7 @@ import type { GitCredentials } from "@hardness/adapters/git";
 import type { Fence } from "@hardness/application/ops";
 import type { GitHub } from "@hardness/application/shared";
 import type { GraphWatch } from "@hardness/application/graph";
-import type { ChangeScanDeps, ScanExceptions, SecurityScan } from "@hardness/application/scan";
+import type { ChangeScanDeps, DailyScan, ScanExceptions, SecurityScan } from "@hardness/application/scan";
 import type { IdempotencyStore } from "@hardness/application/ops";
 import type { IncidentJob, IncidentJobDeps } from "@hardness/application/compliance";
 import type { JiraTasks } from "@hardness/application/jira";
@@ -118,6 +118,8 @@ export interface Machine {
   graphImage: (repoPath: string, signal?: AbortSignal) => Promise<string>;
   securityScan: SecurityScan;
   changeScan: ChangeScanDeps;
+  /** The daily scan of a project's default branch; the alert job makes its tickets. */
+  dailyScan: DailyScan;
   /** What a person accepted of the security scan, for each project. */
   scanExceptions: ScanExceptions;
   engineSpend: PgTaskStore;

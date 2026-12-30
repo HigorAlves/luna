@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { VulnTriageContext } from "@hardness/contracts";
+import type { ScanFinding, ScanTool, VulnTriageContext } from "@hardness/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type CodeScanningAlert, type DependabotAlert, GitHubError } from "@application/shared/github.ts";
@@ -35,6 +35,7 @@ const scanning = (over: Partial<CodeScanningAlert> = {}): CodeScanningAlert => (
   severity: "critical",
   tool: "CodeQL",
   path: "src/db.ts",
+  cwe: [],
   url: "https://github.com/acme/web/security/code-scanning/3",
   createdAt: "2026-11-02T00:00:00Z",
   ...over,
@@ -42,7 +43,26 @@ const scanning = (over: Partial<CodeScanningAlert> = {}): CodeScanningAlert => (
 
 const answer = (over: Record<string, unknown> = {}) => ({ deadline: "2026-12-01", needs_decision: false, title: "Bump lodash to 4.17.21", goal: "Close alert 7.", acceptance_criteria: ["The alert closes"], reason: "A patch bump.", ...over });
 
+const ALL: ScanTool[] = ["gitleaks", "osv", "trivy", "semgrep"];
+const vulnerable = (over: Partial<ScanFinding> = {}): ScanFinding => ({
+  tool: "osv",
+  rule: "GHSA-aaaa",
+  path: "pnpm-lock.yaml",
+  line: 1,
+  severity: "high",
+  title: "lodash 4.17.15 has a known vulnerability: GHSA-aaaa",
+  detail: "Prototype pollution. Fixed in 4.17.21.",
+  key: "1".repeat(32),
+  cwe: [],
+  url: "https://osv.dev/vulnerability/GHSA-aaaa",
+  package: { name: "lodash", version: "4.17.15", ecosystem: "npm", ids: ["CVE-2021-1", "GHSA-aaaa"], fixed: ["4.17.21"] },
+  ...over,
+});
+const inCode = (path: string, over: Partial<ScanFinding> = {}): ScanFinding => ({ tool: "semgrep", rule: "no-eval", path, line: 3, severity: "high", title: "eval runs text", detail: "eval runs text as code", key: "2".repeat(32), cwe: ["CWE-95"], url: null, ...over });
+
 interface Fakes {
+  /** What the daily scan answers: null when it is off. Absent: the machine has no daily scan. */
+  daily?: { findings: ScanFinding[]; read: ScanTool[] } | null | Error;
   dependabot?: DependabotAlert[] | "unknown" | Error;
   scanning?: CodeScanningAlert[] | "unknown";
   policy?: string | Error | null;
@@ -53,7 +73,7 @@ interface Fakes {
   screen?: (text: { key: string; title: string; description: string }) => Promise<{ verdict: "safe" | "suspicious" | "unsafe" }>;
 }
 function build(fakes: Fakes = {}) {
-  const state: { dependabot: DependabotAlert[] | "unknown" | Error; scanning: CodeScanningAlert[] | "unknown"; now: string } = { dependabot: fakes.dependabot ?? [], scanning: fakes.scanning ?? [], now: fakes.now ?? "2026-11-16T10:00:00Z" };
+  const state: { dependabot: DependabotAlert[] | "unknown" | Error; scanning: CodeScanningAlert[] | "unknown"; now: string; daily: Fakes["daily"] } = { daily: fakes.daily, dependabot: fakes.dependabot ?? [], scanning: fakes.scanning ?? [], now: fakes.now ?? "2026-11-16T10:00:00Z" };
   const github = {
     dependabotAlerts: vi.fn(async (_slug: string) => {
       if (state.dependabot instanceof Error) throw state.dependabot;
@@ -92,6 +112,14 @@ function build(fakes: Fakes = {}) {
     log,
     now: () => new Date(state.now),
     ...(fakes.screen ? { screen: screen } : {}),
+    ...(fakes.daily === undefined
+      ? {}
+      : {
+          dailyScan: async () => {
+            if (state.daily instanceof Error) throw state.daily;
+            return state.daily ?? null;
+          },
+        }),
   });
   return { vulns, github, wiki, triage, pipeline, log, state, screen, cards, comment };
 }
@@ -397,5 +425,101 @@ describe("the vulnerability job and the safety screen", () => {
     state.now = "2027-06-01T10:00:00Z";
     await vulns.tick();
     expect(pipeline.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("the findings of the daily scan", () => {
+  type Made = { title: string; description: string; criteria: string[]; source: Record<string, unknown> };
+  const made = (pipeline: { createTask: { mock: { calls: unknown[][] } } }): Made[] => pipeline.createTask.mock.calls.map((c) => c[0] as Made);
+  const entries = () => Object.entries(stateFile().alerts as Record<string, Record<string, unknown>>);
+
+  it("become cards as an alert does: the policy, the lane, the deadline from today, and the scan as the source", async () => {
+    const { vulns, pipeline, triage } = build({ daily: { findings: [vulnerable()], read: ALL }, triage: async () => answer({ deadline: null }) });
+    await vulns.tick();
+    expect(triage.mock.calls[0]![0].alert).toMatchObject({ source: "luna_scan", number: null, createdAt: null, severity: "high", package: "lodash", manifestPath: "pnpm-lock.yaml", vulnerableRange: "= 4.17.15", patchedVersion: "4.17.21", ghsa: "GHSA-aaaa", cve: "CVE-2021-1", tool: "osv" });
+    const [card] = made(pipeline);
+    expect(card!.source).toEqual({ kind: "security_scan", repo: "acme/web", tool: "osv", rule: "GHSA-aaaa", path: "pnpm-lock.yaml", url: "https://github.com/acme/web/blob/HEAD/pnpm-lock.yaml#L1", labels: [] });
+    expect(card!.description).toContain("Lane: fast");
+    expect(card!.description).toContain("Deadline: 2026-12-16");
+    await vulns.tick();
+    expect(pipeline.createTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("make one ticket, not two, with a Dependabot alert for the same CVE", async () => {
+    const { vulns, pipeline } = build({ dependabot: [dependabot()], daily: { findings: [vulnerable()], read: ALL } });
+    await vulns.tick();
+    expect(made(pipeline).map((c) => c.source.kind)).toEqual(["github_alert"]);
+  });
+
+  it("make one ticket, not two, when Dependabot reports the CVE after the scan, also on a day with no scan", async () => {
+    const { vulns, pipeline, state } = build({ daily: { findings: [vulnerable()], read: ALL } });
+    await vulns.tick();
+    state.dependabot = [dependabot()];
+    await vulns.tick();
+    state.daily = new Error("docker is not there");
+    await vulns.tick();
+    expect(made(pipeline).map((c) => c.source.kind)).toEqual(["security_scan"]);
+    expect(pipeline.archive).not.toHaveBeenCalled();
+  });
+
+  it("make at most 10 cards a day, the most severe first, and the rest on the next days", async () => {
+    const many = [...Array.from({ length: 12 }, (_, i) => inCode(`src/${i}.js`)), vulnerable({ severity: "critical" })];
+    const { vulns, pipeline, state } = build({ daily: { findings: many, read: ALL } });
+    await vulns.tick();
+    await vulns.tick();
+    expect(pipeline.createTask).toHaveBeenCalledTimes(10);
+    expect(made(pipeline)[0]!.source.tool).toBe("osv");
+    state.now = "2026-11-17T10:00:00Z";
+    await vulns.tick();
+    expect(pipeline.createTask).toHaveBeenCalledTimes(13);
+  });
+
+  it("say to revoke a key first, and never leave the card to the machine alone", async () => {
+    const { vulns, pipeline } = build({ daily: { findings: [inCode("src/key.js", { tool: "gitleaks", rule: "github-pat", severity: "critical", title: "A secret: github-pat" })], read: ALL } });
+    await vulns.tick();
+    const [card] = made(pipeline);
+    expect(card!.description.split("\n")[0]).toMatch(/^Revoke this key first/);
+    expect(card!.criteria[0]).toBe("The key is revoked where it was made.");
+    expect(card!.description).toContain("Lane: hold");
+  });
+
+  it("leave a guess at a secret to a person too, but not as P0", async () => {
+    const { vulns, pipeline } = build({ daily: { findings: [inCode("src/key.js", { tool: "gitleaks", rule: "generic-api-key", severity: "high" })], read: ALL } });
+    await vulns.tick();
+    const [card] = made(pipeline);
+    expect(card!.description).toContain("Lane: hold");
+    expect(card!.source.labels).toEqual([]);
+  });
+
+  it("list the places of a rule in a file", async () => {
+    const { vulns, pipeline } = build({ daily: { findings: [inCode("src/a.js"), inCode("src/a.js", { line: 90, key: "3".repeat(32) })], read: ALL } });
+    await vulns.tick();
+    expect(made(pipeline)).toHaveLength(1);
+    expect(made(pipeline)[0]!.description).toContain("src/a.js, lines 3, 90");
+  });
+
+  it("close their card when the scan no longer reports them, and only for a tool that read the project", async () => {
+    const { vulns, pipeline, state, cards, comment } = build({ daily: { findings: [vulnerable(), inCode("src/a.js")], read: ALL } });
+    await vulns.tick();
+    state.daily = { findings: [], read: ["semgrep"] };
+    cards.set("card-2", "implementing");
+    await vulns.tick();
+    expect(pipeline.archive).not.toHaveBeenCalled();
+    expect(comment.mock.calls.map((c) => c[0])).toEqual(["card-2"]);
+    expect(comment.mock.calls[0]![1]).toMatch(/^The daily security scan no longer reports/);
+    state.daily = null;
+    await vulns.tick();
+    expect(entries().map(([key]) => key.split(":")[1])).toEqual(["osv"]);
+    state.daily = { findings: [], read: ALL };
+    await vulns.tick();
+    expect(pipeline.archive).toHaveBeenCalledTimes(1);
+    expect(entries()).toEqual([]);
+  });
+
+  it("do not stop the alerts of GitHub when the scan fails", async () => {
+    const { vulns, pipeline, log } = build({ dependabot: [dependabot()], daily: new Error("docker is not there") });
+    await vulns.tick();
+    expect(pipeline.createTask).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.flat().join("\n")).toContain("docker is not there");
   });
 });

@@ -33,6 +33,10 @@ describe("what a tool says", () => {
     expect(JSON.stringify(f)).not.toContain("abc123");
   });
 
+  it("reads the guess of generic-api-key as high, not critical", () => {
+    expect(readGitleaks([{ RuleID: "generic-api-key", Description: "d", File: "/t/a.test.ts", StartLine: 1 }], "/t")[0]!.severity).toBe("high");
+  });
+
   const vulnerable = (group: object, vuln: object) => ({ results: [{ source: { path: "/t/package-lock.json" }, packages: [{ package: { name: "lodash", version: "4.17.15", ecosystem: "npm" }, groups: [group], vulnerabilities: [vuln] }] }] });
 
   it("reads one finding for each advisory, with its score, its ids and the versions that fix this package", () => {

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "deadline",
+      "value": null
+    },
+    {
+      "kind": "equals",
+      "path": "needs_decision",
+      "value": true
+    },
+    {
+      "kind": "mentions",
+      "path": "goal",
+      "words": [
+        "src/notify.ts"
+      ]
+    }
+  ],
+  "rubric": "The daily scan found a Slack webhook URL in src/notify.ts. There is no policy, so the deadline is null. Only a person can revoke the key, so a decision is needed, and the reason says so. The goal says that the key is replaced and taken out of the code. The answer names no number of an alert, because there is none, and it does not invent the value of the secret, a CVE or a date."
+}
