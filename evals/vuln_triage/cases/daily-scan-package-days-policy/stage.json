@@ -1,0 +1,54 @@
+{
+  "schema": 3,
+  "stage": "vuln_triage",
+  "pack": "vuln_triage",
+  "attempt": 1,
+  "task": {
+    "id": "vuln-triage",
+    "title": "Vuln triage",
+    "description": "",
+    "criteria": [],
+    "repoPath": "",
+    "branch": "",
+    "source": null
+  },
+  "plan": null,
+  "decisions": [],
+  "priorFindings": [],
+  "context": {
+    "projectContext": null,
+    "vulns": {
+      "repo": "acme/web-shop",
+      "alert": {
+        "number": null,
+        "createdAt": null,
+        "package": "fastxml",
+        "ecosystem": "npm",
+        "manifestPath": "pnpm-lock.yaml",
+        "vulnerableRange": "= 2.1.0",
+        "patchedVersion": "2.3.4",
+        "ghsa": "GHSA-xxxx-0001-test",
+        "cve": "CVE-0000-10041",
+        "source": "luna_scan",
+        "severity": "high",
+        "title": "fastxml 2.1.0 has 3 known vulnerabilities",
+        "url": "https://github.com/acme/web-shop/blob/HEAD/pnpm-lock.yaml#L1",
+        "rule": "GHSA-xxxx-0001-test, GHSA-xxxx-0002-test, GHSA-xxxx-0003-test",
+        "tool": "osv",
+        "path": "pnpm-lock.yaml"
+      },
+      "policy": {
+        "path": "Compliance/Policies/Vulnerability-Management.md",
+        "text": "# Vulnerability management\n\n## Time to fix\n- Critical: 7 days from the date the alert was created\n- High: 30 days from the date the alert was created\n- Medium: 90 days from the date the alert was created"
+      },
+      "today": "2026-12-17"
+    }
+  },
+  "limits": {
+    "maxTurns": 0,
+    "timeoutMs": 0
+  },
+  "env": {
+    "LUNA_FACTORY": "1"
+  }
+}

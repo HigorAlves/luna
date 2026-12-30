@@ -104,7 +104,8 @@ export function readGitleaks(rows: Json[], root: string): Raw[] {
     rule: cap(r.RuleID, 200),
     path: relative(String(r.File ?? ""), root),
     line: Number(r.StartLine) || 1,
-    severity: "critical" as const,
+    // This rule knows no key's shape. It guesses from how random a text looks, and on real projects it mostly finds test data.
+    severity: r.RuleID === "generic-api-key" ? ("high" as const) : ("critical" as const),
     title: `A secret: ${cap(r.RuleID, 100)}`,
     detail: `${cap(r.Description, 400)} The scan does not show the value.`,
     cwe: ["CWE-798"],

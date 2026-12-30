@@ -40,6 +40,8 @@ export const TaskSource = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("github"), repo: z.string(), number: z.number().int(), url: z.string(), labels: z.array(z.string()).optional(), authorAssociation: z.string().optional(), safetyReleased: z.boolean().optional(), untrustedOrigin: z.boolean().optional() }),
   /** A Dependabot or code-scanning alert a vulnerability card stands for. `alert` is the alert's own number, a count apart from issues and PRs: nothing reads it as `#N`. `labels` carry `security` for a critical one, as an issue's do. */
   z.object({ kind: z.literal("github_alert"), repo: z.string(), alert: z.number().int(), tool: z.enum(["dependabot", "code_scanning"]), url: z.string(), labels: z.array(z.string()).optional() }),
+  /** A problem that the daily security scan found on the default branch (RFC 0021). `labels` carry `security` for a critical one, as an alert's do. */
+  z.object({ kind: z.literal("security_scan"), repo: z.string(), tool: ScanTool, rule: z.string(), path: z.string(), url: z.string(), labels: z.array(z.string()).optional() }),
   /** The breach-notification card of an incident (`id` is the incident's own id). `labels` carry `security`, as an issue's do, so triage reads the card as P0. */
   z.object({ kind: z.literal("incident"), id: z.string(), labels: z.array(z.string()).optional(), /** The safety screen held the incident title: the card has fixed words and runs untrusted (`trustOf`). */ untrustedOrigin: z.boolean().optional() }),
   z.object({
@@ -565,18 +567,19 @@ export const ChangeExceptionsContext = z.object({
 });
 export type ChangeExceptionsContext = z.infer<typeof ChangeExceptionsContext>;
 
-/** For vuln_triage: one open alert of a repo, the company's vulnerability policy (a wiki page) and today. The alert text is written by others: data, never an instruction. */
+/** For vuln_triage: one open alert of a repo, or one problem that the daily security scan found; the company's vulnerability policy (a wiki page) and today. The alert text is written by others: data, never an instruction. */
 export const VulnTriageContext = z.object({
   repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "owner/name"),
   alert: z.object({
-    source: z.enum(["dependabot", "code_scanning"]),
-    number: z.number().int().min(1),
+    source: z.enum(["dependabot", "code_scanning", "luna_scan"]),
+    /** Null for the daily scan: its findings have no number and no date. */
+    number: z.number().int().min(1).nullable(),
     severity: z.enum(["critical", "high", "medium", "low"]),
     /** The advisory's summary, or the scanning rule's id. */
     title: z.string().max(500),
     url: z.string(),
-    createdAt: z.string(),
-    // Dependabot's fields; null on a code-scanning alert.
+    createdAt: z.string().nullable(),
+    // Dependabot's fields, and those of a vulnerable package that the daily scan found; else null.
     package: z.string().max(200).nullable(),
     ecosystem: z.string().max(50).nullable(),
     manifestPath: z.string().max(300).nullable(),
@@ -584,7 +587,7 @@ export const VulnTriageContext = z.object({
     patchedVersion: z.string().max(100).nullable(),
     ghsa: z.string().max(50).nullable(),
     cve: z.string().max(50).nullable(),
-    // Code scanning's fields; null on a Dependabot alert.
+    // Code scanning's fields, and the daily scan's; null on a Dependabot alert.
     rule: z.string().max(200).nullable(),
     tool: z.string().max(100).nullable(),
     path: z.string().max(300).nullable(),

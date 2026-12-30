@@ -4129,6 +4129,52 @@
                     "kind": {
                       "type": "string",
                       "enum": [
+                        "security_scan"
+                      ]
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "enum": [
+                        "gitleaks",
+                        "osv",
+                        "trivy",
+                        "semgrep"
+                      ]
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "repo",
+                    "tool",
+                    "rule",
+                    "path",
+                    "url"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
                         "incident"
                       ]
                     },
@@ -4537,6 +4583,52 @@
                           "kind": {
                             "type": "string",
                             "enum": [
+                              "security_scan"
+                            ]
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "tool": {
+                            "type": "string",
+                            "enum": [
+                              "gitleaks",
+                              "osv",
+                              "trivy",
+                              "semgrep"
+                            ]
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "repo",
+                          "tool",
+                          "rule",
+                          "path",
+                          "url"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
                               "incident"
                             ]
                           },
@@ -4885,6 +4977,52 @@
                     "repo",
                     "alert",
                     "tool",
+                    "url"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "security_scan"
+                      ]
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "enum": [
+                        "gitleaks",
+                        "osv",
+                        "trivy",
+                        "semgrep"
+                      ]
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "repo",
+                    "tool",
+                    "rule",
+                    "path",
                     "url"
                   ]
                 },
@@ -5515,6 +5653,52 @@
                   "repo",
                   "alert",
                   "tool",
+                  "url"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "security_scan"
+                    ]
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string",
+                    "enum": [
+                      "gitleaks",
+                      "osv",
+                      "trivy",
+                      "semgrep"
+                    ]
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repo",
+                  "tool",
+                  "rule",
+                  "path",
                   "url"
                 ]
               },
@@ -15035,6 +15219,52 @@
                     "repo",
                     "alert",
                     "tool",
+                    "url"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "security_scan"
+                      ]
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string",
+                      "enum": [
+                        "gitleaks",
+                        "osv",
+                        "trivy",
+                        "semgrep"
+                      ]
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "repo",
+                    "tool",
+                    "rule",
+                    "path",
                     "url"
                   ]
                 },
@@ -34527,6 +34757,52 @@
                           "kind": {
                             "type": "string",
                             "enum": [
+                              "security_scan"
+                            ]
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "tool": {
+                            "type": "string",
+                            "enum": [
+                              "gitleaks",
+                              "osv",
+                              "trivy",
+                              "semgrep"
+                            ]
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "repo",
+                          "tool",
+                          "rule",
+                          "path",
+                          "url"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
                               "incident"
                             ]
                           },
@@ -36041,6 +36317,52 @@
                             "kind": {
                               "type": "string",
                               "enum": [
+                                "security_scan"
+                              ]
+                            },
+                            "repo": {
+                              "type": "string"
+                            },
+                            "tool": {
+                              "type": "string",
+                              "enum": [
+                                "gitleaks",
+                                "osv",
+                                "trivy",
+                                "semgrep"
+                              ]
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "labels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "repo",
+                            "tool",
+                            "rule",
+                            "path",
+                            "url"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
                                 "incident"
                               ]
                             },
@@ -36636,6 +36958,52 @@
                           "repo",
                           "alert",
                           "tool",
+                          "url"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "security_scan"
+                            ]
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "tool": {
+                            "type": "string",
+                            "enum": [
+                              "gitleaks",
+                              "osv",
+                              "trivy",
+                              "semgrep"
+                            ]
+                          },
+                          "rule": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "repo",
+                          "tool",
+                          "rule",
+                          "path",
                           "url"
                         ]
                       },
@@ -42638,6 +43006,52 @@
                             "repo",
                             "alert",
                             "tool",
+                            "url"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "security_scan"
+                              ]
+                            },
+                            "repo": {
+                              "type": "string"
+                            },
+                            "tool": {
+                              "type": "string",
+                              "enum": [
+                                "gitleaks",
+                                "osv",
+                                "trivy",
+                                "semgrep"
+                              ]
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "labels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "repo",
+                            "tool",
+                            "rule",
+                            "path",
                             "url"
                           ]
                         },
@@ -61728,6 +62142,52 @@
                                 "kind": {
                                   "type": "string",
                                   "enum": [
+                                    "security_scan"
+                                  ]
+                                },
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "tool": {
+                                  "type": "string",
+                                  "enum": [
+                                    "gitleaks",
+                                    "osv",
+                                    "trivy",
+                                    "semgrep"
+                                  ]
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "labels": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "repo",
+                                "tool",
+                                "rule",
+                                "path",
+                                "url"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
                                     "incident"
                                   ]
                                 },
@@ -63233,6 +63693,52 @@
                                   "repo",
                                   "alert",
                                   "tool",
+                                  "url"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "security_scan"
+                                    ]
+                                  },
+                                  "repo": {
+                                    "type": "string"
+                                  },
+                                  "tool": {
+                                    "type": "string",
+                                    "enum": [
+                                      "gitleaks",
+                                      "osv",
+                                      "trivy",
+                                      "semgrep"
+                                    ]
+                                  },
+                                  "rule": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  },
+                                  "labels": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "repo",
+                                  "tool",
+                                  "rule",
+                                  "path",
                                   "url"
                                 ]
                               },

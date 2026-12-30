@@ -325,7 +325,7 @@ function createdBy(source: TimelineInput["task"]["source"]): TimelineActor {
 }
 
 /** Where the card came from, as the page says it. */
-const capturedFrom = (source: TimelineInput["task"]["source"]): string => ({ luna: "Luna", github: "a GitHub issue", github_pr: "a GitHub pull request", github_alert: "a GitHub alert", jira: "Jira", incident: "an incident" }[source?.kind ?? "luna"] ?? "the API");
+const capturedFrom = (source: TimelineInput["task"]["source"]): string => ({ luna: "Luna", github: "a GitHub issue", github_pr: "a GitHub pull request", github_alert: "a GitHub alert", security_scan: "the daily security scan", jira: "Jira", incident: "an incident" }[source?.kind ?? "luna"] ?? "the API");
 
 const lastRunBefore = (runs: readonly StageRunRow[], stage: TaskState, at: Date): StageRunRow | undefined =>
   runs.filter((r) => r.stage === stage && r.startedAt.getTime() <= at.getTime()).sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime()).at(-1);

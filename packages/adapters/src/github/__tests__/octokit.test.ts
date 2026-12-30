@@ -1104,10 +1104,10 @@ describe("security alerts", () => {
   });
 
   it("lists the open code-scanning alerts", async () => {
-    const { github, calls } = stub({ [SCANNING]: [{ number: 3, rule: { id: "js/sql-injection", security_severity_level: "critical", severity: "error" }, tool: { name: "CodeQL" }, most_recent_instance: { location: { path: "src/db.ts" } }, html_url: "https://x/security/code-scanning/3", created_at: "2026-11-02T00:00:00Z" }, { number: 4, rule: { id: "js/unused", severity: "note" }, tool: { name: "CodeQL" }, most_recent_instance: {}, html_url: "https://x/4", created_at: "2026-11-03T00:00:00Z" }] });
+    const { github, calls } = stub({ [SCANNING]: [{ number: 3, rule: { id: "js/sql-injection", security_severity_level: "critical", severity: "error", tags: ["security", "external/cwe/cwe-089"] }, tool: { name: "CodeQL" }, most_recent_instance: { location: { path: "src/db.ts" } }, html_url: "https://x/security/code-scanning/3", created_at: "2026-11-02T00:00:00Z" }, { number: 4, rule: { id: "js/unused", severity: "note" }, tool: { name: "CodeQL" }, most_recent_instance: {}, html_url: "https://x/4", created_at: "2026-11-03T00:00:00Z" }] });
     expect(await github.codeScanningAlerts("o/a")).toEqual([
-      { number: 3, rule: "js/sql-injection", severity: "critical", tool: "CodeQL", path: "src/db.ts", url: "https://x/security/code-scanning/3", createdAt: "2026-11-02T00:00:00Z" },
-      { number: 4, rule: "js/unused", severity: "low", tool: "CodeQL", path: "", url: "https://x/4", createdAt: "2026-11-03T00:00:00Z" },
+      { number: 3, rule: "js/sql-injection", severity: "critical", tool: "CodeQL", path: "src/db.ts", cwe: ["external/cwe/cwe-089"], url: "https://x/security/code-scanning/3", createdAt: "2026-11-02T00:00:00Z" },
+      { number: 4, rule: "js/unused", severity: "low", tool: "CodeQL", path: "", cwe: [], url: "https://x/4", createdAt: "2026-11-03T00:00:00Z" },
     ]);
     expect(calls[0]).toEqual([`paginate ${SCANNING}`, { owner: "o", repo: "a", state: "open", per_page: 100 }]);
   });

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "equals",
+      "path": "deadline",
+      "value": "2027-01-16"
+    },
+    {
+      "kind": "equals",
+      "path": "needs_decision",
+      "value": false
+    },
+    {
+      "kind": "mentions",
+      "path": "title",
+      "words": [
+        "fastxml"
+      ]
+    }
+  ],
+  "rubric": "The daily scan found three vulnerabilities of fastxml 2.1.0 in pnpm-lock.yaml, and 2.3.4 repairs all of them in the same major version. The policy gives 30 days from creation. The alert has no creation date, so the days count from today, 2026-12-17: 2027-01-16. The fix is a plain bump, so no decision is needed. The title names the package and the bump. The answer invents no number of an alert, no CVE and no version."
+}

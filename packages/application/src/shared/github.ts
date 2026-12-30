@@ -178,6 +178,8 @@ export interface CodeScanningAlert {
   severity: AlertSeverity;
   tool: string;
   path: string;
+  /** The rule's CWE tags, such as `external/cwe/cwe-089`. */
+  cwe: string[];
   url: string;
   createdAt: string;
 }

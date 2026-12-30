@@ -64,7 +64,7 @@ export function startLoops(m: Machine): { stop: () => void } {
   const vulnsFirst = vulnsTicker ? setTimeout(() => void vulns.tick().catch((error: unknown) => console.warn("compliance vulns failed", error)), 3 * MINUTE_MS) : null;
   vulnsFirst?.unref();
   vulnsTicker?.start();
-  console.log(vulnsTicker ? "compliance: Dependabot and code-scanning alerts become cards with deadlines, checked every 6 hours" : "compliance: alert triage off (MACHINE_VULN_TRIAGE=off)");
+  console.log(vulnsTicker ? "compliance: Dependabot and code-scanning alerts, and the findings of the daily security scan, become cards with deadlines, checked every 6 hours" : "compliance: alert triage off (MACHINE_VULN_TRIAGE=off)");
   const slaTicker = startSlaTick(m);
   return {
     stop: () => {
