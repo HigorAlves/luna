@@ -13,6 +13,7 @@ extension MachineClient {
         public static func importFile(_ id: String) -> MachinePath { settings(id).appending("import") }
         public static func reset(_ id: String) -> MachinePath { settings(id).appending("reset") }
         public static func secret(_ id: String, _ name: String) -> MachinePath { project(id).appending("secrets", name) }
+        public static func scanExceptions(_ id: String) -> MachinePath { project(id).appending("scan", "exceptions") }
     }
 
     public func projects() async throws -> [MachineProject] {
@@ -61,6 +62,23 @@ extension MachineClient {
 
     public func removeProjectSecret(_ id: String, name: String) async throws {
         try await perform("DELETE", ProjectPaths.secret(id, name), wait: Self.writeTimeout)
+    }
+
+    /// What a person accepted of the security scan in the project, newest first.
+    public func scanExceptions(project id: String) async throws -> [ProjectScanException] {
+        let answer: ScanExceptionList = try await send("GET", ProjectPaths.scanExceptions(id))
+        return answer.exceptions
+    }
+
+    /// Takes one away: the next scan reports the finding again.
+    public func removeScanException(project id: String, _ exception: String) async throws {
+        try await perform("DELETE", ProjectPaths.scanExceptions(id).appending(exception), wait: Self.writeTimeout)
+    }
+
+    private struct ScanExceptionList: Decodable {
+        let exceptions: [ProjectScanException]
+        enum CodingKeys: String, CodingKey { case exceptions }
+        init(from decoder: Decoder) throws { exceptions = try decoder.container(keyedBy: CodingKeys.self).list(.exceptions) }
     }
 
     private struct ProjectList: Decodable {
@@ -206,6 +224,20 @@ public struct ProjectSettingsRead: Decodable, Equatable, Sendable {
         effective = ProjectSettings(values: c.lenient([String: WireValue].self, .effective) ?? [:])
         secrets = c.list(.secrets)
     }
+}
+
+/// A finding of the security scan that a person accepted in a project, with the reason.
+public struct ProjectScanException: Decodable, Equatable, Sendable, Identifiable {
+    public let id: String
+    /// `false_alarm` or `accepted`, as the machine says it.
+    public let kind: String
+    public let reason: String
+    public let tool: String
+    public let rule: String
+    public let path: String
+    public let title: String
+    public let at: String
+    public var isFalseAlarm: Bool { kind == "false_alarm" }
 }
 
 /// What the machine said of settings it was given: by path ("checks", "0", "run").

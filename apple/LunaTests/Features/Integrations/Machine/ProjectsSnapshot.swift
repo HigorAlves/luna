@@ -25,7 +25,8 @@ struct ProjectsWordsTests {
         #expect(ProjectTab.owning(path: ["verify", "e2e", "api", "docs"]) == .qa && ProjectTab.owning(path: ["verify", "e2e", "heal_rounds"]) == .qa)
         #expect(ProjectTab.owning(path: ["verify", "e2e", "api"]) == .qa && ProjectTab.owning(path: ["verify", "e2e", "api", "other"]) == .advanced && ProjectTab.owning(path: ["verify", "e2e"]) == .advanced)
         #expect(ProjectTab.owning(path: ["verify", "e2e", "start", "command"]) == .advanced && ProjectTab.owning(path: ["verify"]) == .advanced && ProjectTab.owning(path: ["checks", "0", "run"]) == .checks && ProjectTab.owning(path: []) == nil)
-        #expect(ProjectTab.allCases.count == 9, "1–9 pick them")
+        #expect(ProjectTab.owning(path: ["security", "tools", "0"]) == .security)
+        #expect(ProjectTab.allCases.count == 10 && ProjectTab.at(digit: 1) == .general && ProjectTab.at(digit: 9) == .security && ProjectTab.at(digit: 0) == .advanced, "1–9 pick them, 0 the tenth")
         #expect(Set(ProjectTab.allCases.flatMap { t in ProjectSettings.tabKeys.filter { ProjectTab.owning($0) == t } }) == ProjectSettings.tabKeys)
         #expect(ProjectComplianceTab.title("us_privacy") == "US privacy")
     }
@@ -56,9 +57,10 @@ struct ProjectsSnapshot {
       "qa_targets":[{"name":"staging","url":"https://staging.acme.dev","credential":"env:QA_PASSWORD"}],
       "evidence":{"retention_days":30,"video_budget_s":90},
       "compliance":["soc2","gdpr"],
+      "security":{"block_severity":"critical","tools":["gitleaks","osv","trivy"]},
       "triage":{"max_questions":3},"verify":{"ci_rounds":2},"sandbox":{"egress":{"allow":["registry.npmjs.org"]}}
      },
-     "effective":{"policy":{"qa":"web","monthly_budget_usd":40,"max_concurrent":2,"auto_approve_plan_minutes":30,"graph":"on","holdout_cases":true},"sla":{"gate":"4h","cycle":"3d","archive":"14d"},"review":{"max_shards":12}},
+     "effective":{"policy":{"qa":"web","monthly_budget_usd":40,"max_concurrent":2,"auto_approve_plan_minutes":30,"graph":"on","holdout_cases":true},"sla":{"gate":"4h","cycle":"3d","archive":"14d"},"review":{"max_shards":12},"security":{"scan":"block","block_severity":"critical","tools":["gitleaks","osv","trivy"],"daily_scan":"on"}},
      "secrets":[{"name":"NPM_TOKEN","set":true},{"name":"E2E_PASSWORD","set":false}]}
     """#
 
@@ -81,10 +83,12 @@ struct ProjectsSnapshot {
         machine.answer("GET /planner/project", 200, #"{"items":[{"id":"p1","seq":12,"name":"app","prefix":"APP","hue":4,"client":{"engine":"codex","mode":"acceptEdits","maxRuns":3}}],"seq":50}"#)
         machine.answer("GET /planner/recipe", 200, #"{"items":[{"id":"r1","seq":2,"name":"Bugfix"}],"seq":50}"#)
         machine.answer("GET /budgets", 200, #"{"budgets":[{"scope":"project","id":"p1","limitUsd":40,"spentUsd":12.4,"window":"month","rev":6}]}"#)
+        machine.answer("GET /projects/p1/scan/exceptions", 200, #"{"exceptions":[{"id":"e1","kind":"false_alarm","reason":"A key made for the test. It opens nothing.","tool":"gitleaks","rule":"generic-api-key","path":"src/billing/__tests__/webhook.test.ts","title":"A secret: generic-api-key","taskId":"t1","at":"2026-12-29T10:00:00Z"},{"id":"e2","kind":"accepted","reason":"Only the build uses it, until the upgrade in January.","tool":"osv","rule":"GHSA-35jh","path":"pnpm-lock.yaml","title":"lodash 4.17.15 has 7 known vulnerabilities","taskId":null,"at":"2026-12-20T10:00:00Z"}]}"#)
         let list = ProjectDesk { [client] in client }
         await list.load()
         let one = list.opening(try #require(list.projects?.first { $0.id == "p1" }))
         await one.load()
+        await one.loadExceptions()
         return (list, one)
     }
 
@@ -104,6 +108,8 @@ struct ProjectsSnapshot {
         for tab in ProjectTab.allCases {
             try draw(ScrollView { ProjectSettingsSheet(desk: desk, close: {}, tab: tab) }.frame(width: 760, height: 680), "machine-project-\(tab.rawValue)")
         }
+        // Its list of accepted findings is under the fold of the modal.
+        try draw(ProjectSecurityTab(desk: desk, keys: KeyDesk()).padding(22), "machine-project-security-whole", width: 760)
     }
 
     @Test func aRefusalAndAnEditWaiting() async throws {

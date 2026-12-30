@@ -232,6 +232,22 @@ private func apply(_ patch: [String: WireValue], to target: [String: WireValue])
         if case .success = ProjectSettings.sections("{\"verify\":{\"e2e\":{\"start\":{\"port\":1}}}}") {} else { Issue.record("the rest of verify is Advanced's") }
     }
 
+    @Test func theSecurityToolsAreAListThatIsNeverEmptyAndGoesWhenAllAreOn() {
+        var s = ProjectSettings()
+        #expect(s.scanTools == ProjectChoices.scanTools, "nothing set is all four")
+        s.setScanTool("semgrep", false)
+        #expect(s.values == ["security": ["tools": ["gitleaks", "osv", "trivy"]]])
+        s.setScanTool("semgrep", true)
+        #expect(s.values.isEmpty)
+        for tool in ProjectChoices.scanTools { s.setScanTool(tool, false) }
+        #expect(s.scanTools == ["semgrep"], "the last one stays: security.scan is what turns the scan off")
+        // A tool this build doesn't know is kept.
+        var newer = ProjectSettings(values: ["security": ["tools": ["osv", "x_newer"]]])
+        newer.setScanTool("trivy", true)
+        #expect(newer.values == ["security": ["tools": ["osv", "trivy", "x_newer"]]])
+        #expect(ProjectSettings(values: ["security": ["scan": "notes"]]).advanced.isEmpty, "the Security tab's, not Advanced's")
+    }
+
     @Test func aNumberOfATabIsKeptInsideItsRange() {
         #expect(ProjectSettings.whole(3, in: 0...5) == 3 && ProjectSettings.whole(9, in: 0...5) == 5 && ProjectSettings.whole(2.7, in: 0...5) == 2 && ProjectSettings.whole(nil, in: 0...5) == nil)
         // A number too large for an Int, as a person can type it (1e30), must not stop the app.
@@ -545,6 +561,23 @@ private func apply(_ patch: [String: WireValue], to target: [String: WireValue])
         desk.edit { $0.setInt(4, "policy", "max_concurrent") }
         #expect(await desk.saveAdvanced(#"{"triage":{"max_questions":4}}"#) == false, "the other tabs' edit is not saved invisibly with it")
         #expect(m.requests("PATCH /projects/\(appID)/settings").isEmpty)
+    }
+
+    @Test func whatWasAcceptedOfTheScanIsListedAndTakenAway() async throws {
+        let m = Projects()
+        let desk = try await opened(m)
+        #expect(desk.exceptions == nil)
+        let one = #"{"id":"e1","kind":"false_alarm","reason":"A test key.","tool":"gitleaks","rule":"generic-api-key","path":"src/key.test.ts","title":"A secret: generic-api-key","taskId":"t1","at":"2026-12-29T10:00:00Z"}"#
+        m.on("GET /projects/\(appID)/scan/exceptions", 200, #"{"exceptions":[\#(one),{"id":"e2","kind":"x_newer","reason":"r","tool":"osv","rule":"GHSA-1","path":"pnpm-lock.yaml","title":"t","taskId":null,"at":"2026-12-28T10:00:00Z"}]}"#)
+        await desk.loadExceptions()
+        #expect(desk.exceptions?.map(\.id) == ["e1", "e2"] && desk.exceptions?.first?.isFalseAlarm == true && desk.exceptions?.last?.isFalseAlarm == false)
+        m.on("DELETE /projects/\(appID)/scan/exceptions/e1", 204, "")
+        m.now("GET /projects/\(appID)/scan/exceptions", 200, #"{"exceptions":[]}"#)
+        #expect(await desk.removeException("e1") == nil)
+        #expect(m.requests("DELETE /projects/\(appID)/scan/exceptions/e1").count == 1 && desk.exceptions?.isEmpty == true)
+        m.now("GET /projects/\(appID)/scan/exceptions", 404, #"{"error":"not_found","message":"no such project"}"#)
+        await desk.loadExceptions()
+        #expect(desk.exceptionsProblem != nil && desk.exceptions?.isEmpty == true, "what was read stays")
     }
 
     @Test func secretsAreWrittenNeverReadAndImportSaysWhenThereIsNoFile() async throws {

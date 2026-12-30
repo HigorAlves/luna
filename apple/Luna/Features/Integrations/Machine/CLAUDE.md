@@ -118,5 +118,5 @@ Each block is the old Map entry that described this area; a name in it may now s
 - `BudgetsPane` — Machine → Budgets: today's limit and each project's month
 - `MachineTicketsPane` — Machine → Tickets & Planner: the board settings screen over the machine's board (time zone, clocks, budgets)
 - `ProjectsPane` — Machine → Projects: the list, each project's switch (`active` on the Harness, `PATCH /projects/{id}` on its rev, only from its click; off, the Harness starts no new work there), Add (`ProjectAddSheet`: the repositories on this Mac as Sessions' Open project lists them, each by its GitHub remote, the projects marked, or one typed by its link; linked or cloned on the Harness)
-- `ProjectSettingsSheet` — a project's modal: nine tabs, Save as a merge patch, Import and Reset on y
+- `ProjectSettingsSheet` — a project's modal: ten tabs, Save as a merge patch, Import and Reset on y
 - `ProjectTabs` — each tab over luna.yaml's keys, with the machine's defaults; secrets write-only; Prove checks; session choices

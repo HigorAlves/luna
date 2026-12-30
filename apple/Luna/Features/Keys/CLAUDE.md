@@ -73,4 +73,4 @@ Each block is the old Map entry that described this area; a name in it may now s
 
 ## More from the old map
 
-- `ProjectKeys` — Machine → Projects' keys and a project modal's (1–9 tabs; Import and Reset ask, y alone)
+- `ProjectKeys` — Machine → Projects' keys and a project modal's (1–9 and 0 tabs; Import and Reset ask, y alone)
