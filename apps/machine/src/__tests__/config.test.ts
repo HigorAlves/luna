@@ -32,6 +32,8 @@ describe("loadConfig", () => {
       runnerQaImage: "hardness-runner-qa:dev",
       runnerVideoImage: "hardness-runner-video:dev",
       runnerGuardImage: "hardness-runner-guard:dev",
+      runnerScanImage: "hardness-runner-scan:dev",
+      securityScan: true,
       guardJudgePort: DEFAULT_GUARD_JUDGE_PORT,
       worktreesDir: "/home/me/Developer/worktrees",
       stateDir: "/home/me/.local/state/hardness",
@@ -97,6 +99,11 @@ describe("loadConfig", () => {
     expect(loadConfig({ HOME: "/h", MACHINE_GUARD_JUDGE_PORT: "4400" }).guardJudgePort).toBe(4400);
     expect(() => loadConfig({ HOME: "/h", MACHINE_GUARD_JUDGE_PORT: "abc" })).toThrow(/MACHINE_GUARD_JUDGE_PORT/);
     expect(() => loadConfig({ HOME: "/h", MACHINE_GUARD_JUDGE_PORT: "70000" })).toThrow(/MACHINE_GUARD_JUDGE_PORT/);
+  });
+
+  it("reads the scan image from RUNNER_SCAN_IMAGE, and stops the scan with MACHINE_SECURITY_SCAN", () => {
+    expect(loadConfig({ HOME: "/h", RUNNER_SCAN_IMAGE: "s:1" }).runnerScanImage).toBe("s:1");
+    expect(loadConfig({ HOME: "/h", MACHINE_SECURITY_SCAN: "off" }).securityScan).toBe(false);
   });
 
   it("reads the guard image from RUNNER_GUARD_IMAGE", () => {
