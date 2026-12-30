@@ -260,6 +260,40 @@ struct TicketStoppedView: View {
     }
 }
 
+/// What the security scan found, each with its way through: the project accepts it, with a reason.
+struct TicketScanView: View {
+    let page: ScanPage
+    let canAccept: Bool
+    let onAccept: (ScanPage.Finding, TicketScanAcceptance.Kind) -> Void
+
+    static let info = "Security problems that this change adds. A secret, or a problem as grave as the project's limit, stops the ticket. The rest are notes. When you accept one, no later scan of the project reports it. Then answer the ticket: Verify scans again."
+
+    var body: some View {
+        TicketBlock(title: "Security scan", count: "\(page.open.count) open", info: Self.info) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(page.open) { row($0) }
+                ForEach(page.accepted) { f in TicketRow(title: f.title, end: "accepted") { TicketMark(ok: true) } }
+            }
+        }
+    }
+
+    private func row(_ f: ScanPage.Finding) -> some View {
+        let grave = f.level == "critical" || f.level == "high"
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                InspectorPill(text: f.level.uppercased(), fill: (grave ? InspectorInk.removed : Color.secondary).opacity(0.14), ink: grave ? InspectorInk.removed : .secondary)
+                TicketInline(f.title, weight: .medium)
+                Spacer(minLength: 8)
+                Button("False alarm…") { onAccept(f, .falseAlarm) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11)).disabled(!canAccept)
+                Button("Accept…") { onAccept(f, .accepted) }.buttonStyle(InspectorButtonStyle(tone: .grey, height: 22, size: 11)).disabled(!canAccept)
+            }
+            if let body = f.body { TicketInline(body, size: 12).foregroundStyle(.secondary) }
+            Text([f.place, f.tool].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        .inspectorCard()
+    }
+}
+
 struct TicketResultView: View {
     let page: ResultPage
     let workspace: TicketWorkspace

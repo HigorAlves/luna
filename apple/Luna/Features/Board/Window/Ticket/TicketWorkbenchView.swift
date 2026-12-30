@@ -158,12 +158,19 @@ struct TicketWorkbenchView: View {
             TicketEvidenceTab(workspace: workspace, evidence: ticket.card.evidence, artifacts: workspace.detail?.artifacts ?? [], width: contentWidth, canRate: canAct && ticket.card.evidence != nil,
                               onRate: { $0 ? workspace.verbs.rate(ticket, useful: true) : onAsk(workspace.verbs.notUseful(ticket)) }, onOpen: onOpenArtifact)
         case .pr:
+            if bench.special == .result { scan }
             TicketPullRequestTab(workspace: workspace, ticket: ticket, special: bench.special == .result, canAct: canAct, width: contentWidth, onAsk: onAsk,
                                  onEvidence: { onPick(.evidence) }, onThumb: onOpenArtifact) { openURL($0) }
         case .runs:
-            if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail), card: false).padding(.bottom, 22) }
+            if bench.special == .stopped { TicketStoppedView(page: StoppedPage(ticket, workspace.detail), card: false).padding(.bottom, 22); scan }
             TicketRunsTab(runs: workspace.detail?.runs ?? [], ceiling: ticket.ceilingUsd, row: workspace.row, width: contentWidth) { workspace.row = $0 }
             enginesSection
+        }
+    }
+
+    @ViewBuilder private var scan: some View {
+        if let page = ScanPage(ticket, workspace.detail) {
+            TicketScanView(page: page, canAccept: canAct) { f, kind in onAsk(workspace.verbs.acceptScan(ticket, f, kind)) }.padding(.bottom, 22)
         }
     }
 

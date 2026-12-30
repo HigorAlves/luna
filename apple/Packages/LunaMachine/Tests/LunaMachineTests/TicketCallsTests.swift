@@ -89,6 +89,7 @@ struct TicketCallsTests {
         try await went("POST /tasks/\(id)/merge", ["into": "x"]) { try await c.merge(ticket: id, into: "x") }
         try await went("POST /tasks/\(id)/findings/f1/dismiss", ["reason": "no"]) { try await c.dismissFinding(ticket: id, "f1", reason: "no") }
         try await went("POST /tasks/\(id)/design/findings/f1/waive", ["kind": "accepted", "reason": "brand"]) { try await c.waiveDesignFinding(ticket: id, "f1", TicketWaiver(.accepted, reason: "brand")) }
+        try await went("POST /tasks/\(id)/scan/findings/f1/accept", ["kind": "false_alarm", "reason": "a test key"]) { try await c.acceptScanFinding(ticket: id, "f1", TicketScanAcceptance(.falseAlarm, reason: "a test key")) }
         try await went("POST /tasks/\(id)/findings", ["title": "t", "severity": "should_fix"]) { try await c.addFinding(ticket: id, TicketNewFinding(title: "t", severity: .shouldFix), key: "k") }
         try await went("POST /tasks/\(id)/evidence/feedback", ["useful": true]) { try await c.rateEvidence(ticket: id, useful: true) }
         try await went("POST /tasks/\(id)/session") { try await c.take(ticket: id, TicketTake(sessionId: "s", agent: .codex)) }

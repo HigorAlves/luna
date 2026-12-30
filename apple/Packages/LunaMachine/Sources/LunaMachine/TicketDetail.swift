@@ -182,6 +182,8 @@ public struct TicketProgress: Decodable, Equatable, Sendable {
 public struct TicketReports: Decodable, Equatable, Sendable {
     public struct Finding: Decodable, Equatable, Sendable, Identifiable {
         public struct Resolution: Decodable, Equatable, Sendable { public let status: String; public let by: String? }
+        /// The security scan's mark: which scanner found it, and how grave it says it is.
+        public struct Scan: Decodable, Equatable, Sendable { public let tool: String; public let severity: String }
         public let id: String
         public let path: String
         public let line: Int
@@ -191,8 +193,9 @@ public struct TicketReports: Decodable, Equatable, Sendable {
         public let criterion: String?
         public let unsure: Bool
         public let resolution: Resolution?
+        public let scan: Scan?
 
-        enum CodingKeys: String, CodingKey { case id, path, line, severity, title, body, criterion_ref, unsure, resolution }
+        enum CodingKeys: String, CodingKey { case id, path, line, severity, title, body, criterion_ref, unsure, resolution, scan }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             title = try c.decode(String.self, forKey: .title)
@@ -205,6 +208,7 @@ public struct TicketReports: Decodable, Equatable, Sendable {
             criterion = c.lenient(.criterion_ref)
             unsure = c.lenient(.unsure) ?? false
             resolution = c.lenient(.resolution)
+            scan = c.lenient(.scan)
         }
     }
     public struct Build: Decodable, Equatable, Sendable {
