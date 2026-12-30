@@ -254,6 +254,10 @@ describe("whether and when the machine answers", () => {
     expect(plan({ facts: facts({ escalation: "env_broken", requested: { step: "install", reason: "install failed", logTail: "YN0028 lockfile would have been modified" } }) })).toHaveProperty("autoOff");
   });
 
+  it("never answers a stop of the security scan: only a person accepts a finding", () => {
+    for (const escalation of ["other", undefined]) expect(plan({ facts: facts({ escalation, resumeTo: "verifying", reason: "the security scan found what Build cannot repair: a secret", requested: { step: "security", options: ["repair it by hand"] } }) })).toHaveProperty("autoOff");
+  });
+
   it("never answers a scope stop that says a check was switched off: that is a person's", () => {
     expect(plan({ facts: facts({ escalation: "undeclared_scope", reason: "test or check switched off in place (lint config)" }) })).toHaveProperty("autoOff");
     expect(plan({ facts: facts({ escalation: "undeclared_scope", reason: "files outside the plan: a.ts, b.ts" }) })).toHaveProperty("auto");

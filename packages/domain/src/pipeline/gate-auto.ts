@@ -129,6 +129,8 @@ const ENV_PERSON_STEPS: ReadonlySet<string> = new Set(["secrets", "seccomp", "ru
 /** Why a stop of an answerable kind is still a person's, or null when the machine may answer it. */
 function personReason(facts: StopFacts, kind: StopKind): string | null {
   const stop = STOPS[kind];
+  // The scan says the same thing on the same commit, and what lets it through is a person's word (RFC 0021).
+  if (facts.requested.step === "security") return "a security problem that Build cannot repair: a person repairs it or accepts it";
   if (stop.auto === null) return stop.person ?? "only a person answers this";
   // A stop the machine itself caused (its own wait that ran out, a revert it could not make) is retried once whatever step it names: no person's change helps it.
   if (kind === "env_broken" && facts.requested.fault !== "harness") {
