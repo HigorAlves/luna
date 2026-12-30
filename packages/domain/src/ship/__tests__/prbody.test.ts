@@ -88,6 +88,11 @@ describe("the machine's section of the body", () => {
     head: "b".repeat(40),
   } as PrExtra;
 
+  it("says in one line what each tool of the security scan said", () => {
+    const { body } = buildPr({ task: task(), plan, repoSlug: null, extra: { ...extra, security: ["gitleaks (secrets): passed", "semgrep (code): not scanned: <b>"] } });
+    expect(body).toContain("- Security scan: gitleaks (secrets): passed; semgrep (code): not scanned: &lt;b&gt;");
+  });
+
   it("leaves a review note out of the open findings: it says nothing about the code", () => {
     const withNote = { ...extra, findings: [...(extra.findings ?? []), { path: "", line: 0, severity: "nit", title: "an unsure remark", body: "b", confidence: 0.4, review_note: true }] } as PrExtra;
     const { body } = buildPr({ task: task(), plan, repoSlug: null, extra: withNote });

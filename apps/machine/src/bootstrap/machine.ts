@@ -24,7 +24,7 @@ import type { GitCredentials } from "@hardness/adapters/git";
 import type { Fence } from "@hardness/application/ops";
 import type { GitHub } from "@hardness/application/shared";
 import type { GraphWatch } from "@hardness/application/graph";
-import type { SecurityScan } from "@hardness/application/scan";
+import type { ChangeScanDeps, SecurityScan } from "@hardness/application/scan";
 import type { IdempotencyStore } from "@hardness/application/ops";
 import type { IncidentJob, IncidentJobDeps } from "@hardness/application/compliance";
 import type { JiraTasks } from "@hardness/application/jira";
@@ -117,6 +117,7 @@ export interface Machine {
   /** The image a repository's graph is built in; the runner's own until the stages exist. */
   graphImage: (repoPath: string, signal?: AbortSignal) => Promise<string>;
   securityScan: SecurityScan;
+  changeScan: ChangeScanDeps;
   engineSpend: PgTaskStore;
   raiseAlert: (alert: BudgetAlert) => void;
   engineBudgets: EngineBudgetWatch;

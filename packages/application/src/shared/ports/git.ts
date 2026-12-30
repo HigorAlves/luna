@@ -33,7 +33,8 @@ export type TakeResult =
   | { ok: true; tip: string; commits: string[] }
   | { ok: false; reason: "no_branch" | "fetch_failed" | "not_descendant" | "merge_commit" | "gitlink" | "too_many" | "locked_file" | "out_of_slice"; detail: string; files?: string[] };
 
-export type PushRemote = { args: string[]; slug: string | null } | { refused: string };
+/** `secret`: the change holds one (`scan/push-gate.ts`), and `refused` says where. */
+export type PushRemote = { args: string[]; slug: string | null } | { refused: string; secret?: true };
 
 /** A command runner that gets no options: what `pushRemote` takes to read the repository's remote. */
 export type GitRun = (command: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;

@@ -5126,6 +5126,7 @@ export class Pipeline {
       // Verify and the browser stage need it too: they measure the card's change from its own start, never from the fork point of the user's
       // checkout, where the default branch's own commits read as the card's (DISCOVER-301).
       const firstInputCommit = (stage === "implementing" || stage === "verifying" || stage === "e2e") && task.route === "feature" ? (anchor?.start ?? (await this.firstInputCommitOf(id, task))) : undefined;
+      const changeStart = (stage === "implementing" || stage === "verifying") && task.route !== "feature" ? await this.firstInputCommitOf(id, task) : undefined;
       // The entry contract of Build: the feature route builds only from what Plan hands over; what is missing goes back to the planner (once per card), then to a person.
       const entry = stage === "implementing" && task.route === "feature" && !resume ? buildEntryOf(approvals, task.record) : null;
       if (entry && !entry.ok) {
@@ -5152,6 +5153,7 @@ export class Pipeline {
         ...(acceptedOutOfMap.length ? { acceptedOutOfMap } : {}),
         ...(passedBuildCommit ? { passedBuildCommit } : {}),
         ...(firstInputCommit ? { firstInputCommit } : {}),
+        ...(changeStart ? { changeStart } : {}),
         signal,
         ...(resume ? { resume: { container: resume.container, inputCommit: resume.inputCommit, engine: resume.engine } } : {}),
         ...(fallback ? { engine: fallback.engine } : {}),

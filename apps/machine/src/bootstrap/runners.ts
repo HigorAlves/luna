@@ -17,7 +17,7 @@ import { realDeliverRunner } from "@hardness/application/ship";
 import { retroFactsOf } from "@hardness/application/pipeline";
 import { postVerdictRunner } from "@hardness/application/review";
 import { shipRunner } from "@hardness/application/ship";
-import { verifyRunner } from "@hardness/application/verify";
+import { verifyRunner, withScanJoin } from "@hardness/application/verify";
 import { searchCards } from "@hardness/domain/tasks";
 import { LOCKFILES, type EnvRecord, envOf } from "@hardness/domain/shared";
 import { trustedBotsOf } from "@hardness/application/github";
@@ -93,6 +93,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     retroGroundFor,
     // The toolchain stop names the repository's open setup pull request (RFC 0019): read from the pipeline's rows when a stage stops.
     (repoPath) => m.pipeline.setupPrOf(repoPath),
+    m.changeScan,
   );
   /** The retro's facts for a task, from the machine's own records. */
   async function retroFactsFor(taskId: string) {
@@ -168,7 +169,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
       return { checks: withReproduce(checks, reproduced), services, decisions, verify: factory.verify, size: factory.size };
     },
   });
-  const realVerifyRunner: StageRunner = async (context) => verifyWith(await reproduceChecks(context))(context);
+  const realVerifyRunner: StageRunner = withScanJoin(async (context) => verifyWith(await reproduceChecks(context))(context), m.changeScan);
   /** Delivering and shipping need only git and gh, not a Claude credential, so they always run for real. */
   const runnerFor = buildRunnerFor({
     real,
@@ -178,7 +179,7 @@ export async function buildRunners(m: Machine): Promise<Pick<Machine, "stubReaso
     stubRunnerFor: (stage) => stubs.runnerFor(stage),
     pr: {
       // A PR task runs the project's checks before pushing, never the review pack.
-      checksOnlyVerifyRunner: verifyRunner({ git: Container.get(GIT), fs: Container.get(FS), exec: checksExec, runPack: null, stateDir: config.stateDir }),
+      checksOnlyVerifyRunner: withScanJoin(verifyRunner({ git: Container.get(GIT), fs: Container.get(FS), exec: checksExec, runPack: null, stateDir: config.stateDir }), m.changeScan),
       postVerdictRunner: postVerdictRunner({ github, truth: decisionTruth, stateDir: config.stateDir }),
     },
   });

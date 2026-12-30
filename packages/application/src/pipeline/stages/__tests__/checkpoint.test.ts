@@ -31,6 +31,15 @@ describe("checkpointPush", () => {
     expect(s.rows).toEqual([["build.checkpoint", { sha, follows: "red" }]]);
   });
 
+  it("does not try again when the change holds a secret: nothing is pushed, and the note says where", async () => {
+    const s = setup([ok]);
+    let asked = 0;
+    const git = { at: gitPort.at, pushRemote: async () => (asked++, { refused: "the change holds a secret: src/key.js:3 (github-pat)", secret: true as const }) };
+    expect(await checkpointPush({ git, ...s.deps, branch: "task/x", cwd: "/w", follows: "green" })).toBeNull();
+    expect([asked, s.pushes.length]).toEqual([1, 0]);
+    expect(s.notes).toEqual(["checkpoint not pushed: the change holds a secret: src/key.js:3 (github-pat)"]);
+  });
+
   it("tries again after two failures and pushes once more to land", async () => {
     const s = setup([bad, bad, ok]);
     await checkpointPush({ git: gitPort, ...s.deps, branch: "task/x", cwd: "/w", follows: "green" });

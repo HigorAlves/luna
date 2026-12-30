@@ -13047,6 +13047,12 @@
                       "findings",
                       "gate"
                     ]
+                  },
+                  "security": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [

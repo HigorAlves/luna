@@ -85,6 +85,9 @@ function gitError(result: ExecResult, what: string): string {
   return NO_CREDENTIAL.test(said) ? `${NO_CREDENTIAL_SAID} (git: ${said})` : `git ${what} failed: ${said}`;
 }
 
+/** A secret in the change is the card's to repair, not the machine's: it is said without the prefix that `notTheCards` reads. */
+const refusal = (to: { refused: string; secret?: true }): string => (to.secret ? to.refused : `${PUSH_REFUSED}: ${to.refused}`);
+
 /** Whether a push (or a fetch) failed for a reason that is not the card's: no credential, no account chosen, a repository that moved. */
 export const notTheCards = (error: string): boolean => [NO_CREDENTIAL_SAID, REFUSED_SAID, MOVED_SAID, PUSH_REFUSED].some((said) => error.startsWith(said));
 
@@ -100,7 +103,7 @@ export async function pushBranch(host: Pick<GitPort, "at" | "pushRemote">, exec:
   if (options.lease !== undefined && !/^[0-9a-f]{40,64}$/.test(options.lease)) return "git push refused: the lease is not a commit sha";
   const force = options.force ? [options.lease ? `--force-with-lease=refs/heads/${branch}:${options.lease}` : "--force-with-lease"] : [];
   const to = await host.pushRemote(exec, cwd);
-  if ("refused" in to) return `${PUSH_REFUSED}: ${to.refused}`;
+  if ("refused" in to) return refusal(to);
   const pushed = await exec("git", [...HOST_GIT, ...to.args, ...host.at(cwd), "push", ...force, "-u", "origin", branch]);
   if (pushed.code !== 0) return gitError(pushed, "push");
   await recordPushed(host, exec, cwd, branch, `refs/heads/${branch}`);
@@ -139,7 +142,7 @@ export const checkpointRef = (branch: string): string => `refs/luna/wip/${branch
 /** Pushes the worktree's HEAD to the branch's checkpoint ref (forced: the ref is the machine's own). Returns an error message on failure. */
 export async function pushCheckpoint(host: Pick<GitPort, "at" | "pushRemote">, exec: ExecFn, branch: string, cwd: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string | null> {
   const to = await host.pushRemote((command, args) => exec(command, args, options), cwd);
-  if ("refused" in to) return `${PUSH_REFUSED}: ${to.refused}`;
+  if ("refused" in to) return refusal(to);
   const pushed = await exec("git", [...HOST_GIT, ...to.args, ...host.at(cwd), "push", "--force", "origin", `HEAD:${checkpointRef(branch)}`], options);
   if (pushed.code !== 0) return gitError(pushed, "push");
   await recordPushed(host, exec, cwd, `wip/${branch}`, "HEAD");
@@ -166,6 +169,7 @@ export function prExtraOf(context: StageContext, commits: { base: string | null;
     findings: context.prFacts?.findings ?? [],
     outOfMap: context.prFacts?.outOfMap ?? [],
     ...(context.prFacts?.parts ? { parts: context.prFacts.parts } : {}),
+    ...(context.prFacts?.security ? { security: context.prFacts.security } : {}),
     ...(commits ?? {}),
   };
 }

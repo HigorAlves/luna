@@ -7,6 +7,7 @@ export * from "./stages/ci.ts";
 export * from "./stages/classify-findings.ts";
 export * from "./stages/docs-drift.ts";
 export * from "./stages/flaky-rerun.ts";
+export * from "./stages/scan-join.ts";
 export * from "./stages/sweep-baseline.ts";
 export * from "./stages/sweep.ts";
 export * from "./stages/verify-steady.ts";

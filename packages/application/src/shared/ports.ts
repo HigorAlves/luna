@@ -33,6 +33,8 @@ export interface StageContext {
   replan?: NonNullable<PlanContext["replan"]>;
   /** For implementing: the commit the card's first implementing run started from, read from the machine's own `stage_runs` rows (never an event row, never a ref): the scope base when there is no tests commit. */
   firstInputCommit?: string;
+  /** For implementing and verifying a ticket on a PR that was there before it: the commit its first run started from. What is under it is the author's. */
+  changeStart?: string;
   /** For implementing and verifying: the sha of the tests commit the machine itself made on an earlier run of this card (kept on that run's finish row); the tests step trusts no other, and Verify is told its files are the harness's. */
   testsCommit?: string;
   /** For implementing: the scenarios the tests step recorded as already holding (no test was asked for them), from the same finish row as `testsCommit`. */
@@ -52,7 +54,7 @@ export interface StageContext {
   /** For implementing: the minutes Build's budget has left; a run's time limit is the smaller of its own and this. */
   budgetMinutes?: number;
   /** For delivering: what the draft PR's body is fed, from the rows of the stages before it (the open findings, the files outside the map, each scenario's test file). */
-  prFacts?: { findings: Finding[]; outOfMap: Array<{ path: string; reason: string }>; tests: Map<string, string>; /** One part of a split ticket: its position, the ticket and the other parts' open PRs, each with its repository when it is another one. */ parts?: { n: number; of: number; ticket: string | null; others: Array<{ repo: string | null; pr: string }> }; /** The last browser run's design block with the sign-off's waivers, and the findings kept at sign-off. */ design?: { report: VerifyDesignReport; kept: number } };
+  prFacts?: { findings: Finding[]; outOfMap: Array<{ path: string; reason: string }>; tests: Map<string, string>; /** One part of a split ticket: its position, the ticket and the other parts' open PRs, each with its repository when it is another one. */ parts?: { n: number; of: number; ticket: string | null; others: Array<{ repo: string | null; pr: string }> }; /** The last browser run's design block with the sign-off's waivers, and the findings kept at sign-off. */ design?: { report: VerifyDesignReport; kept: number }; /** What the security scan said, one line for each tool. */ security?: string[] };
   /** For delivering and ci_watch: the numbers of the PRs the machine opened for this card, oldest first (its `pr.opened` rows). A merged one means the card shipped. */
   recordedPrs?: number[];
   /** Findings from the latest verifying run, fed to the next implementing attempt. */

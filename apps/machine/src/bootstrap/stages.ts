@@ -107,7 +107,8 @@ import { readRegularFile } from "@hardness/adapters/fs";
 import { testExcerpt } from "@hardness/domain/planning";
 import { readRepoCommands } from "@hardness/application/verify";
 import { reproduceChecksOf, withReproduce } from "@hardness/application/verify";
-import { buildTestsStep, runTaggedChecks } from "@hardness/application/build";
+import { type BuildTestsDeps, buildTestsStep, runTaggedChecks, withScanRound } from "@hardness/application/build";
+import type { ChangeScanDeps } from "@hardness/application/scan";
 import { exec } from "@hardness/adapters/process";
 import { type GitHub, noTokenGitHub } from "@hardness/application/shared";
 import { type ComplianceDeps } from "@hardness/application/review";
@@ -231,6 +232,8 @@ export async function buildRealStages(
   retroGround?: (taskId: string) => Promise<{ slices: Array<{ estLoc?: number | null | undefined; actualLoc?: number | null | undefined }>; changed: string[] }>,
   /** The repository's open setup pull request that the machine opened (RFC 0019), bound once the pipeline exists; absent, the toolchain stop names none. */
   setupPr?: AgentDeps["setupPr"],
+  /** The security scan of a change (RFC 0021); absent, Build has no scan round. */
+  changeScan?: ChangeScanDeps,
 ): Promise<RealStagesResult> {
   if (!config.agents) {
     console.log("agents off (MACHINE_AGENTS=off): every stage is a stub");
@@ -619,12 +622,14 @@ export async function buildRealStages(
   const sweepMemories = sweepMemoriesOf();
   // The default-branch commits each card was already rebased onto because its base was red too: once per card and commit, so it never loops.
   const rebasedOnRedBase = new Set<string>();
+  /** A serious finding of the security scan goes back to the implementer once, at the end of its run. */
+  const withScan = (implement: BuildTestsDeps["implement"]): BuildTestsDeps["implement"] => (changeScan ? withScanRound(implement, changeScan) : implement);
   const real: Partial<Record<TaskState, StageRunner>> = {
     ...agents,
     // Build: a tests step (one failing, tagged test per scenario, committed by the machine) runs before the implementer.
     implementing: buildTestsStep({
       // The command a CI finding of this card reproduced with is one more check of its Build: it failed in CI and must pass (listed in Build's input, run by the sweep).
-      implement: buildWithWriters(async (context, extra) => runAgent(deps, context, "implementing", { ...extra, ...(await reproduceFor(context).then((checks) => (checks.length > 0 ? { reproduceChecks: checks } : {}))) })),
+      implement: withScan(buildWithWriters(async (context, extra) => runAgent(deps, context, "implementing", { ...extra, ...(await reproduceFor(context).then((checks) => (checks.length > 0 ? { reproduceChecks: checks } : {}))) }))),
       runWriter: (context, extra) => runAgent(deps, context, "build_tests", { ...(extra.plan ? { plan: extra.plan } : {}), ...(extra.noTestScenarios?.length ? { noTestScenarios: extra.noTestScenarios } : {}), ...(extra.machineChecks?.length ? { machineChecks: extra.machineChecks } : {}) }),
       judgeRed: async (check, repoPath, waive) => {
         const policy = repoPath ? await policies.for(repoPath) : null;

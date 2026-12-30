@@ -200,6 +200,11 @@ export class PgTaskStore implements TaskStore {
     return this.db.getRepository(TaskEntity).findOneBy({ id });
   }
 
+  /** The latest task that works in this folder; null for a folder that is no task's. */
+  taskAtWorktree(worktreePath: string): Promise<TaskRow | null> {
+    return this.db.getRepository(TaskEntity).findOne({ where: { worktreePath }, order: { createdAt: "DESC" } });
+  }
+
   findTaskBySource(repo: string, number: number, kind: "github" | "github_pr" = "github"): Promise<TaskRow | null> {
     return this.db
       .getRepository(TaskEntity)
