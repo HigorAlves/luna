@@ -716,6 +716,18 @@ async function mergedStart(worktreePath: string, start: string, base: string): P
   return made.code === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
 }
 
+/** The newest commit of the branch that is not the machine's to push any more: the remote has it, or it is the project's (the scan before a push reads what is after it). */
+export async function pushedBaseOf(worktreePath: string, repoPath: string): Promise<string | null> {
+  let base = await branchBase(worktreePath, repoPath);
+  const git = (...args: string[]) => exec("git", [...HOST_GIT, ...at(worktreePath), ...args]);
+  // What the machine pushed, and what it read of the remote's branches: the newest of them that the branch still holds.
+  const refs = await git("for-each-ref", "--merged=HEAD", "--format=%(objectname)", "refs/luna/pushed", "refs/remotes/origin");
+  for (const sha of new Set(refs.code === 0 ? refs.stdout.split("\n").filter((line) => /^[0-9a-f]{40,64}$/.test(line)) : [])) {
+    if (!base || (sha !== base && (await git("merge-base", "--is-ancestor", base, sha)).code === 0)) base = sha;
+  }
+  return base;
+}
+
 export async function scopeStartOf(worktreePath: string, repoPath: string, start: string): Promise<string> {
   if (!/^[0-9a-f]{7,64}$/.test(start)) return start;
   // The machine's own base ref, when the branch holds it: only the machine writes it (a cut, a rebase, a merge round), so it needs no tie to

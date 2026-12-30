@@ -126,14 +126,22 @@ export function designOf(events: readonly EventRow[], approvals: readonly Approv
   return { report, kept };
 }
 
+/** One line for each tool of the security scan, as Verify wrote them (`verify/stages/scan-join.ts`); undefined for a card that was not scanned. */
+function securityLinesOf(detail: Record<string, unknown> | undefined): string[] | undefined {
+  const lines = objectOf(detail?.security)?.lines;
+  return Array.isArray(lines) && lines.length > 0 ? lines.filter((line): line is string => typeof line === "string") : undefined;
+}
+
 /** What the draft PR's body is fed, from the rows of Build, Verify and the browser run (Deliver runs after all three): the open findings of the last verifying run that are not blockers
  *  (a blocker fails the stage), the files Build declared outside the map and the file of each scenario's tagged test. */
-export function prFactsOf(task: TaskRow, runs: readonly StageRunRow[], events: readonly EventRow[], approvals: readonly ApprovalRow[] = []): { findings: Finding[]; outOfMap: Array<{ path: string; reason: string }>; tests: Map<string, string>; design?: { report: VerifyDesignReport; kept: number } } {
+export function prFactsOf(task: TaskRow, runs: readonly StageRunRow[], events: readonly EventRow[], approvals: readonly ApprovalRow[] = []): { findings: Finding[]; outOfMap: Array<{ path: string; reason: string }>; tests: Map<string, string>; design?: { report: VerifyDesignReport; kept: number }; security?: string[] } {
   const build = buildReportOf(task, runs, events);
   const last = finishes(events).filter((f) => f.stage === "verifying").at(-1);
   const design = designOf(events, approvals);
+  const security = securityLinesOf(last?.detail);
   return {
     ...(design ? { design } : {}),
+    ...(security ? { security } : {}),
     findings: findingsOf(last?.detail).filter((f) => !f.resolution && severityOf(f.severity) !== "blocker"),
     outOfMap: build?.declaredFiles ?? [],
     tests: new Map((build?.tests ?? []).flatMap((t) => (t.file ? [[t.scenario, t.file] as [string, string]] : []))),
@@ -170,6 +178,7 @@ export function verifyReportOf(task: TaskRow, runs: readonly StageRunRow[], even
   const prNumber = all.findLast((f) => f.stage === "delivering" && typeof f.detail.prNumber === "number")?.detail.prNumber ?? opened?.payload.number;
   const lastRun = verifyingRuns.at(-1)!;
   const design = designOf(events, approvals);
+  const security = securityLinesOf(last?.detail);
   return {
     prNumber: typeof prNumber === "number" ? prNumber : null,
     headSha: lastRun.outputCommit ?? lastRun.inputCommit,
@@ -195,6 +204,7 @@ export function verifyReportOf(task: TaskRow, runs: readonly StageRunRow[], even
     ciClass: typeof all.findLast((f) => f.stage === "ci_watch")?.detail.class === "string" ? (all.findLast((f) => f.stage === "ci_watch")!.detail.class as string) : null,
     ...(task.retries ? { rounds: { verify: task.retries.verify, e2e: task.retries.e2e, ci: task.retries.ci } } : {}),
     ...(design ? { design: design.report } : {}),
+    ...(security ? { security } : {}),
   };
 }
 

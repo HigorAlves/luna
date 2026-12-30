@@ -51,6 +51,8 @@ export interface PrExtra {
   template?: string | null;
   /** The last browser run's design block (parity and accessibility) with the sign-off's waivers applied; `kept` is how many findings stayed open when a person approved; `published` whether the pairs are in the Evidence section. */
   design?: { report: VerifyDesignReport; kept: number; published: boolean };
+  /** What the security scan said, one line for each tool. */
+  security?: string[];
 }
 
 /** A foreign text made safe for the section: flattened, capped, and unable to hold either marker (a forged end marker would let the section grow on every update). */
@@ -159,6 +161,7 @@ function partsOf({ task, plan, repoSlug, extra }: PrBodyInput): Parts {
     const worst = open.filter((f) => severityOf(f.severity) === "blocker").concat(open.filter((f) => severityOf(f.severity) !== "blocker")).slice(0, FINDINGS_SHOWN);
     notes.push(`${open.length} finding${open.length === 1 ? "" : "s"} still open: ${worst.map((f) => `${flat(f.title, 120)}${f.path ? ` (\`${flat(f.path, 100).replace(/`/g, "")}\`)` : ""}`).join("; ")}${open.length > worst.length ? "; …" : ""}`);
   }
+  if (extra?.security?.length) notes.push(`Security scan: ${extra.security.slice(0, 6).map((line) => flat(line, 200)).join("; ")}`);
   const radius = [...new Set(touched.map((p) => p.split("/")[0] ?? p).filter(Boolean))].slice(0, 3);
   const oneWay = touched.some((p) => /(^|\/)migrations?\//i.test(p) || /\.sql$/i.test(p));
   if (radius.length) notes.push(`Door: ${oneWay ? "one-way (a migration: a revert does not undo it)" : "two-way"} · Blast radius: ${radius.map((r) => `\`${flat(r, 60).replace(/`/g, "")}\``).join(", ")}`);

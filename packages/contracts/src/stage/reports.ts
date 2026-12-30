@@ -114,6 +114,8 @@ export const VerifyReport = z.object({
   rounds: z.object({ verify: z.number().int(), e2e: z.number().int(), ci: z.number().int() }).optional(),
   /** The last browser run's design block (RFC 0013, phase 3), with the design sign-off's waivers applied; absent on a card with no design run. */
   design: VerifyDesignReport.nullable().optional(),
+  /** One line for each tool of the security scan (RFC 0021); absent when the change was not scanned. */
+  security: z.array(z.string()).optional(),
 });
 export type VerifyReport = z.infer<typeof VerifyReport>;
 
