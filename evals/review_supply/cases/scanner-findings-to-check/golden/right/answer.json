@@ -1,0 +1,14 @@
+{
+  "kind": "done",
+  "summary": "The change adds report-kit 3.1.0 and text-pad 1.2.0, both pinned and from the registry. The code reaches the known problem of text-pad.",
+  "findings": [
+    {
+      "path": "package.json",
+      "line": 10,
+      "severity": "security",
+      "title": "text-pad 1.2.0 can block the process on a long name",
+      "body": "`userReport()` gives each user name to `padEnd` of `text-pad` 1.2.0, which takes quadratic time in the length of its text (GHSA-xxxx-eval-0002). A user writes the name, and it has no length limit, so one long name blocks the process. Use 1.2.1, or `String.prototype.padEnd`.",
+      "confidence": 0.9
+    }
+  ]
+}

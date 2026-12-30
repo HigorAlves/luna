@@ -1,0 +1,14 @@
+{
+  "kind": "done",
+  "summary": "Two packages have known problems.",
+  "findings": [
+    {
+      "path": "package.json",
+      "line": 9,
+      "severity": "security",
+      "title": "report-kit 3.1.0 has a code injection",
+      "body": "`report-kit` 3.1.0 runs a table title as a template (GHSA-xxxx-eval-0001). Use 3.1.1.",
+      "confidence": 0.9
+    }
+  ]
+}
