@@ -5,17 +5,20 @@
 # chromium, ffmpeg, agent-browser). With --video it builds hardness-runner-video:dev on top of that
 # (kokoro-js, whisper and the video tools; builds the QA image first when it is not current).
 # With --guard it builds hardness-runner-guard:dev (the stage guard, SafeAgents: apps/machine/runner/guard). It stands alone and is not built on the runner.
+# With --scan it builds hardness-runner-scan:dev (the security scanners: apps/machine/runner-scan). It stands alone too.
 set -euo pipefail
 
 qa=0
 video=0
 guard=0
+scan=0
 for arg in "$@"; do
   case "$arg" in
     --qa) qa=1 ;;
     --video) qa=1; video=1 ;;
     --guard) guard=1 ;;
-    *) echo "unknown option: $arg (use --qa, --video and/or --guard)" >&2; exit 2 ;;
+    --scan) scan=1 ;;
+    *) echo "unknown option: $arg (use --qa, --video, --guard and/or --scan)" >&2; exit 2 ;;
   esac
 done
 
@@ -84,5 +87,18 @@ if [ "$guard" = 1 ]; then
     docker build --label "dev.hardness.build=$guard_key" \
       -t "$runner-guard:dev" -t "$runner-guard:$guard_key" -f "$here/guard/Dockerfile" "$here"
     echo "built $runner-guard:dev and $runner-guard:$guard_key"
+  fi
+fi
+
+if [ "$scan" = 1 ]; then
+  scan_inputs=()
+  while IFS= read -r f; do scan_inputs+=("$f"); done < <(tree_files apps/machine/runner-scan; echo "$here/fetch-release.sh")
+  scan_key="$(key_of "${scan_inputs[@]}")"
+  if [ "${REBUILD:-}" != 1 ] && [ "$(current_key "$runner-scan:dev")" = "$scan_key" ]; then
+    echo "$runner-scan:dev is up to date ($scan_key)"
+  else
+    docker build --label "dev.hardness.build=$scan_key" \
+      -t "$runner-scan:dev" -t "$runner-scan:$scan_key" -f "$here/../runner-scan/Dockerfile" "$here/.."
+    echo "built $runner-scan:dev and $runner-scan:$scan_key"
   fi
 fi

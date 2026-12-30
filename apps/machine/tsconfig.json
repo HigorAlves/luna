@@ -4,6 +4,7 @@
     "src",
     "runner/egress",
     "runner/__tests__",
+    "runner-scan",
     "runner-video/tools/lib"
   ],
   "compilerOptions": {

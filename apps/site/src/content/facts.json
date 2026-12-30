@@ -2,7 +2,7 @@
   "states": 26,
   "columns": 8,
   "packs": 90,
-  "images": 3,
+  "images": 4,
   "decisionDefaults": {
     "already_raised": "jev",
     "breach_assess": "jev",
