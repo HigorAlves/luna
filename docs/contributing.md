@@ -18,6 +18,8 @@ pnpm test:release     # the app's release tooling, for a change in scripts/relea
 pnpm golden           # end-to-end, needs a running machine (see docs/install.md)
 ```
 
+CI also scans each change for security problems ([RFC 0021](rfcs/0021-security-scanners.md)). To run that scan here, build its image with `bash apps/machine/runner/build.sh --scan`. Then run `pnpm --filter @hardness/machine scan:change origin/main HEAD`. The first run downloads about 315 MB.
+
 `pnpm boundaries` fails on a new violation of the layer rules. `.dependency-cruiser-known-violations.json` records the old ones, and it may only shrink. After you fix a recorded violation, run `pnpm boundaries:baseline` and commit the smaller file. Never add a violation to it. `pnpm boundaries:fixture` tests the rules themselves.
 
 A change of engine or model needs an eval scorecard in its description. These changes count:

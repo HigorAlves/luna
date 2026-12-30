@@ -86,6 +86,47 @@ jobs:
         run: bash apps/machine/runner/build.sh
       - name: Sandbox smoke (no model call)
         run: pnpm --filter @hardness/machine smoke:sandbox
+      # A report in the job's summary. It stops nothing, not even when trivy's database cannot be downloaded.
+      - name: Known problems of the runner image
+        continue-on-error: true
+        run: scripts/ci/image-report.sh hardness-runner:dev
+
+  # The scan that the machine runs on a project (RFC 0021), on this repository: the scan image proves itself, then reads the change.
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The whole history: the scan needs the commit where the branch started.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Lint the workflows
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          sh apps/machine/runner/fetch-release.sh rhysd/actionlint "v$ACTIONLINT_VERSION" "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - name: Build the scan image
+        run: bash apps/machine/runner/build.sh --scan
+      - name: The scan image finds what it must
+        run: node apps/machine/runner-scan/smoke.ts
+      - name: Scan the change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: pnpm --filter @hardness/machine scan:change "$BASE" "$HEAD"
 
   site:
     runs-on: ubuntu-latest
