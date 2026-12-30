@@ -3,7 +3,7 @@ import LunaDesign
 import LunaMachine
 
 /// One project's settings on the machine, in tabs (General, Checks, Engines, Jira, Clocks, Ship & review,
-/// QA & evidence, Compliance, Advanced). Edits wait here until Save, which sends only what changed on the rev
+/// QA & evidence, Compliance, Security, Advanced). Edits wait here until Save, which sends only what changed on the rev
 /// they were read at; the machine's refusal is shown by path, and a version it changed meanwhile is taken
 /// and said. Import from luna.yaml and Reset to defaults ask first and take y alone.
 struct ProjectSettingsSheet: View {
@@ -115,6 +115,7 @@ struct ProjectSettingsSheet: View {
         case .ship: ProjectShipTab(desk: desk)
         case .qa: ProjectQaTab(desk: desk)
         case .compliance: ProjectComplianceTab(desk: desk)
+        case .security: ProjectSecurityTab(desk: desk, keys: keys)
         case .advanced: ProjectAdvancedTab(desk: desk, text: Binding(get: { advancedText ?? ProjectSettings.text(desk.shown.advanced) }, set: { advancedText = $0 }))
         }
     }
@@ -188,7 +189,7 @@ struct ProjectSettingsSheet: View {
     private var source: KeySource {
         KeySource([.surface(ProjectSheetKeys.self, facts: { ProjectSheetKeys.Facts(off: off, isDirty: desk.isDirty) }, run: { action, stroke in
             switch action {
-            case .tab: if let n = stroke.digit, ProjectTab.allCases.indices.contains(n - 1) { tab = ProjectTab.allCases[n - 1] }
+            case .tab: if let n = stroke.digit, let picked = ProjectTab.at(digit: n) { tab = picked }
             case .importFile, .reset: break
             }
         }, prompt: { action in
@@ -224,10 +225,15 @@ struct ProjectSettingsSheet: View {
     }
 }
 
-/// The modal's tabs, in their order; 1–9 pick them.
+/// The modal's tabs, in their order; 1–9 pick them, and 0 the tenth.
 enum ProjectTab: String, CaseIterable, Identifiable, Hashable {
-    case general, checks, engines, jira, clocks, ship, qa, compliance, advanced
+    case general, checks, engines, jira, clocks, ship, qa, compliance, security, advanced
     var id: String { rawValue }
+
+    static func at(digit: Int) -> ProjectTab? {
+        let i = digit == 0 ? 9 : digit - 1
+        return allCases.indices.contains(i) ? allCases[i] : nil
+    }
 
     var title: String {
         switch self {
@@ -239,6 +245,7 @@ enum ProjectTab: String, CaseIterable, Identifiable, Hashable {
         case .ship: "Ship & review"
         case .qa: "QA & evidence"
         case .compliance: "Compliance"
+        case .security: "Security"
         case .advanced: "Advanced"
         }
     }
@@ -263,6 +270,7 @@ enum ProjectTab: String, CaseIterable, Identifiable, Hashable {
         case "ship", "review": .ship
         case "qa_targets", "evidence", "design": .qa
         case "compliance": .compliance
+        case "security": .security
         default: .advanced
         }
     }

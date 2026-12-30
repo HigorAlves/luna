@@ -151,6 +151,10 @@ public final class ProjectSettingsDesk {
     public private(set) var proof: ConfigProof?
     public private(set) var proveProblem: String?
 
+    /// What a person accepted of the security scan here; nil until read.
+    public private(set) var exceptions: [ProjectScanException]?
+    public private(set) var exceptionsProblem: String?
+
     /// What a session Luna starts for the project runs with: the planner project's `client`.
     public struct Session: Equatable, Sendable {
         public var engine, model, mode, effort, worktree: String?
@@ -536,6 +540,29 @@ public final class ProjectSettingsDesk {
         do {
             try await client().removeProjectSecret(project.id, name: name)
             await load()
+            return nil
+        } catch {
+            return SettingsAreaDesk.words(error)
+        }
+    }
+
+    public func loadExceptions() async {
+        let asked = forgotten
+        do {
+            let answer = try await client().scanExceptions(project: project.id)
+            guard asked == forgotten else { return }
+            (exceptions, exceptionsProblem) = (answer, nil)
+        } catch {
+            guard asked == forgotten else { return }
+            exceptionsProblem = SettingsAreaDesk.words(error)
+        }
+    }
+
+    /// Takes one away at once, not with Save; why not, else nil.
+    public func removeException(_ id: String) async -> String? {
+        do {
+            try await client().removeScanException(project: project.id, id)
+            await loadExceptions()
             return nil
         } catch {
             return SettingsAreaDesk.words(error)

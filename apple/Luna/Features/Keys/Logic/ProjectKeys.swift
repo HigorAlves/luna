@@ -23,7 +23,7 @@ enum ProjectListKeys: KeySurface {
     ]
 }
 
-/// A project's modal: 1–9 its tabs; Import from luna.yaml and Reset to defaults each ask first and take y alone.
+/// A project's modal: 1–9 its tabs, 0 the tenth; Import from luna.yaml and Reset to defaults each ask first and take y alone.
 enum ProjectSheetKeys: KeySurface {
     enum Action: CaseIterable, Hashable, Sendable { case tab, importFile, reset }
 
@@ -37,7 +37,7 @@ enum ProjectSheetKeys: KeySurface {
     static let scope = KeyScope.project
 
     static let bindings: [KeyBinding<Action, Facts>] = [
-        .init(.tab, "1-9", "that tab", .move, weight: 10, word: "tab"),
+        .init(.tab, "0-9", "that tab, 0 the tenth", .move, weight: 10, word: "tab"),
         .init(.importFile, "I", "import its luna.yaml again", .item, weight: 60, risk: .destructive, symbol: "square.and.arrow.down", word: "import") { f in
             f.off.map(KeyAvailability.off) ?? (f.isDirty ? .off("save or discard your change first") : .on)
         },
@@ -52,6 +52,13 @@ struct ProjectTarget: KeyTarget {
     let id: String
     let name: String
     static let many = "projects"
+}
+
+/// A finding of the scan that was accepted, as its removal names it.
+struct ProjectScanExceptionTarget: KeyTarget {
+    let id: String
+    let name: String
+    static let many = "exceptions"
 }
 
 /// A project's secret as its removal names it.

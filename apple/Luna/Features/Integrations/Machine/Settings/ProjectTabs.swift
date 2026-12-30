@@ -824,6 +824,103 @@ struct ProjectComplianceTab: View, ProjectTabParts {
     }
 }
 
+// MARK: Security
+
+/// The security scan (`security`, RFC 0021): the four keys, saved with Save, and what a person accepted, which goes at once.
+struct ProjectSecurityTab: View, ProjectTabParts {
+    let desk: ProjectSettingsDesk
+    let keys: KeyDesk
+    @State private var said: [String: String] = [:]
+
+    nonisolated static func title(_ tool: String) -> (name: String, what: String) {
+        switch tool {
+        case "gitleaks": ("Secrets", "gitleaks: a key or a password in the code")
+        case "osv": ("Vulnerable packages", "osv-scanner: the lockfiles against known vulnerabilities")
+        case "trivy": ("Settings", "trivy: Dockerfiles, Terraform and Kubernetes files")
+        case "semgrep": ("Code", "semgrep: unsafe code, with Semgrep's public rules")
+        default: (tool, "")
+        }
+    }
+
+    var body: some View {
+        let tools = s.scanTools
+        let isOff = s.string("security", "scan") == "off"
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsSectionHeader(title: "Security scan", symbol: "lock.shield")
+            SettingsCard {
+                ChatSettingsRow("Each change", hint: "A new problem only") {
+                    MachineChoice(label: "Security scan", value: s.string("security", "scan"), choices: [("Default: stops the ticket", nil), ("Stops the ticket", "block"), ("Notes only", "notes"), ("Off", "off")]) { v in
+                        edit { $0.setString(v, "security", "scan") }
+                    }
+                }
+                if !isOff {
+                    ChatSettingsRow("Stops from", hint: "A secret always counts") {
+                        MachineChoice(label: "Severity that stops a ticket", value: s.string("security", "block_severity"), choices: [("Default: high", nil), ("Critical", "critical"), ("High", "high"), ("Medium", "medium"), ("Low", "low")]) { v in
+                            edit { $0.setString(v, "security", "block_severity") }
+                        }
+                    }
+                    ChatSettingsRow("Every day", hint: "The default branch") {
+                        MachineChoice(label: "Daily scan", value: s.string("security", "daily_scan"), choices: [("Default: makes tickets", nil), ("Makes tickets", "on"), ("Off", "off")]) { v in
+                            edit { $0.setString(v, "security", "daily_scan") }
+                        }
+                    }
+                }
+            }
+            if isOff {
+                SettingsFootnote(text: "Nothing is scanned, not on a ticket and not every day.")
+            } else {
+                SettingsSectionHeader(title: "What it looks for", symbol: "magnifyingglass").padding(.top, 6)
+                SettingsCard {
+                    ForEach(ProjectChoices.scanTools, id: \.self) { tool in
+                        SettingsToggleRow(title: Self.title(tool).name, subtitle: Self.title(tool).what, isOn: Binding(get: { tools.contains(tool) }, set: { on in edit { $0.setScanTool(tool, on) } }))
+                            .disabled(tools == [tool])
+                    }
+                }
+                SettingsFootnote(text: "The Harness downloads Semgrep's rules. Their licence allows your own internal business use only.")
+            }
+            accepted
+        }
+        .task { await desk.loadExceptions() }
+    }
+
+    @ViewBuilder private var accepted: some View {
+        SettingsSectionHeader(title: "Accepted findings", symbol: "checkmark.circle").padding(.top, 6)
+        SettingsCard {
+            if let why = desk.exceptionsProblem {
+                Text(why).font(.system(size: 12)).foregroundStyle(InspectorInk.removed).padding(.horizontal, 14).padding(.vertical, 10)
+            } else if desk.exceptions?.isEmpty != false {
+                Text(desk.exceptions == nil ? "Reading…" : "Nothing was accepted. Accept a finding on its ticket.").font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            ForEach(desk.exceptions ?? []) { one in
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(one.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                            MachineCredentialPill(pill: .init(text: one.isFalseAlarm ? "False alarm" : "Accepted", tone: one.isFalseAlarm ? .ok : .warn))
+                        }
+                        Text(one.reason).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(([one.path, one.tool] + [MachineDate.read(one.at)?.formatted(.dateTime.month().day().year())].compactMap { $0 }).joined(separator: " · "))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        if let why = said[one.id] { Text(why).font(.system(size: 11)).foregroundStyle(InspectorInk.removed) }
+                    }
+                    Spacer(minLength: 8)
+                    Button("Remove…") { askRemove(one) }.buttonStyle(InspectorButtonStyle(tone: .grey, ink: InspectorInk.removed)).fixedSize()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+            }
+        }
+        SettingsFootnote(text: "The scan does not report these on any ticket of the project.")
+    }
+
+    private func askRemove(_ one: ProjectScanException) {
+        _ = keys.ask(KeyPrompt.destroy(ProjectScanExceptionTarget(id: one.id, name: one.title), question: "Remove \"\(one.title)\" from the accepted findings?",
+                                       facts: [.init(label: "The next scan", value: "Reports it again")], verb: "Remove", as: nil,
+                                       stillValid: { t in desk.exceptions?.contains { $0.id == t.id } ?? false }) { t in
+            Task { said[t.id] = await desk.removeException(t.id) }
+        })
+    }
+}
+
 // MARK: Advanced
 
 struct ProjectAdvancedTab: View, ProjectTabParts {

@@ -116,6 +116,18 @@ public struct ProjectSettings: Equatable, Sendable {
     /// `design`: "off", or the designer agents' object.
     public var designOff: Bool { self["design"] == .string("off") }
 
+    /// The scan's tools that are on: all of them with nothing set.
+    public var scanTools: [String] { strings("security", "tools") ?? ProjectChoices.scanTools }
+
+    /// Turns one of the scan's tools on or off. The last one stays, because the machine reads no list as all four; `security.scan` turns the scan off.
+    public mutating func setScanTool(_ tool: String, _ on: Bool) {
+        let now = scanTools
+        let known = ProjectChoices.scanTools.filter { $0 == tool ? on : now.contains($0) }
+        let next = known + now.filter { !ProjectChoices.scanTools.contains($0) }
+        guard !next.isEmpty else { return }
+        setStrings(next == ProjectChoices.scanTools ? nil : next, "security", "tools")
+    }
+
     private func list(_ key: String) -> [WireValue] {
         guard case .array(let a)? = self[key] else { return [] }
         return a
@@ -126,7 +138,7 @@ public struct ProjectSettings: Equatable, Sendable {
     /// The top-level keys a tab owns: everything else is the Advanced editor's.
     public static let tabKeys: Set<String> = [
         "policy", "checks", "services", "toolchains", "engines", "effort", "limits", "budget", "jira", "sla", "freeze",
-        "ship", "review", "qa_targets", "evidence", "design", "compliance",
+        "ship", "review", "qa_targets", "evidence", "design", "compliance", "security",
     ]
 
     /// The keys a tab owns inside a section that is the Advanced editor's: the QA tab's two keys of `verify.e2e`. A key has one editor, so a text
@@ -351,6 +363,8 @@ public enum ProjectChoices {
     public static let engines = ["claude:opus", "claude:sonnet", "claude:haiku", "codex:sol", "codex:luna", "openai:sol", "openai:luna", "jev"]
     public static let efforts = ["low", "medium", "high"]
     public static let regimes = ["soc2", "hipaa", "gdpr", "lgpd", "us_privacy"]
+    /// The security scan's tools (`security.tools`), in the machine's order.
+    public static let scanTools = ["gitleaks", "osv", "trivy", "semgrep"]
     public static let mergeMethods = ["squash", "merge", "rebase"]
     /// The machine's running states an SLA may time (`sla.stage`), with the board column each shows in.
     public static let runningStates: [(state: String, column: String)] = [
