@@ -26,6 +26,7 @@ import { type RiskRead, rankShards, readRisk } from "./review-risk.ts";
 import { type RereviewDeps, type RereviewPlan, prepareRereview, settledReply } from "./rereview.ts";
 import { isGuardBlocked } from "@application/shared/guard-blocked.ts";
 import { type HelperDeps, type HelpersOutcome, type PassMount, type PassWorkspace, confirmHelperFindings, runHelpers } from "./review-helpers.ts";
+import { type ReviewScanDeps, placeScan, scanFacts, scanReview } from "./review-scan.ts";
 import { followUp } from "./thread-followup.ts";
 import { addUsage } from "@application/build/stages/usage.ts";
 import { excerptOf } from "@application/verify/stages/verify.ts";
@@ -61,6 +62,8 @@ export interface PrReviewDeps {
     /** The repo's decision overrides (luna.yaml `policy.decisions`); absent, none. */
     decisions?: (repoPath: string | null) => Promise<Record<string, DecisionOverrides>>;
   };
+  /** The security scan of the PR's change (RFC 0021), beside the reviewers; absent scans nothing. */
+  scan?: ReviewScanDeps;
   /** Re-reviewing a PR we reviewed before (by this login): the delta since that review, and our open threads settled by `thread_settle` or answered by the reviewer. Absent, every review reads the whole diff. */
   rereview?: RereviewDeps;
   /** The compliance review beside this one, only when the machine has a wiki to read controls from; it runs when the repo declares regimes. */
@@ -340,6 +343,7 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
     let diffSource: "local" | "github" = "github";
     let diffNote: string | undefined;
     let skipped: Skipped[] = [];
+    let wholeDiff = "";
     // The PR's head as GitHub listed it, read before any diff is.
     let listedHead: string | null = null;
     let checks: Array<CheckRunNode | StatusContextNode> = [];
@@ -352,6 +356,7 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
       const read = await readDiff(deps, context, pr, facts.baseRef);
       diffSource = read.source;
       diffNote = read.note;
+      wholeDiff = read.diff;
       // The files come from the diff itself (GitHub's file list stops at 3000 files), minus what nobody reviews.
       const split = splitReviewable(parseDiff(read.diff));
       const diff = split.reviewable.map((f) => f.text).join("");
@@ -375,6 +380,8 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
 
     // A PR we reviewed before is reviewed again on what changed since, and our open threads are settled first. Anything unreadable falls back to the whole diff.
     let plan: RereviewPlan | null = null;
+    /** On a re-review, the files that changed since the last one. */
+    let changedSince: ReadonlySet<string> | null = null;
     const cardPath = context.task.worktreePath ?? null;
     if (deps.rereview && cardPath) {
       try {
@@ -404,7 +411,9 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
     // The passes and the compliance lead read the diff only; the threads are the main reviewer's.
     if (plan) {
       // What the reviewers read is the delta, minus what nobody reviews there as well.
-      const delta = splitReviewable(parseDiff(plan.diff));
+      const changed = parseDiff(plan.diff);
+      if (!plan.rereview.note && !plan.rereview.redraft) changedSince = new Set(changed.map((f) => f.path));
+      const delta = splitReviewable(changed);
       plan = { ...plan, diff: delta.reviewable.map((f) => f.text).join("") };
       skipped = delta.skipped;
       const { skipped: _all, ...rest } = review;
@@ -479,8 +488,15 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
     // The licence policy is the supply chain pass's alone: no other reviewer judges a licence.
     const licenses = limits.licenses && limits.licenses.allow.length + limits.licenses.deny.length > 0 ? limits.licenses : null;
 
+    // With no new commit there is nothing new to scan. The passes wait for the scan, because they check what it found; the main reviewer does not.
+    const scanRun = deps.scan && !quiet ? scanReview(deps.scan, { repoPath: context.task.repoPath ?? null, worktreePath: cardPath, baseRef: review.pr.baseRef, signal: context.signal }) : Promise.resolve(null);
+    const factsOf = async (): Promise<Parameters<typeof runHelpers>[5]> => {
+      const facts = scanFacts(await scanRun, changedSince);
+      return licenses ? { ...facts, review_supply: { ...facts.review_supply, licenses } } : facts;
+    };
+
     // The review passes start with the main review, each in a workspace of its own (they never share the reviewer's folder); runHelpers never throws.
-    const helpersRun = deps.helpers && !quiet && (!sharded || diffMount) ? runHelpers(deps.helpers, context, sharded ? fileReview : shared, diffMount ? [diffMount] : undefined, risk?.passes, licenses ? { review_supply: { licenses } } : undefined) : null;
+    const helpersRun = deps.helpers && !quiet && (!sharded || diffMount) ? factsOf().then((facts) => runHelpers(deps.helpers!, context, sharded ? fileReview : shared, diffMount ? [diffMount] : undefined, risk?.passes, facts)) : null;
     let unreviewed: Array<{ path: string; lines: number }> = [];
     let shardStats: { count: number; reviewed: number; capped: number; failed: number; rankedBy?: string } | null = null;
     let shardFailures: Array<{ shard: number; files: number; reason: string }> = [];
@@ -565,7 +581,11 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
     // An unmet criterion is a finding (it counts toward the verdict) but no line comment: the body names it.
     // So is a description the diff does not match: a question with no line comment, said in the body.
     const described = (await descriptionRun) ?? null;
-    const withCriteria = criteria || described ? { ...reviewed, findings: [...reviewed.findings, ...(criteria?.findings ?? []), ...(described?.findings ?? [])] } : reviewed;
+    // The scan's serious findings join after every check a model makes of a finding.
+    const scanned = await scanRun;
+    const placed = placeScan(scanned, wholeDiff, review.existingComments);
+    const withScan = scanned && scanned.serious.length > 0 ? { ...reviewed, findings: [...reviewed.findings, ...scanned.serious], comments: [...reviewed.comments, ...placed.comments] } : reviewed;
+    const withCriteria = criteria || described ? { ...withScan, findings: [...withScan.findings, ...(criteria?.findings ?? []), ...(described?.findings ?? [])] } : withScan;
     const answer = quiet ? { ...withCriteria, findings: [], comments: [] } : withCriteria;
     // Our threads: what the decision settled, what the reviewer resolved, and what stays open. An open thread counts at its severity, and one the reviewer
     // did not answer stays open as a question, so a review never approves past a thread nobody looked at.
@@ -664,7 +684,7 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
     const settledCount = plan ? plan.rereview.threads.filter((t) => t.settle === "fixed" || t.settle === "reply_holds").length : 0;
     const body = quiet && !reviewerNeeded
       ? `${noise ? "Nothing to review since" : "No new commits since"} our review at ${plan!.rereview.since.slice(0, 7)}. ${settledCount} of ${plan!.rereview.threads.length} of our threads settled; the rest stay open.`
-      : [summary, !stats && [...answer.findings, ...stillOpen].length > 0 ? `Findings: ${severityCounts([...answer.findings, ...stillOpen])}.` : "", criteriaLine(criteria?.results), descriptionLine(described?.result), !quiet && !stats && kept.length > 0 ? `The review passes found ${kept.length} more: ${severityCounts(kept)}.` : ""].filter(Boolean).join(" ");
+      : [summary, !stats && [...answer.findings, ...stillOpen].length > 0 ? `Findings: ${severityCounts([...answer.findings, ...stillOpen])}.` : "", criteriaLine(criteria?.results), descriptionLine(described?.result), placed.said, !quiet && !stats && kept.length > 0 ? `The review passes found ${kept.length} more: ${severityCounts(kept)}.` : ""].filter(Boolean).join(" ");
     const detail = {
       ...pack.detail,
       summary: body,
@@ -692,6 +712,7 @@ export function prReviewRunner(deps: PrReviewDeps): StageRunner {
           : {}),
       ...(criteria?.results.length ? { criteria: criteria.results } : {}),
       ...(described ? { description: described.result } : {}),
+      ...(scanned ? { security: scanned.security } : {}),
       ...(risk ? { risk: { level: risk.level, by: risk.by, applied: risk.applied } } : {}),
       ...(shardStats ? { shards: shardStats } : {}),
       ...(shardFailures.length > 0 ? { shardFailures } : {}),

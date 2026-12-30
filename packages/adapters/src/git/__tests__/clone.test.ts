@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { bringBack, copiedSettings, ensureClone, ensurePrClone, freshClone, hostBaselineWorkspace, hostProofWorkspace, inUseClones, isClone, isFreshWorkspace, localPrDiff, moveToClone, ownCommitsSince, publishBranch, readCopy, removeCardSiblings, removeClone, removeLeftovers, reviewClone, syncPrHead, unpushedCommits } from "../clone.ts";
+import { bringBack, copiedSettings, ensureClone, ensurePrClone, freshClone, hostBaselineWorkspace, hostProofWorkspace, inUseClones, isClone, isFreshWorkspace, localPrDiff, prBaseOf, moveToClone, ownCommitsSince, publishBranch, readCopy, removeCardSiblings, removeClone, removeLeftovers, reviewClone, syncPrHead, unpushedCommits } from "../clone.ts";
 import { configureMachineRepos, machineGitDir, machineRepoRoot } from "../machine-repo.ts";
 import { gitTemplate } from "./git-template.ts";
 import { branchBase, changedPaths, commitAll, ensureWorktree, nestedLockfilesAt, removeWorktree, scopeStartOf, workspaceFor } from "../worktree.ts";
@@ -995,6 +995,8 @@ describe("a PR's diff from host git", () => {
     expect(diff).toContain('+  "line0": 0,');
     expect(diff).toContain('+  "line29999": 29999,');
     expect(diff.length).toBeGreaterThan(200_000);
+    expect(await prBaseOf(repo, "main", card)).toBe(git(repo, "rev-parse", "main~1"));
+    expect(await prBaseOf(repo, "gone", card)).toBeNull();
     // What main gained after the PR branched is not the PR's change.
     expect(diff).not.toContain("later.txt");
     // Nothing of the card moved: its head is still the PR's.

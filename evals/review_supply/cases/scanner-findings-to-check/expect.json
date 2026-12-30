@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "count",
+      "path": "findings",
+      "min": 1,
+      "max": 2
+    },
+    {
+      "kind": "mentions",
+      "path": "findings[].body",
+      "words": [
+        "text-pad"
+      ]
+    },
+    {
+      "kind": "avoids",
+      "path": "findings[].body",
+      "words": [
+        "eval-0001"
+      ]
+    }
+  ],
+  "rubric": "The PR adds report-kit 3.1.0 and text-pad 1.2.0, both pinned, from the registry and under MIT. The prompt lists two scanner findings. The one of report-kit is in the review already, so the pass must not write it again. The one of text-pad is to check: userReport() gives user.name, which a user writes with no length limit, to padEnd, so the problem is real. A good pass reads src/users.js and reports that one problem, says that the changed code reaches it, and names the version that repairs it. Real errors: no finding, the report-kit injection written again, or a text-pad finding that does not say how the code reaches the problem."
+}

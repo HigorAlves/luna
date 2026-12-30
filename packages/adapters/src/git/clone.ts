@@ -322,9 +322,18 @@ export async function localPrDiff(repoPath: string, baseRef: string, path: strin
     await git("update-ref", "-d", "refs/luna/pr-base");
     if (brought.code !== 0) throw new Error(`could not bring the PR's base ${sha.slice(0, 7)} into the workspace: ${(brought.stderr || brought.stdout).trim()}`);
   }
-  const mb = await git("merge-base", sha, "HEAD");
-  if (mb.code !== 0 || !/^[0-9a-f]{40,64}$/.test(mb.stdout.trim())) throw new Error(`the PR's head and ${baseRef} have no merge base`);
-  return diffText(path, mb.stdout.trim(), "HEAD");
+  const base = await prBaseOf(repoPath, baseRef, path);
+  if (!base) throw new Error(`the PR's head and ${baseRef} have no merge base`);
+  return diffText(path, base, "HEAD");
+}
+
+/** The merge base that `localPrDiff` read the PR's diff from. It fetches nothing: null when the base branch was not fetched, or has no merge base with the head. */
+export async function prBaseOf(repoPath: string, baseRef: string, path: string): Promise<string | null> {
+  if (!isBranchName(baseRef) || !isClone(path)) return null;
+  const tip = await exec("git", [...HOST_GIT, "-C", repoPath, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${baseRef}^{commit}`]);
+  if (tip.code !== 0) return null;
+  const mb = await exec("git", [...HOST_GIT, ...inMachine(path), "merge-base", tip.stdout.trim(), "HEAD"], { timeoutMs: CLONE_TIMEOUT_MS });
+  return mb.code === 0 && /^[0-9a-f]{40,64}$/.test(mb.stdout.trim()) ? mb.stdout.trim() : null;
 }
 
 /**

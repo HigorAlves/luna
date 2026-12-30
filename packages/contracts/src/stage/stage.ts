@@ -418,6 +418,14 @@ export const ReviewContext = z.object({
   deltaSince: z.string().optional(),
   /** The repo's licence policy (luna.yaml `review.licenses`), given to the supply chain pass only; absent reads as no policy. */
   licenses: z.object({ allow: z.array(z.string()), deny: z.array(z.string()) }).optional(),
+  /** What the security scanners found of this pass's kind (RFC 0021). `inReview`: the finding is in the draft already. Given to the security, supply chain and infrastructure passes only; absent reads as nothing found. */
+  scan: z
+    .object({
+      findings: z.array(z.object({ tool: ScanTool, rule: z.string(), severity: ScanSeverity, path: z.string(), line: z.number().int(), title: z.string(), detail: z.string(), inReview: z.boolean() })),
+      /** How many more there are than the list holds. */
+      more: z.number().int(),
+    })
+    .optional(),
   /** A re-review: the PR was reviewed before, so `diff` is only what changed since `since` (the commit our latest review read), unless `note` says the whole diff is here. `threads` are our own open threads, each with what the settle decision made of it; the reviewer answers the ones left `unsettled`. */
   rereview: z
     .object({

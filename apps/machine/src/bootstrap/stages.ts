@@ -65,7 +65,7 @@ import { type Grouping, withWriters, writerRoom } from "@hardness/application/bu
 import { groupsOf, independent, remaining } from "@hardness/domain/planning";
 import { removeNestedRepositories } from "@hardness/adapters/git";
 import { removeDiffFiles, writeDiffFiles } from "@hardness/application/review";
-import { defaultHead, hostProofWorkspace, inUseClones, isClone, localPrDiff, ownCommitsSince, removeClone, removeIgnored, reviewClone, syncPrHead } from "@hardness/adapters/git";
+import { defaultHead, hostProofWorkspace, inUseClones, isClone, localPrDiff, ownCommitsSince, prBaseOf, removeClone, removeIgnored, reviewClone, syncPrHead } from "@hardness/adapters/git";
 import { type ProofRig, type ProofScope, proofAppDeps, scopedAppDeps, scopedSteps } from "@hardness/application/projects";
 import type { DesignBudget } from "@hardness/domain/e2e";
 import type { Waiver } from "@hardness/domain/e2e";
@@ -942,6 +942,7 @@ export async function buildRealStages(
       localDiff: ({ repoPath, baseRef, worktree }) => localPrDiff(repoPath, baseRef, worktree),
       syncHead: syncPrHead,
       headOf: headCommit,
+      ...(changeScan ? { scan: { ...changeScan, baseOf: prBaseOf } } : {}),
       compliance,
       // The security, migration, infrastructure and second-opinion passes: sub-runs of their own packs, all at once beside the main review. Each reads a read-only clone of its own, cloned from the card's repository at the PR's head (what the main reviewer reads), so the card's folder is never touched; finding_confirm is bound late like Verify's decisions.
       helpers: {

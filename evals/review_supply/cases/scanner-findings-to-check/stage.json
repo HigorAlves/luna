@@ -1,0 +1,94 @@
+{
+  "schema": 3,
+  "stage": "review_supply",
+  "pack": "review_supply",
+  "attempt": 1,
+  "task": {
+    "id": "eval-review_supply-scanner-findings",
+    "title": "PR #53: A text table of users for the weekly report",
+    "description": "PR https://example.com/example/shop/pull/53 by @user-1.example, feature/user-report into main.",
+    "criteria": [
+      "PR #53 has a review with line-anchored findings"
+    ],
+    "repoPath": "fixtures/eval-api",
+    "branch": "feature/user-report",
+    "source": {
+      "kind": "github_pr",
+      "repo": "example/shop",
+      "number": 53,
+      "url": "https://example.com/example/shop/pull/53",
+      "headRef": "feature/user-report",
+      "baseRef": "main",
+      "authorAssociation": "CONTRIBUTOR"
+    }
+  },
+  "plan": null,
+  "decisions": [],
+  "bridge": [],
+  "priorFindings": [],
+  "context": {
+    "projectContext": null,
+    "testCases": [],
+    "baseCommit": null,
+    "ci": null,
+    "graph": null,
+    "review": {
+      "pr": {
+        "repo": "example/shop",
+        "number": 53,
+        "url": "https://example.com/example/shop/pull/53",
+        "title": "A text table of users for the weekly report",
+        "body": "Adds userReport(), which renders the users as a text table with report-kit 3.1.0 and text-pad 1.2.0.",
+        "author": "user-1.example",
+        "baseRef": "main",
+        "headRef": "feature/user-report"
+      },
+      "diff": "${diff:seed..pr}",
+      "files": [
+        {
+          "path": "package.json",
+          "additions": 5,
+          "deletions": 1
+        },
+        {
+          "path": "src/users.js",
+          "additions": 7,
+          "deletions": 0
+        }
+      ],
+      "existingComments": [],
+      "scan": {
+        "findings": [
+          {
+            "tool": "osv",
+            "rule": "GHSA-xxxx-eval-0001",
+            "severity": "high",
+            "path": "package-lock.json",
+            "line": 13,
+            "title": "report-kit 3.1.0: code injection through a table title",
+            "detail": "A table title is run as a template. Fixed in 3.1.1.\n\nFound by osv-scanner, rule GHSA-xxxx-eval-0001.",
+            "inReview": true
+          },
+          {
+            "tool": "osv",
+            "rule": "GHSA-xxxx-eval-0002",
+            "severity": "medium",
+            "path": "package-lock.json",
+            "line": 19,
+            "title": "text-pad 1.2.0: denial of service in padEnd",
+            "detail": "padEnd takes quadratic time in the length of its first argument. Text that a user controls can block the process. Fixed in 1.2.1.\n\nFound by osv-scanner, rule GHSA-xxxx-eval-0002.",
+            "inReview": false
+          }
+        ],
+        "more": 0
+      }
+    }
+  },
+  "limits": {
+    "maxTurns": 25,
+    "timeoutMs": 600000
+  },
+  "env": {
+    "LUNA_FACTORY": "1"
+  }
+}

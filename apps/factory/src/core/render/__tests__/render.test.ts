@@ -717,6 +717,17 @@ describe("renderPrompt", () => {
     expect(render()).not.toContain("Licence policy");
   });
 
+  it("lists what the security scanners found to a review pass that is given it, on one line each, and says nothing with none", () => {
+    const template = readFileSync(new URL("../../../../prompts/review_helper.md", import.meta.url), "utf8");
+    const pr = { repo: "o/a", number: 12, url: "https://github.com/o/a/pull/12", title: "Hash", body: "Adds it.", author: "them", baseRef: "main", headRef: "feat/hash" };
+    const review = { pr, diff: "diff --git a/a.ts b/a.ts\n+x", files: [{ path: "a.ts", additions: 1, deletions: 0 }], existingComments: [] };
+    const finding = { tool: "semgrep" as const, rule: "weak-hash", severity: "medium" as const, path: "a.ts", line: 1, title: "weak hash", detail: "MD5 is weak.\n\nFound by semgrep.", inReview: false };
+    const render = (scan?: { findings: Array<typeof finding>; more: number }) => renderPrompt({ pack: PACKS.review_security, input: { ...input, pack: "review_security", stage: "review_security", context: { projectContext: null, review: { ...review, ...(scan ? { scan } : {}) } } }, template });
+    const prompt = render({ findings: [finding, { ...finding, title: "eval runs text", severity: "high" as never, inReview: true }], more: 3 });
+    expect(prompt).toContain("Security scanners:\n- [to check] a.ts:1 (semgrep, weak-hash, medium): weak hash\n  MD5 is weak. Found by semgrep.\n- [in the review] a.ts:1 (semgrep, weak-hash, high): eval runs text\n- and 3 more");
+    expect(render()).not.toContain("Security scanners:");
+  });
+
   it("renders the same PR context for each review pass, with the pass's own role and an empty-findings exit", () => {
     const template = readFileSync(new URL("../../../../prompts/review_helper.md", import.meta.url), "utf8");
     const pr = { repo: "o/a", number: 12, url: "https://github.com/o/a/pull/12", title: "Export CSV", body: "Adds it.", author: "them", baseRef: "main", headRef: "feat/export" };

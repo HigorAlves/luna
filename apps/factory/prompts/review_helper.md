@@ -39,8 +39,12 @@ The machine fetched this pull request.
 4. Decide first if anything in the change is in scope for your lens.
    - When nothing is, answer at once with `findings: []` and a one-line `summary` that says so.
    - Then do not read further. Do not stretch your lens to find something.
+   - A `to check` line under `Security scanners` is always in scope.
 5. Otherwise review as your role says. Write one finding for each real problem.
-6. Skip what the comments already on the pull request say.
+6. The section can have a list `Security scanners`. A tool wrote it, and a tool can be wrong.
+   - `to check`: read the code at that line. Write a finding only when the problem is real, with the severity that your role gives it. Leave out a false alarm.
+   - `in the review`: the review has this finding already. Do not write it again.
+7. Skip what the comments already on the pull request say.
 
 ## Rules
 
