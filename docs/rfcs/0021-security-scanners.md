@@ -1,7 +1,7 @@
 # RFC 0021 — Security scanners in Build, Verify and code review
 
 - **Author:** Higor Alves
-- **Status:** Proposed (2026-12-29); set to Accepted when the last part is merged
+- **Status:** Accepted (2026-12-29); the last section says what is built
 - **Created:** 2026-12-29
 - **Discussion:** the PR that adds this file
 - **Related:** [RFC 0008](./0008-manager-and-compliance-agents.md) (alerts become tickets), [RFC 0009](./0009-sandbox-state-of-the-art.md) (the sandbox), [RFC 0015](./0015-headless-backend-for-luna-notch.md) (settings live in the machine)
@@ -177,3 +177,41 @@ One PR for each part. Each PR passes the checks alone.
 - **The free Semgrep rules read one file at a time.** They miss a problem that crosses files. The security pass still reads for that.
 - **The first daily scan of an old project** can find many problems. The limit of 10 tickets a day holds the flood.
 - **The download needs 315 MB.** With no network the machine uses the last copy and says how old it is.
+
+## What is built (2026-12-29)
+
+| Part | PR |
+|---|---|
+| 0 | #343 |
+| 1 | #344 |
+| 2 | #345 |
+| 3 | #346 |
+| 4 | #348 |
+| 5 | #349 |
+| 6 | #351 |
+| 7 | #352 |
+| 8 | #353, and the button in #351 |
+| 9 | #354 |
+
+What differs from the first text of this RFC, and what is open:
+
+- **The secret check guards each push of a ticket's branch,** not only the checkpoints of Build.
+- **No automatic answer passes a gate that the security scan stopped.** A person decides there.
+- **`gitleaks` does not read merge commits.** A secret that only a merge commit adds is not found in the change. The daily scan reads the tree, so it finds the secret after the merge.
+- **`generic-api-key` blocks a change, and it guesses.** In the measurement below, 4 of the 5 changes that would stop were its false alarms. A person accepts such a finding with the button.
+- **The review packs `review_security` and `review_iac` have no evals.** The new data in their prompts is not measured.
+- **No real ticket has run any of this.**
+
+The measurement used 75 past changes of three repositories:
+
+| Repository | Median | Slowest | Changes that would stop | False alarms |
+|---|---|---|---|---|
+| This one | 6.7 s | 36.6 s | 3 | 3 |
+| Second | 4.1 s | 17.0 s | 1 | 0 |
+| Third | 3.7 s | 28.7 s | 1 | 1 |
+
+A daily scan of a whole tree took 20 to 147 seconds on four repositories.
+
+### The CI of this repository
+
+The job `security` in `.github/workflows/validate.yml` runs `actionlint`, builds the scan image, and scans the change with the same use case as the machine. A serious finding fails the job. The job is not a required check, so a person can merge over a false alarm. The job `fresh-clone` also lists the known problems of the runner image. That list never fails, because Debian's packages change without a commit here.
