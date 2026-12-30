@@ -150,7 +150,9 @@ async function main(): Promise<void> {
         if (ran.code !== 0) failed("gitleaks", ran);
         return { findings: readGitleaks(parse("gitleaks", readFileSync(report, "utf8")), all).map((raw) => keyed(raw, lineOf(head, raw.path, raw.line), salt)) };
       }
-      if (git(["rev-list", "--count", `${base}..${head}`]).trim() === "0") return null;
+      // gitleaks counts only the commits that add text: with none, its "0 commits scanned" is not a scan that failed.
+      const adds = git(["log", "--format=", "--numstat", `${base}..${head}`]).split("\n").some((row) => Number.parseInt(row, 10) > 0);
+      if (!adds) return null;
       const ran = await run("gitleaks", ["git", gitDir, `--log-opts=${base}..${head}`, "--ignore-gitleaks-allow", ...common], root);
       if (ran.code !== 0 || !/\b[1-9]\d* commits scanned/.test(ran.stderr)) failed("gitleaks", ran);
       return {
