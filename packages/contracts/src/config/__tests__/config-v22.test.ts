@@ -365,3 +365,17 @@ describe("the guard a repository asks for", () => {
     expect(LunaConfig.safeParse({ sandbox: { guard: { mode: "block" } } }).success).toBe(false);
   });
 });
+
+describe("the security scan (`security`)", () => {
+  const ok = (security: unknown) => LunaConfig.safeParse({ security }).success;
+  it("is on for every project, stops a card from high, uses the four tools and scans the default branch daily", () => {
+    expect(FACTORY_DEFAULTS.security).toEqual({ scan: "block", block_severity: "high", tools: ["gitleaks", "osv", "trivy", "semgrep"], daily_scan: "on" });
+    for (const key of ["scan", "block_severity", "tools", "daily_scan"]) expect(CONSUMED_FROM[`security.${key}`]).toBe(23);
+  });
+
+  it("takes a project's own values over the defaults, and refuses what it does not know", () => {
+    expect(factoryConfigOf({ security: { scan: "notes", tools: ["gitleaks"] } }).security).toEqual({ scan: "notes", block_severity: "high", tools: ["gitleaks"], daily_scan: "on" });
+    for (const good of [{ scan: "off" }, { block_severity: "critical" }, { tools: [] }]) expect(ok(good), JSON.stringify(good)).toBe(true);
+    for (const bad of [{ scan: "on" }, { block_severity: "severe" }, { tools: ["snyk"] }, { scanner: "x" }]) expect(ok(bad), JSON.stringify(bad)).toBe(false);
+  });
+});

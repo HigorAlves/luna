@@ -102,6 +102,15 @@ describe("the projects routes", () => {
     expect(await a.send("POST", `/projects/${id}/settings/check`, { values: { verify: { e2e: { heal_rounds: 5 } } } })).toMatchObject({ status: 200, body: { ok: true } });
   });
 
+  it("take the security scan's settings for one project (`security`): saved and in force, and a bad value is an issue", async () => {
+    const a = app();
+    const id = (await a.get("/projects")).body.projects[0].id as string;
+    expect((await a.get(`/projects/${id}/settings`)).body.effective.security).toEqual({ scan: "block", block_severity: "high", tools: ["gitleaks", "osv", "trivy", "semgrep"], daily_scan: "on" });
+    const saved = await a.send("PATCH", `/projects/${id}/settings`, { security: { scan: "notes", tools: ["gitleaks", "osv"] } }, { "if-match": "1" });
+    expect(saved).toMatchObject({ status: 200, body: { rev: 2, values: { security: { scan: "notes" } }, effective: { security: { scan: "notes", block_severity: "high", tools: ["gitleaks", "osv"], daily_scan: "on" } } } });
+    expect(await a.send("PATCH", `/projects/${id}/settings`, { security: { tools: ["snyk"] } }, { "if-match": "2" })).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: ["security", "tools", "0"] }] } });
+  });
+
   it("take the Swagger page of one project's app (`verify.e2e.api.docs`): a path of the app, saved and in force, never another host's address", async () => {
     const a = app();
     const id = (await a.get("/projects")).body.projects[0].id as string;

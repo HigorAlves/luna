@@ -61,6 +61,11 @@ plan:
 ship:
   auto_merge: medium_when_review_required   # off | low | medium | medium_when_review_required (the default)
   preview: off
+security:                      # the scan of each change for secrets, vulnerable packages, bad settings and unsafe code; on without this section
+  scan: block                  # block (the default): a new serious finding goes back to Build | notes | off
+  block_severity: high         # critical | high | medium | low; a secret always counts
+  tools: [gitleaks, osv, trivy, semgrep]
+  daily_scan: on               # the default branch, once a day: each serious finding becomes a ticket
 sla:
   gate: 2d                     # a gate waiting on a person
   cycle: 3d                    # created to closed

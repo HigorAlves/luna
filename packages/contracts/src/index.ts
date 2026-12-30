@@ -24,6 +24,7 @@ export * from "./ticket/ticket.ts";
 export * from "./ticket/context-complete.ts";
 export * from "./stage/finding.ts";
 export * from "./stage/reports.ts";
+export * from "./stage/scan.ts";
 export * from "./card/card-events.ts";
 export * from "./stage/scoring.ts";
 export * from "./config/config-v22.ts";

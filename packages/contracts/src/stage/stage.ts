@@ -12,6 +12,7 @@ import { EconomyInput, ProposeContext } from "../economy/economy.ts";
 import { EngineBudgets, EngineId } from "../engines/engines.ts";
 import { EffortId } from "../models.ts";
 import { StageGuard } from "./guard.ts";
+import { ScanSeverity, ScanTool } from "./scan.ts";
 import { DesignConfig, EvidenceConfigV22, FactoryConfigInput, SecretNameSchema } from "../config/config-v22.ts";
 import { BridgedTool } from "../packs/mcp.ts";
 import { JiraSiteText } from "../jira/jira-site.ts";
@@ -129,6 +130,8 @@ export const Finding = z.object({
   resolution: z.object({ status: z.enum(["fixed", "kept", "dismissed", "waived"]), by: z.string(), commit: z.string().optional(), /** True when the machine worked the resolution out (a finding that stopped being raised), rather than a person or a stage saying so. */ inferred: z.boolean().optional() }).optional(),
   /** A design finding (RFC 0013): where in the frame and where in the build. */
   design: z.object({ source: z.enum(["parity", "a11y"]), frame: z.string().optional(), node: z.string().optional(), element: z.string(), viewport: z.string().optional(), state: z.string().optional(), kind: z.string(), expected: z.string().optional(), actual: z.string().optional() }).optional(),
+  /** A finding of the security scan (RFC 0021): its tool, how grave the tool says it is, and the keys that an exception is kept under. `person` when Build cannot repair it. */
+  scan: z.object({ tool: ScanTool, rule: z.string(), severity: ScanSeverity, keys: z.array(z.string()), person: z.boolean().optional() }).optional(),
   /** A review's confirmation was not sure of this finding: the gate shows it marked; the posted comment carries no mark. */
   unsure: z.boolean().optional(),
   /** A note about the review itself (no second opinion, a check it left unproved), for the report. It says nothing about the code, so it never goes to Build as a prior finding. */
