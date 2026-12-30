@@ -17,13 +17,16 @@ const workflow = read(".github/workflows/validate.yml") as { jobs: Record<string
 const checks = (read("luna.yaml") as { checks: Check[] }).checks;
 
 // What a card cannot run, or does not need to: CI's own setup, and the fresh-clone job, which builds docker images.
-const CI_ONLY = new Set(['node scripts/ci/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"', "pnpm install --frozen-lockfile", "git config --global user.email ci@example.invalid && git config --global user.name ci", "bash apps/machine/runner/build.sh", "pnpm --filter @hardness/machine smoke:sandbox"]);
+const CI_ONLY = new Set(['node scripts/ci/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"', "pnpm install --frozen-lockfile", "git config --global user.email ci@example.invalid && git config --global user.name ci", "bash apps/machine/runner/build.sh", "pnpm --filter @hardness/machine smoke:sandbox", "scripts/ci/image-report.sh hardness-runner:dev"]);
+// The machine scans each card itself (RFC 0021), and the runner image has no actionlint and no docker.
+const CI_ONLY_JOBS = new Set(["security"]);
 
 describe("luna.yaml's checks follow validate.yml", () => {
   it("has a check for every step CI runs, with the same command and folder", () => {
     const declared = new Set(checks.map((check) => `${check.cwd ?? "."}::${check.run}`));
     const missing: string[] = [];
     for (const [jobName, job] of Object.entries(workflow.jobs)) {
+      if (CI_ONLY_JOBS.has(jobName)) continue;
       const cwd = job.defaults?.run?.["working-directory"] ?? ".";
       for (const step of job.steps ?? []) {
         if (!step.run || CI_ONLY.has(step.run.trim())) continue;
