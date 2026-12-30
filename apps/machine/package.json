@@ -23,6 +23,7 @@
     "runner-video:build": "bash runner/build.sh --video",
     "runner-video:smoke": "bash runner-video/smoke.sh",
     "smoke:sandbox": "tsx --conditions=development scripts/smoke-sandbox.mjs",
+    "scan:change": "tsx --conditions=development scripts/scan-change.ts",
     "relay:smoke": "tsx --conditions=development runner/egress/relay-smoke.ts",
     "golden": "node scripts/golden-task.mjs",
     "gates": "tsx --conditions=development scripts/github-gates.mjs",
