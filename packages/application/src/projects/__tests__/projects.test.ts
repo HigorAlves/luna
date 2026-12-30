@@ -50,6 +50,7 @@ function world(paths: Record<string, string> = {}, over: { machinePolicy?: Retur
       put: async (key, name, value) => void (secretValues.get(key) ?? secretValues.set(key, new Map()).get(key)!).set(name, value),
       remove: async (key, name) => void secretValues.get(key)?.delete(name),
     },
+    scanExceptions: { list: async () => [], remove: async () => false },
     tell: (message) => void sent.push(message),
   });
   return { projects, planner, store, rows, settings, sent, cloned, secretValues };
@@ -182,7 +183,7 @@ describe("Projects", () => {
       const row = await w0.settings.get(key);
       await w0.settings.save(key, { ...row!.values, jira: { ...(row!.values.jira as object), ...entry } }, row!.source, row!.importedAt);
     };
-    const wired = new Projects({ planner: w0.planner, directory: new ProjectDirectory(w0.planner), settings: w0.settings, machinePolicy: null, checkouts: async () => [{ repo: "github.com/acme/app", path: app }], checkoutOf: async () => app, remembered: async () => [], secrets: { names: async () => [], put: async () => {}, remove: async () => {} }, tell: () => {}, absorbJira: absorb });
+    const wired = new Projects({ planner: w0.planner, directory: new ProjectDirectory(w0.planner), settings: w0.settings, machinePolicy: null, checkouts: async () => [{ repo: "github.com/acme/app", path: app }], checkoutOf: async () => app, remembered: async () => [], secrets: { names: async () => [], put: async () => {}, remove: async () => {} }, scanExceptions: { list: async () => [], remove: async () => false }, tell: () => {}, absorbJira: absorb });
     const [p] = await wired.list();
     // A stale rev is refused before anything moves.
     await expect(wired.patchSettings(p!.id, { jira: { project: "NEW" } }, 9)).rejects.toBeInstanceOf(StaleSettingsError);

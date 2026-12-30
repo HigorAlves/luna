@@ -15,6 +15,8 @@ import { FakePlannerStore } from "@hardness/testing/planner-fakes";
 import { projectsErrors, projectsRoutes } from "../projects.routes.ts";
 import { diskGit } from "@hardness/testing/disk-git";
 
+const EXCEPTION = { id: "0c2f7a52-7a1b-4c55-9b3e-3f1d2a6b8c90", kind: "accepted" as const, reason: "an internal tool", tool: "semgrep" as const, rule: "no-eval", path: "a.js", title: "eval runs text", taskId: null, at: "2026-12-29T12:00:00.000Z" };
+
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -28,6 +30,7 @@ function app(clone?: (repo: string) => Promise<void>) {
   const settings = new ProjectSettings({ git: diskGit, store: memoryProjectSettings(), addressOf: async (path) => (path === dir ? "github.com/acme/app" : null), warn: () => {} });
   const secrets = new Map<string, string>();
   const sent: unknown[] = [];
+  const exceptions = [EXCEPTION];
   const planner = new Planner(new FakePlannerStore());
   const projects = new Projects({
     planner,
@@ -39,6 +42,7 @@ function app(clone?: (repo: string) => Promise<void>) {
     ...(clone ? { clone } : {}),
     remembered: async () => [],
     secrets: { names: async () => [...secrets.keys()], put: async (_k, name, value) => void secrets.set(name, value), remove: async (_k, name) => void secrets.delete(name) },
+    scanExceptions: { list: async (key) => (key === "github.com/acme/app" ? exceptions : []), remove: async (_key, id) => exceptions.splice(0, exceptions[0]?.id === id ? 1 : 0).length === 1 },
     tell: (message) => void sent.push(message),
   });
   return { ...areaApp({ routes: projectsRoutes(projects, memorySendOnce()), onError: projectsErrors }), dir, secrets, sent };
@@ -146,6 +150,17 @@ describe("the projects routes", () => {
     expect((await a.send("DELETE", `/projects/${id}/secrets/NPM_TOKEN`)).status).toBe(204);
     expect((await a.get(`/projects/${id}/settings`)).body.secrets).toEqual([]);
     expect((await a.get("/projects/11111111-1111-4111-8111-111111111111")).status).toBe(404);
+  });
+
+  it("list what a person accepted of the security scan, and take one away", async () => {
+    const a = app();
+    const id = (await a.get("/projects")).body.projects[0].id as string;
+    expect(await a.get(`/projects/${id}/scan/exceptions`)).toMatchObject({ status: 200, body: { exceptions: [EXCEPTION] } });
+    expect((await a.send("DELETE", `/projects/${id}/scan/exceptions/not-an-id`)).status).toBe(400);
+    for (let i = 0; i < 2; i++) expect((await a.send("DELETE", `/projects/${id}/scan/exceptions/${EXCEPTION.id}`)).status).toBe(204);
+    expect((await a.get(`/projects/${id}/scan/exceptions`)).body).toEqual({ exceptions: [] });
+    expect(a.sent.filter((m) => (m as { type: string }).type === "project.changed")).toHaveLength(1);
+    expect((await a.get("/projects/11111111-1111-4111-8111-111111111111/scan/exceptions")).status).toBe(404);
   });
 
   it("edit the project's fields at its rev, 409 stale_rev with current", async () => {

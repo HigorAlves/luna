@@ -36,3 +36,18 @@ export const ScanReport = z.object({
   findings: z.array(ScanFinding).max(20_000),
 });
 export type ScanReport = z.infer<typeof ScanReport>;
+
+/** What a person accepted of the scan in a project: a false alarm, or a problem that is real and allowed. The next scans do not report it. */
+export const ScanException = z.object({
+  id: z.string(),
+  kind: z.enum(["false_alarm", "accepted"]),
+  reason: z.string(),
+  tool: ScanTool,
+  rule: z.string(),
+  path: z.string(),
+  title: z.string(),
+  /** The ticket where a person accepted it. */
+  taskId: z.string().nullable(),
+  at: z.string(),
+});
+export type ScanException = z.infer<typeof ScanException>;

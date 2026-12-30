@@ -126,6 +126,13 @@ export function designOf(events: readonly EventRow[], approvals: readonly Approv
   return { report, kept };
 }
 
+/** The findings with those of the security scan that a person accepted since the last verifying run marked as waived. */
+function withAccepted(findings: Finding[], events: readonly EventRow[]): Finding[] {
+  const since = events.findLastIndex((e) => e.kind === "stage.finished" && e.payload.stage === "verifying");
+  const accepted = new Set(events.slice(since + 1).flatMap((e) => (e.kind === "scan.accepted" ? [e.payload.id] : [])));
+  return findings.map((f) => (accepted.has(f.id) ? { ...f, resolution: { status: "waived" as const, by: "person" } } : f));
+}
+
 /** One line for each tool of the security scan, as Verify wrote them (`verify/stages/scan-join.ts`); undefined for a card that was not scanned. */
 function securityLinesOf(detail: Record<string, unknown> | undefined): string[] | undefined {
   const lines = objectOf(detail?.security)?.lines;
@@ -142,7 +149,7 @@ export function prFactsOf(task: TaskRow, runs: readonly StageRunRow[], events: r
   return {
     ...(design ? { design } : {}),
     ...(security ? { security } : {}),
-    findings: findingsOf(last?.detail).filter((f) => !f.resolution && severityOf(f.severity) !== "blocker"),
+    findings: withAccepted(findingsOf(last?.detail), events).filter((f) => !f.resolution && severityOf(f.severity) !== "blocker"),
     outOfMap: build?.declaredFiles ?? [],
     tests: new Map((build?.tests ?? []).flatMap((t) => (t.file ? [[t.scenario, t.file] as [string, string]] : []))),
   };
@@ -169,7 +176,7 @@ export function verifyReportOf(task: TaskRow, runs: readonly StageRunRow[], even
       earlier.push({ ...found, resolution: { status: "fixed", by: "implementer", inferred: true, ...(commit ? { commit } : {}) } });
     }
   }
-  const findings = mergeDuplicateFindings([...earlier, ...findingsOf(last?.detail)]);
+  const findings = mergeDuplicateFindings([...earlier, ...withAccepted(findingsOf(last?.detail), events)]);
 
   const e2e = all.filter((f) => f.stage === "e2e").at(-1);
   const results = Array.isArray(last?.detail.results) ? last.detail.results : [];

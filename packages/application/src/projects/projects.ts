@@ -1,13 +1,14 @@
 // Projects (RFC 0015, B9): a project is one GitHub repository, its id the planner `project` entity's (one per repository, made the first time the machine
 // lists the repository). Its settings are what its luna.yaml held, kept in the database (`ProjectSettings`) and changed here: a JSON merge patch at their
 // rev, a check that saves nothing, an import of the file on request, a reset. Its secrets are write-only. No host path ever leaves through here.
-import { FACTORY_DEFAULTS, LunaConfig, type MachinePolicy, type PlannerItem, type Project, type ProjectEditInput, type ProjectSettingsView, type SettingsCheckResult, type SettingsIssue, secretNameProblem } from "@hardness/contracts";
+import { FACTORY_DEFAULTS, LunaConfig, type MachinePolicy, type PlannerItem, type Project, type ProjectEditInput, type ProjectSettingsView, type ScanException, type SettingsCheckResult, type SettingsIssue, secretNameProblem } from "@hardness/contracts";
 
 import { parseRepo } from "@hardness/domain/github";
 import { isProjectActive, mergePatch } from "@hardness/domain/projects";
 import { policyOf, unknownKeysOf, validateLunaConfig } from "@hardness/domain/projects";
 import { PolicyParseError } from "@hardness/domain/projects";
 import { boundSandbox } from "@hardness/domain/shared";
+import type { ScanExceptions } from "@application/scan/exceptions.ts";
 import type { Planner } from "@application/tickets/planner.ts";
 import { GITHUB, type ProjectDirectory } from "./project-directory.ts";
 import { type ProjectSettings, type ProjectSettingsRow, StaleSettingsError, checkedValues, settingsKey, wireSource } from "./project-settings.ts";
@@ -57,6 +58,8 @@ export interface ProjectsDeps {
   /** Starts a clone of `github.com/owner/name` into the repositories folder; absent, `clone: true` is refused. */
   clone?: (repo: string) => Promise<void>;
   secrets: ProjectSecretsPort;
+  /** What a person accepted of the security scan, by project (RFC 0021). */
+  scanExceptions: Pick<ScanExceptions, "list" | "remove">;
   /** Moves the `settings/jira` entry that waits for this repository into its settings, before a person's edit of its `jira` block is laid on them. */
   absorbJira?: (key: string) => Promise<void>;
   /** Tells the stream a project changed. */
@@ -248,6 +251,14 @@ export class Projects {
     const { key } = await this.where(id);
     await this.deps.secrets.remove(key, name);
     this.deps.tell({ type: "project.changed", id });
+  }
+
+  async scanExceptions(id: string): Promise<ScanException[]> {
+    return this.deps.scanExceptions.list((await this.where(id)).key);
+  }
+
+  async removeScanException(id: string, exceptionId: string): Promise<void> {
+    if (await this.deps.scanExceptions.remove((await this.where(id)).key, exceptionId)) this.deps.tell({ type: "project.changed", id });
   }
 
   private async project(id: string): Promise<{ item: PlannerItem; repo: string }> {

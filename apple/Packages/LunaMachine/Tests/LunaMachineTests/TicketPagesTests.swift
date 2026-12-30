@@ -185,6 +185,21 @@ struct TicketPagesTests {
         #expect(page.settled.first?.how == "dismissed by ana" && page.pr?.number == 4 && page.isReady)
     }
 
+    @Test func theScansFindingsAreTheOpenGatesElseTheReports() throws {
+        let scan: WireValue = ["tool": "gitleaks", "rule": "github-pat", "severity": "critical", "keys": ["k"]]
+        let onGate: WireValue = [["id": "s1", "title": "a secret", "severity": "security", "path": "a.js", "line": 3, "body": "b", "scan": scan],
+                                 ["id": "s2", "title": "old", "severity": "security", "path": "b.js", "line": 1, "scan": scan, "resolution": ["status": "waived", "by": "person"]],
+                                 ["id": "r1", "title": "a review's", "severity": "bug", "path": "c.js", "line": 1]]
+        let stopped = try #require(ScanPage(TicketFixture.ticket(["state": "escalated", "gate": ["id": "g", "state": "escalated", "requested": ["findings": onGate]]])))
+        #expect(stopped.open.map(\.id) == ["s1"] && stopped.open[0].place == "a.js:3" && stopped.open[0].tool == "gitleaks" && stopped.open[0].level == "critical")
+        #expect(stopped.accepted.map(\.id) == ["s2"])
+        let d = detail(["state": "awaiting_ship"], ["reports": ["build": nil, "verify": ["findings": onGate]]])
+        #expect(ScanPage(d.task, d)?.open.map(\.id) == ["s1"])
+        let result = ResultPage(d.task, d)
+        #expect(result.findings.map(\.id) == ["r1"] && result.settled.isEmpty, "the scan's have a list of their own")
+        #expect(ScanPage(TicketFixture.ticket([:])) == nil)
+    }
+
     @Test func theDesignPagePutsEachFindingOnItsFrame() throws {
         let design: WireValue = ["parity": ["frames": [["frame": "F", "node": "1:2", "viewport": "desktop", "name": "Home", "status": "compared", "diffRatio": 0.031],
                                                        ["frame": "G", "node": "3:4", "name": "Empty", "status": "skipped", "reason": "no capture"]]],

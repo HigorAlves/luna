@@ -26,6 +26,7 @@ export const projectsArea: AreaFactory = (m) => {
     },
     // The owner's old secret files of a checkout are imported the first time its names are read.
     secrets: { names: (key, path) => (path ? store.names(path) : files.names(key)), put: (key, name, value) => files.put(key, name, value), remove: (key, name) => files.remove(key, name) },
+    scanExceptions: m.scanExceptions,
     // A person's edit of a repository's Jira lands on what an entry of settings/jira that waits for it says.
     absorbJira: async (key) => void (await moveJiraRepo({ port: m.settings.port("jira"), settings: m.policies.settings, checkoutOf: (repo) => m.checkoutOf(repo) }, key, { force: true })),
     tell: (message) => m.bus.publish(message),

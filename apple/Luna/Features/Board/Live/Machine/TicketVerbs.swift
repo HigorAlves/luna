@@ -359,6 +359,15 @@ final class TicketVerbs {
         }
     }
 
+    func acceptScan(_ ticket: MachineTicket, _ finding: ScanPage.Finding, _ kind: TicketScanAcceptance.Kind) -> KeyPrompt {
+        let target = target(ticket)
+        return words(target, kind == .accepted ? "Accept “\(finding.title)” in this project" : "“\(finding.title)” is a false alarm", verb: "Accept", hint: "Why; no later scan of the project reports it", needed: "Say why", holds: still(ticket)) { [weak self] t, reason in
+            let acceptance = TicketScanAcceptance(kind, reason: reason)
+            guard acceptance.isWhole else { self?.store().refuse("A reason is 3 to 500 characters."); return }
+            self?.send { try await $0.acceptScanFinding(ticket: t.id, finding.id, acceptance) }
+        }
+    }
+
     func addFinding(_ ticket: MachineTicket, _ finding: TicketNewFinding) {
         let key = UUID().uuidString.lowercased()
         send { try await $0.addFinding(ticket: ticket.id, finding, key: key) }

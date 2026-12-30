@@ -575,7 +575,8 @@ public struct ResultPage: Equatable, Sendable {
         let summary = [detail?.latest("awaiting_ship")?.requested["pack"], asked["pack"], asked["evidence"]].compactMap { $0?["diffSummary"] }.first
         what = summary?["what"]?.text ?? ticket.card.evidence?.summary
         why = summary?["why"]?.text
-        let all = detail?.reports?.verify?.findings ?? []
+        // The security scan's have a page of their own (`ScanPage`).
+        let all = (detail?.reports?.verify?.findings ?? []).filter { $0.scan == nil }
         findings = Self.levels.flatMap { level in
             all.filter { $0.resolution == nil && Self.level($0.severity) == level }.enumerated().map { i, f in
                 Finding(id: f.id.isEmpty ? "\(level)-\(i)" : f.id, level: level, title: f.title, place: f.path.isEmpty ? nil : "\(f.path):\(f.line)", criterion: f.criterion, unsure: f.unsure, body: f.body)
@@ -598,6 +599,35 @@ public struct ResultPage: Equatable, Sendable {
     public static func == (a: ResultPage, b: ResultPage) -> Bool {
         (a.releaseQuestion, a.isHighRisk, a.checklist, a.what, a.why) == (b.releaseQuestion, b.isHighRisk, b.checklist, b.what, b.why)
             && (a.findings, a.review, a.pr, a.isReady) == (b.findings, b.review, b.pr, b.isReady) && a.settled.elementsEqual(b.settled) { $0 == $1 }
+    }
+}
+
+/// What the security scan found: the open gate's findings, else the last Verify's.
+public struct ScanPage: Equatable, Sendable {
+    public struct Finding: Equatable, Sendable, Identifiable {
+        public let id: String
+        /// The scanner, by its name.
+        public let tool: String
+        /// How grave the scanner says it is.
+        public let level: String
+        public let title: String
+        public let place: String?
+        public let body: String?
+    }
+    public let open: [Finding]
+    /// The ones that a person accepted.
+    public let accepted: [Finding]
+
+    public init?(_ ticket: MachineTicket, _ detail: TicketDetail? = nil) {
+        let asked = detail?.open?.requested ?? ticket.card.requested ?? [:]
+        let gate = (asked["findings"]?.list ?? []).compactMap { try? $0.decoded(as: TicketReports.Finding.self) }.filter { $0.scan != nil }
+        let all = gate.isEmpty ? (detail?.reports?.verify?.findings ?? []).filter { $0.scan != nil } : gate
+        guard !all.isEmpty else { return nil }
+        let rows = all.map { f in
+            (f.resolution != nil, Finding(id: f.id, tool: f.scan?.tool ?? "", level: f.scan?.severity ?? "", title: f.title, place: f.path.isEmpty ? nil : "\(f.path):\(f.line)", body: f.body))
+        }
+        open = rows.filter { !$0.0 }.map(\.1)
+        accepted = rows.filter { $0.0 }.map(\.1)
     }
 }
 

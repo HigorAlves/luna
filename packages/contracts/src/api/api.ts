@@ -370,6 +370,10 @@ export type DecisionInput = z.infer<typeof DecisionInput>;
 export const WaiveDesignFindingInput = z.object({ kind: z.enum(["not_a_difference", "accepted"]), reason: z.string().trim().min(3).max(500) });
 export type WaiveDesignFindingInput = z.infer<typeof WaiveDesignFindingInput>;
 
+/** `POST /tasks/:id/scan/findings/:findingId/accept` (RFC 0021): `false_alarm` says the scanner was wrong, `accepted` says the problem is real and allowed. It holds for the project. A reason is required. */
+export const AcceptScanFindingInput = z.object({ kind: z.enum(["false_alarm", "accepted"]), reason: z.string().trim().min(3).max(500) });
+export type AcceptScanFindingInput = z.infer<typeof AcceptScanFindingInput>;
+
 /** `POST /tasks/:id/escalation-reason`: a person corrects the reason Build's escalation was decided with. The six reasons only; the correction labels the decision record and moves nothing. */
 export const EscalationReasonInput = z.object({ reason: z.enum(["plan_wrong", "env_broken", "flaky_tests", "too_complex", "undeclared_scope", "other"]) });
 export type EscalationReasonInput = z.infer<typeof EscalationReasonInput>;

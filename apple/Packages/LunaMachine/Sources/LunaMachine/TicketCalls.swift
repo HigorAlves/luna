@@ -96,6 +96,9 @@ extension MachineClient {
     public func waiveDesignFinding(ticket id: String, _ finding: String, _ waiver: TicketWaiver) async throws -> MachineTicket {
         try await send("POST", TicketPaths.ticket(id).appending("design", "findings", finding, "waive"), body: waiver, wait: Self.writeTimeout)
     }
+    public func acceptScanFinding(ticket id: String, _ finding: String, _ acceptance: TicketScanAcceptance) async throws -> MachineTicket {
+        try await send("POST", TicketPaths.ticket(id).appending("scan", "findings", finding, "accept"), body: acceptance, wait: Self.writeTimeout)
+    }
     public func addFinding(ticket id: String, _ finding: TicketNewFinding, key: String) async throws -> MachineTicket {
         try await send("POST", TicketPaths.ticket(id).appending("findings"), body: finding, .key(key), wait: Self.writeTimeout)
     }
@@ -281,6 +284,21 @@ public struct TicketWaiver: Encodable, Equatable, Sendable {
         /// The reviewer was wrong.
         case notADifference = "not_a_difference"
         /// The difference is real, and allowed.
+        case accepted
+    }
+    public let kind: Kind
+    public let reason: String
+    public init(_ kind: Kind, reason: String) { (self.kind, self.reason) = (kind, reason) }
+    /// The machine takes 3 to 500 characters.
+    public var isWhole: Bool { (3...500).contains(reason.trimmingCharacters(in: .whitespacesAndNewlines).count) }
+}
+
+/// A finding of the security scan that the project lets through.
+public struct TicketScanAcceptance: Encodable, Equatable, Sendable {
+    public enum Kind: String, Encodable, CaseIterable, Sendable {
+        /// The scanner was wrong.
+        case falseAlarm = "false_alarm"
+        /// The problem is real, and allowed.
         case accepted
     }
     public let kind: Kind

@@ -59,6 +59,7 @@ import { AddGitHubActivity1796700000000 } from "./1796700000000-AddGitHubActivit
 import { AddChangeSets1796800000000 } from "./1796800000000-AddChangeSets.ts";
 import { AddAgentTokens1796900000000 } from "./1796900000000-AddAgentTokens.ts";
 import { AddAgentTokenScope1797000000000 } from "./1797000000000-AddAgentTokenScope.ts";
+import { AddScanExceptions1797100000000 } from "./1797100000000-AddScanExceptions.ts";
 
 export const MIGRATIONS: Function[] = [
   Init1792712166445,
@@ -121,4 +122,5 @@ export const MIGRATIONS: Function[] = [
   AddChangeSets1796800000000,
   AddAgentTokens1796900000000,
   AddAgentTokenScope1797000000000,
+  AddScanExceptions1797100000000,
 ];

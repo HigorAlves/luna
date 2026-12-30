@@ -97,6 +97,18 @@ struct MachineBoardSnapshot {
         try await write("board-away", width: 1440, height: 820) { board(away) }
     }
 
+    @Test func renderTheSecurityScan() async throws {
+        let scan = { (tool: WireValue, severity: WireValue) -> WireValue in ["tool": tool, "rule": "r", "severity": severity, "keys": ["k"]] }
+        let findings: WireValue = [
+            ["id": "s1", "title": "A GitHub token is in the code", "severity": "security", "path": "src/release/token.ts", "line": 12, "scan": scan("gitleaks", "critical"),
+             "body": "An earlier commit still holds it. Revoke the secret, and take the commit out of the branch."],
+            ["id": "s2", "title": "lodash 4.17.15 has 7 known vulnerabilities", "severity": "suggestion", "path": "pnpm-lock.yaml", "line": 2210, "scan": scan("osv", "medium"), "body": "Fixed in 4.17.21."],
+            ["id": "s3", "title": "The image runs as root", "severity": "security", "path": "Dockerfile", "line": 1, "scan": scan("trivy", "high"), "resolution": ["status": "waived", "by": "person"]]]
+        let ticket = try TicketJSON.wire(["state": "escalated", "waitingOnYou": true, "gate": ["id": "g", "state": "escalated", "requested": ["findings": findings]]]).decoded(as: MachineTicket.self)
+        let page = try #require(ScanPage(ticket))
+        try await write("ticket-scan", width: 680, height: 330) { TicketScanView(page: page, canAccept: true) { _, _ in }.padding(16) }
+    }
+
     @Test func renderWhatWasntMade() async throws {
         let nav = BoardNavigator.shared, was = nav.band
         nav.band = .board
