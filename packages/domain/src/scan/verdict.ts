@@ -1,5 +1,5 @@
 // What a scan means for a card (RFC 0021): which findings stop it, which are notes, which only a person can settle. No model decides any of it. Pure.
-import type { FactoryConfig, Finding, ScanFinding, ScanReport, ScanSeverity, ScanTool } from "@hardness/contracts";
+import { type FactoryConfig, type Finding, type ScanFinding, type ScanReport, type ScanSeverity, type ScanTool, findingId } from "@hardness/contracts";
 
 import { safe } from "@domain/shared/sanitize/safe.ts";
 
@@ -22,13 +22,14 @@ function findingOf(group: readonly ScanFinding[], serious: boolean): Finding {
   const lines = first.package
     ? group.map((f) => `- ${f.rule} (${f.severity}): ${f.detail}${f.url ? ` ${f.url}` : ""}`)
     : [first.detail, ...(first.secret && !first.secret.atHead ? [`The commit ${(first.secret.commit ?? "").slice(0, 12)} still holds it. Revoke the secret, and take the commit out of the branch.`] : []), ...(first.url ? [first.url] : [])];
+  const at = { path: first.path, line: first.line, title: title.slice(0, 300) };
   return {
-    path: first.path,
-    line: first.line,
+    // Its own id: a person accepts a finding by it, on the gate as in the report.
+    id: findingId(at),
+    ...at,
     start_line: null,
     severity: serious ? "security" : "suggestion",
     category: "security",
-    title: title.slice(0, 300),
     body: [...lines, "", `Found by ${first.tool === "osv" ? "osv-scanner" : first.tool}, rule ${first.rule}.`].join("\n").slice(0, 4000),
     suggestion_code: null,
     confidence: 1,

@@ -23961,6 +23961,62 @@
           "message"
         ]
       },
+      "ScanException": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "false_alarm",
+              "accepted"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string",
+            "enum": [
+              "gitleaks",
+              "osv",
+              "trivy",
+              "semgrep"
+            ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "reason",
+          "tool",
+          "rule",
+          "path",
+          "title",
+          "taskId",
+          "at"
+        ]
+      },
       "SuggestionChoice": {
         "type": "object",
         "properties": {
@@ -41593,6 +41649,149 @@
         }
       }
     },
+    "/tasks/{id}/scan/findings/{findingId}/accept": {
+      "post": {
+        "operationId": "acceptScanFinding",
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Accept a finding of the security scan",
+        "description": "A person accepts one finding of the security scan, with a kind and a reason. The project keeps it: no later scan of it reports the finding. The ticket does not move; answer its gate next. A finding that the scan did not make is a 404.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "b933eac0-7593-4564-ac9b-906df1577792",
+              "description": "The task's id (a UUID)"
+            },
+            "required": true,
+            "description": "The task's id (a UUID)",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The finding's id (cut to 200 characters)"
+            },
+            "required": true,
+            "description": "The finding's id (cut to 200 characters)",
+            "name": "findingId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "false_alarm",
+                      "accepted"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The card or item is not in a state that allows this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tasks/{id}/findings": {
       "post": {
         "operationId": "addFinding",
@@ -58563,6 +58762,202 @@
             "required": true,
             "description": "The secret's name, as the settings name it",
             "name": "name",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Gone, or never there"
+          },
+          "400": {
+            "description": "The request is not valid (`invalid_request` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/scan/exceptions": {
+      "get": {
+        "operationId": "listScanExceptions",
+        "tags": [
+          "Projects"
+        ],
+        "summary": "What a person accepted of the security scan",
+        "description": "The findings that a person accepted in this project, newest first. A scan of the project does not report them.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "b933eac0-7593-4564-ac9b-906df1577792",
+              "description": "The project's id: its planner project's"
+            },
+            "required": true,
+            "description": "The project's id: its planner project's",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The exceptions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "exceptions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ScanException"
+                      }
+                    }
+                  },
+                  "required": [
+                    "exceptions"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`unauthorized`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A foreign `Host` or `Origin` (`forbidden_host`, `forbidden_origin`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing by that id (`not_found` and the route's own codes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json` (`unsupported_media_type`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The machine failed (`internal`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/scan/exceptions/{exceptionId}": {
+      "delete": {
+        "operationId": "deleteScanException",
+        "tags": [
+          "Projects"
+        ],
+        "summary": "Take an exception away",
+        "description": "The next scan reports the finding again.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "b933eac0-7593-4564-ac9b-906df1577792",
+              "description": "The project's id: its planner project's"
+            },
+            "required": true,
+            "description": "The project's id: its planner project's",
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "example": "0c2f7a52-7a1b-4c55-9b3e-3f1d2a6b8c90",
+              "description": "The exception's id, as the list gives it"
+            },
+            "required": true,
+            "description": "The exception's id, as the list gives it",
+            "name": "exceptionId",
             "in": "path"
           }
         ],

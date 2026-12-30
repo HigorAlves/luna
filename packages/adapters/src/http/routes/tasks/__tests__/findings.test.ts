@@ -18,6 +18,7 @@ let db: DataSource;
 let stubs: StubStages;
 let stateDir: string;
 const learned: Array<[string, string, unknown]> = [];
+const accepted: unknown[] = [];
 
 beforeAll(async () => {
   db = await freshTestDatabase();
@@ -34,10 +35,11 @@ const post = (path: string, body?: unknown) => app().request(path, { method: "PO
 beforeEach(async () => {
   await db.query("truncate tasks cascade");
   learned.length = 0;
+  accepted.length = 0;
   stateDir = await mkdtemp(join(tmpdir(), "findings-"));
   stubs = new StubStages();
   const truth = new DecisionTruth({ setTruth: async (p, id, t) => (learned.push([p, id, t.label]), true), read: async () => ({ answer: {} }) as never }, { told: async () => {} });
-  pipeline = new TestPipeline(db, stubs.runnerFor, { inline: true, policies: { for: async () => PREVIEW_ON }, hasConfig: () => true, truth, retroOutputs: { stateDir, facts: async () => null } });
+  pipeline = new TestPipeline(db, stubs.runnerFor, { inline: true, policies: { for: async () => PREVIEW_ON }, hasConfig: () => true, truth, retroOutputs: { stateDir, facts: async () => null }, scanExceptions: { accept: async (repoPath, f, input) => void accepted.push([repoPath, f.title, input]) } });
 });
 
 /** A card watched at awaiting_ship (no gate open) whose last Verify classified two findings. */
@@ -97,5 +99,19 @@ describe("a dismissed or added finding", () => {
     expect(file.added[0]).toMatchObject({ severity: "should_fix", path: "src/a.ts", line: 3 });
     expect(file.added[0].title).not.toContain("<b>");
     expect((await post(`/tasks/${id}/findings`, { title: "x", severity: "huge" })).status).toBe(400);
+  });
+});
+
+describe("an accepted finding of the security scan", () => {
+  it("takes a kind and a reason, and is 404 for a finding that the scan did not make", async () => {
+    stubs.plan("verifying", { outcome: "pass", detail: { findings: [{ id: "F1", path: "a.js", line: 1, severity: "suggestion", title: "weak hash", body: "b", confidence: 1, scan: { tool: "semgrep", rule: "weak-hash", severity: "low", keys: ["1".repeat(32)] } }] } });
+    const { id } = await pipeline.createTask({ title: "Login", criteria: ["x"], repoPath: "/repo" });
+    await pipeline.start(id);
+    await pipeline.decide(id, "approved", undefined, undefined, { approver: "ana" });
+    expect((await post(`/tasks/${id}/scan/findings/F1/accept`, { kind: "accepted", reason: "ok" })).status).toBe(400);
+    expect((await post(`/tasks/${id}/scan/findings/F1/accept`, { kind: "wrong", reason: "known here" })).status).toBe(400);
+    expect((await post(`/tasks/${id}/scan/findings/F2/accept`, { kind: "accepted", reason: "known here" })).status).toBe(404);
+    expect((await post(`/tasks/${id}/scan/findings/F1/accept`, { kind: "false_alarm", reason: "known here" })).status).toBe(200);
+    expect(accepted).toEqual([["/repo", "weak hash", { kind: "false_alarm", reason: "known here" }]]);
   });
 });

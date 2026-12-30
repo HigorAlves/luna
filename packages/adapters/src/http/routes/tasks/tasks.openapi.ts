@@ -3,7 +3,7 @@
 import {
   AddFindingInput, AnswersInput, ArchiveInput, ArtifactKind, type Approval, type Artifact, type BuildProgress, CardEventName, ContextInput, DecisionInput, DedupAnswerInput, DismissFindingInput,
   EditCasesInput, EditPlanInput, EditRecordInput, EditStagesInput, EngineId, BudgetInput, EscalationReasonInput, EvidenceFeedbackInput, GateHoldInput, MergeCardInput, NewTaskInput, type ShipView, type StageRun, type TaskDetail,
-  type TaskDiff, type TaskDiffFile, ENTRY_KINDS, type TaskEngine, type TaskTimeline, type TimelineEntry, type TimelineStageView, type TaskEvent, type TaskPlan, type TaskPr, type TaskPrRef, type TaskPrView, type TaskProblem, type TaskQuestion, type TaskTests, type CriterionStatus, COLUMNS, PackId, TaskReports, TaskState, UpdateTaskInput, WaiveDesignFindingInput,
+  type TaskDiff, type TaskDiffFile, AcceptScanFindingInput, ENTRY_KINDS, type TaskEngine, type TaskTimeline, type TimelineEntry, type TimelineStageView, type TaskEvent, type TaskPlan, type TaskPr, type TaskPrRef, type TaskPrView, type TaskProblem, type TaskQuestion, type TaskTests, type CriterionStatus, COLUMNS, PackId, TaskReports, TaskState, UpdateTaskInput, WaiveDesignFindingInput,
 } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
@@ -612,6 +612,17 @@ export const waiveDesignFindingRoute = createRoute({
   summary: "Waive a design finding",
   description: "A person waives one design finding at the design sign-off, with a kind and a reason: not at any other gate (409), not a finding the gate does not hold (404).",
   request: { params: FindingParams, ...jsonBody(WaiveDesignFindingInput) },
+  responses: { 200: taskResponse("The task"), ...changes },
+});
+
+export const acceptScanFindingRoute = createRoute({
+  operationId: "acceptScanFinding",
+  method: "post",
+  path: "/tasks/{id}/scan/findings/{findingId}/accept",
+  tags: TAGS,
+  summary: "Accept a finding of the security scan",
+  description: "A person accepts one finding of the security scan, with a kind and a reason. The project keeps it: no later scan of it reports the finding. The ticket does not move; answer its gate next. A finding that the scan did not make is a 404.",
+  request: { params: FindingParams, ...jsonBody(AcceptScanFindingInput) },
   responses: { 200: taskResponse("The task"), ...changes },
 });
 

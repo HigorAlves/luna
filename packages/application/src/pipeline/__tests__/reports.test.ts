@@ -135,6 +135,17 @@ describe("verifyReportOf", () => {
     expect(findings[0]?.resolution).toBeUndefined();
   });
 
+  it("shows a scan finding that a person accepted since the last run as waived, and keeps it out of the PR's list", () => {
+    const runs = [run("verifying", 1)];
+    const note = { ...finding("eval runs text", 3), id: "F1", severity: "suggestion" };
+    const accepted = event("scan.accepted", { id: "F1", kind: "accepted" });
+    const events = [finished("verifying", 1, "passed", { findings: [note] }), accepted];
+    expect(verifyReportOf(task, runs, events)?.findings[0]?.resolution).toEqual({ status: "waived", by: "person" });
+    expect(prFactsOf(task, runs, events).findings).toEqual([]);
+    // Raised again after the exception was taken away: open again.
+    expect(verifyReportOf(task, runs, [accepted, finished("verifying", 2, "passed", { findings: [note] })])?.findings[0]?.resolution).toBeUndefined();
+  });
+
   const coverage = { files: [], total: { added: 10, covered: 9 }, report: "lcov.info" };
 
   it("assembles the verify from the last verifying finish, the PR and the e2e finish", () => {

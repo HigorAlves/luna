@@ -126,6 +126,7 @@ export async function buildPipeline(m: Machine): Promise<Pick<Machine, "serializ
     },
     store: stores.tasks,
     git: Container.get(GIT),
+    scanExceptions: m.scanExceptions,
     sandbox: Container.get(SANDBOX),
     checkoutOf,
     repoOf: repoAddressOf,

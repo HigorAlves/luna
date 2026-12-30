@@ -1,6 +1,6 @@
 // OpenAPI route definitions of the projects area (RFC 0015, B9): a project is one GitHub repository; its settings are what its luna.yaml held, kept by the
 // machine. No answer carries a host path or a secret.
-import { NewProjectInput, Project, ProjectEditInput, ProjectSettingsView, SecretValueInput, SettingsCheckInput, SettingsCheckResult, SettingsIssue } from "@hardness/contracts";
+import { NewProjectInput, Project, ProjectEditInput, ProjectSettingsView, ScanException, SecretValueInput, SettingsCheckInput, SettingsCheckResult, SettingsIssue } from "@hardness/contracts";
 import { createRoute, z } from "@hono/zod-openapi";
 
 import { errorResponses, jsonBody, jsonContent } from "../../openapi/schemas.ts";
@@ -131,5 +131,30 @@ export const deleteProjectSecretRoute = createRoute({
   tags: TAGS,
   summary: "Take a project's secret away",
   request: { params: SecretParams },
+  responses: { 204: { description: "Gone, or never there" }, ...errorResponses(400, 404) },
+});
+
+const ScanExceptionSchema = z.object(ScanException.shape).openapi("ScanException");
+const ExceptionParams = IdParams.extend({ exceptionId: z.uuid().openapi({ param: { name: "exceptionId", in: "path" }, example: "0c2f7a52-7a1b-4c55-9b3e-3f1d2a6b8c90", description: "The exception's id, as the list gives it" }) });
+
+export const listScanExceptionsRoute = createRoute({
+  operationId: "listScanExceptions",
+  method: "get",
+  path: "/projects/{id}/scan/exceptions",
+  tags: TAGS,
+  summary: "What a person accepted of the security scan",
+  description: "The findings that a person accepted in this project, newest first. A scan of the project does not report them.",
+  request: { params: IdParams },
+  responses: { 200: jsonContent(z.object({ exceptions: z.array(ScanExceptionSchema) }), "The exceptions"), ...errorResponses(404) },
+});
+
+export const deleteScanExceptionRoute = createRoute({
+  operationId: "deleteScanException",
+  method: "delete",
+  path: "/projects/{id}/scan/exceptions/{exceptionId}",
+  tags: TAGS,
+  summary: "Take an exception away",
+  description: "The next scan reports the finding again.",
+  request: { params: ExceptionParams },
   responses: { 204: { description: "Gone, or never there" }, ...errorResponses(400, 404) },
 });

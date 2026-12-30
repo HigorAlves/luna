@@ -45,7 +45,7 @@ export function withScanJoin(inner: StageRunner, deps: ChangeScanDeps): StageRun
         escalation: "other",
         step: "security",
         reason: `the security scan found what Build cannot repair: ${titles(serious)}`,
-        options: ["repair it by hand on the branch, then resume", "set security.scan to notes for this project, then resume"],
+        options: ["accept the finding on this ticket with a reason, then resume", "repair it by hand on the branch, then resume", "set security.scan to notes for this project, then resume"],
       },
     };
   };

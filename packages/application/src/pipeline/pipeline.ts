@@ -8,7 +8,7 @@ import { trustOf } from "@hardness/domain/shared";
 import { cardFactsOf, certainRepeat } from "@hardness/domain/tasks";
 import { z } from "zod";
 
-import { Ledger, type ArchiveReason, type BuildProgress, type BuildReport, type BudgetAlert, type CredentialOwner, EscalationReason, type EditPlanInput, CodeMapAnswer, type EngineId, type Finding, type JiraLink, PACKS, TERMINAL, type PackId, Plan, Scenario, type Criterion, FACTORY_DEFAULTS, SplitChild, coverageOf, criteriaOf, limitOrErrorWord, sizeLimits, type PlanRisk, type PlanStep, RUNNING, type Risk, TriageOutcome, WAITING_ON_USER, type RequestedAction, type ReviewEdits, type Slots, type StageEngines, type StageRunCase, type Task, type TaskClassification, type TaskReports, type TaskRefs, type TaskCardFacts, type TaskRoute, type TaskSource, type CardSource, type TaskState, type TestCase, type VerifyReport, type EvidencePack, type TriageRecord, type TriageSuggestion, type SuggestedField, credentialOwner, maxRisk, reviseCriteria, stepOf, stepsOfAnswer, stronger, RUN_OR_GATE, designSettings, severityOf } from "@hardness/contracts";
+import { type AcceptScanFindingInput, Finding, Ledger, type ArchiveReason, type BuildProgress, type BuildReport, type BudgetAlert, type CredentialOwner, EscalationReason, type EditPlanInput, CodeMapAnswer, type EngineId, type JiraLink, PACKS, TERMINAL, type PackId, Plan, Scenario, type Criterion, FACTORY_DEFAULTS, SplitChild, coverageOf, criteriaOf, limitOrErrorWord, sizeLimits, type PlanRisk, type PlanStep, RUNNING, type Risk, TriageOutcome, WAITING_ON_USER, type RequestedAction, type ReviewEdits, type Slots, type StageEngines, type StageRunCase, type Task, type TaskClassification, type TaskReports, type TaskRefs, type TaskCardFacts, type TaskRoute, type TaskSource, type CardSource, type TaskState, type TestCase, type VerifyReport, type EvidencePack, type TriageRecord, type TriageSuggestion, type SuggestedField, credentialOwner, maxRisk, reviseCriteria, stepOf, stepsOfAnswer, stronger, RUN_OR_GATE, designSettings, severityOf } from "@hardness/contracts";
 
 import type { ShipGateProbe } from "@application/ship/ship-gate-probe.ts";
 import { type BudgetStore, TODAY } from "@application/tickets/budget-store.ts";
@@ -53,6 +53,7 @@ import { type Waiver, waiverHash } from "@hardness/domain/e2e";
 import { type RetroOutputs, acceptedMisses, appendAddedFinding, appendDismissedFinding, retroTruthOf, writeRetroTruth } from "./retro-outputs.ts";
 import { EMITTABLE, type StageContext, type StageResult, type StageRunner } from "@application/shared/ports.ts";
 import { shippedEvent } from "@application/ship/ship-loop.ts";
+import type { ScanExceptions } from "@application/scan/exceptions.ts";
 import { buildProgressOf, buildReportOf, prFactsOf, verifyReportOf } from "./reports.ts";
 import { stageFactRows } from "./stage-facts.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -414,6 +415,8 @@ export interface PipelineOptions {
   groundTruth?: (task: TaskRow, approval: ApprovalRow) => Promise<string>;
   /** Keeps what a person answered at the design sign-off (a waiver, an approval, a send-back) in `ground-truth/design_parity/` (RFC 0013); absent, none is kept. Only read when the repo keeps truth. */
   designTruth?: (task: TaskRow, name: string, body: object) => Promise<string>;
+  /** Where a finding of the security scan that a person accepts is kept, for the project (RFC 0021); absent, none can be accepted. */
+  scanExceptions?: Pick<ScanExceptions, "accept">;
   /** False when the card's repository keeps no ground truth (`learning.truth: false`): no file is written for it. Absent, every card keeps it. */
   truthKept?: (task: TaskRow) => Promise<boolean>;
   /** Keeps a person's priority edit (levels and sub-scores) in `ground-truth/priority/`; absent, none is kept. */
@@ -637,6 +640,7 @@ export class Pipeline {
   private readonly releaseKept: ((taskId: string) => Promise<void>) | undefined;
   private readonly groundTruth: PipelineOptions["groundTruth"];
   private readonly designTruth: PipelineOptions["designTruth"];
+  private readonly scanExceptions: PipelineOptions["scanExceptions"];
   private readonly truthKept: NonNullable<PipelineOptions["truthKept"]>;
   private readonly options_priorityTruth: PipelineOptions["priorityTruth"];
   private readonly evidenceFeedbackWriter: PipelineOptions["evidenceFeedback"];
@@ -724,6 +728,7 @@ export class Pipeline {
     this.releaseKept = options.releaseKept;
     this.groundTruth = options.groundTruth;
     this.designTruth = options.designTruth;
+    this.scanExceptions = options.scanExceptions;
     this.options_priorityTruth = options.priorityTruth;
     this.truthKept = async (task) => (await options.truthKept?.(task).catch(() => true)) ?? true;
     this.evidenceFeedbackWriter = options.evidenceFeedback;
@@ -1378,6 +1383,29 @@ export class Pipeline {
       }
     }
     if (waived.recordId) await this.truth?.learned({ pack: "finding_classify", recordId: waived.recordId, label: { severity: { choice: "nit" } }, kind: "person", source: "design_waived", taskId: id });
+  }
+
+  /**
+   * A person accepts one finding of the security scan (RFC 0021): the project keeps it, so no later scan reports it. It is a finding of the open gate, else of the last Verify or review.
+   * The card does not move: the person answers its gate next, and the stage then reads the scan again without this finding. `scan.accepted` carries the id and the kind only.
+   */
+  async acceptScanFinding(id: string, findingId: string, input: AcceptScanFindingInput): Promise<void> {
+    const task = await this.get(id);
+    const listed = (detail: Record<string, unknown> | undefined): Finding[] => (Array.isArray(detail?.findings) ? detail.findings : []).flatMap((f) => (Finding.safeParse(f).success && objectOf(f)?.id === findingId ? [Finding.parse(f)] : []));
+    const gate = (await this.approvals(id)).find((a) => a.decision === null);
+    const finding = listed(gate?.requested)[0] ?? listed((await this.latestStageFinish(id, "verifying"))?.detail)[0] ?? listed((await this.latestStageFinish(id, "reviewing"))?.detail)[0];
+    if (!finding?.scan || !task.repoPath || !this.scanExceptions) throw new FindingNotFoundError(findingId);
+    // Accepted once is accepted. A stop that came back, after a person took the exception away, holds the finding with no resolution.
+    if (finding.resolution?.status === "waived") return;
+    await this.scanExceptions.accept(task.repoPath, { ...finding, scan: finding.scan }, input, id);
+    await this.store.withTaskLock(id, async (_task, tx) => {
+      const open = await tx.findOpenApproval(id);
+      const rows = open && Array.isArray(open.requested.findings) ? open.requested.findings : [];
+      if (open && rows.some((f) => objectOf(f)?.id === findingId)) {
+        await tx.updateApprovalRequested(open, { ...open.requested, findings: rows.map((f) => (objectOf(f)?.id === findingId ? { ...objectOf(f), resolution: { status: "waived", by: "person" } } : f)) });
+      }
+    });
+    await this.log(id, "scan.accepted", { id: findingId, kind: input.kind });
   }
 
   /** What a person answered at the design sign-off, kept as ground truth beside the waivers: the decision, the note, what stayed open, what was waived, what was not compared. */

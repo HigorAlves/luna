@@ -13,11 +13,11 @@ import { graphifyGraph } from "@hardness/adapters/graph";
 import { dockerScanner, scanDb } from "@hardness/adapters/scan";
 import { Bus } from "@hardness/adapters/http";
 import { finishedRunsOf } from "@hardness/adapters/persistence";
-import { PgTaskStore } from "@hardness/adapters/persistence";
+import { PgScanExceptionStore, PgTaskStore } from "@hardness/adapters/persistence";
 import { economy as economyOver, noEconomy, type Propose } from "@hardness/application/economy";
 import { EngineBudgetWatch, engineBudgetGate, gatedCredentials, runtimeKillSwitch } from "@hardness/application/agents";
 import { RepoMap } from "@hardness/application/projects";
-import { type ChangeScanDeps, SecurityScan, withPushGate } from "@hardness/application/scan";
+import { type ChangeScanDeps, ScanExceptions, SecurityScan, withPushGate } from "@hardness/application/scan";
 import { currentStackFacts } from "@hardness/application/ship";
 import type { Decide } from "@hardness/application/verify";
 import { CONTEXT_FILE } from "@hardness/application/pipeline";
@@ -41,7 +41,7 @@ export interface StackDeps {
   defaultBranch: (repoPath: string, slug?: string) => Promise<string | null>;
 }
 
-export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stubs" | "factProposer" | "economy" | "graph" | "securityScan" | "changeScan" | "engineSpend" | "raiseAlert" | "engineBudgets" | "credentials" | "triageSignals" | "planDecisions" | "designDecisions" | "buildDecisions" | "verifyDecisions" | "evidenceDecisions" | "shipDecisions" | "guardJudge" | "stackDeps" | "repoMap"> {
+export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stubs" | "factProposer" | "economy" | "graph" | "securityScan" | "changeScan" | "scanExceptions" | "engineSpend" | "raiseAlert" | "engineBudgets" | "credentials" | "triageSignals" | "planDecisions" | "designDecisions" | "buildDecisions" | "verifyDecisions" | "evidenceDecisions" | "shipDecisions" | "guardJudge" | "stackDeps" | "repoMap"> {
   const { config, db, policies } = m;
   /** One port per service for every call the machine makes; without a credential each call says so (`live.ts`). */
   const { github } = m.live;
@@ -63,8 +63,9 @@ export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stu
     db: scanDb({ stateDir: config.stateDir }),
     keep: answerKeep(config.stateDir, "security_scan"),
   });
+  const scanExceptions = new ScanExceptions(new PgScanExceptionStore(db), (repoPath) => policies.settings.keyOf(repoPath));
   /** What each stage's scan reads of the project. */
-  const changeScan: ChangeScanDeps = { scan: securityScan, git: gitPort, policy: async (repoPath) => (await policies.for(repoPath)).factory.security };
+  const changeScan: ChangeScanDeps = { scan: securityScan, git: gitPort, policy: async (repoPath) => (await policies.for(repoPath)).factory.security, accepted: (repoPath) => scanExceptions.keysAt(repoPath) };
   const taskRows = new PgTaskStore(db);
   // Every push of the machine's asks this port where it goes: a change that holds a secret goes nowhere.
   Container.set(GIT, withPushGate(gitPort, { ...changeScan, projectAt: async (path) => (await taskRows.taskAtWorktree(path))?.repoPath ?? null, headCommit, pushedBase: pushedBaseOf }));
@@ -142,5 +143,5 @@ export function buildServices(m: Machine): Pick<Machine, "github" | "bus" | "stu
   };
   /** Where each `owner/name` lives on this machine, for GitHub intake and the PR inbox alike. */
   const repoMap = new RepoMap({ exec: Container.get(PROCESS).exec, map: config.repoMap, reposDir: config.reposDir, file: join(config.stateDir, "repo-links.json") });
-  return { github, bus, stubs, factProposer, economy, graph, securityScan, changeScan, engineSpend, raiseAlert, engineBudgets, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, guardJudge, stackDeps, repoMap };
+  return { github, bus, stubs, factProposer, economy, graph, securityScan, changeScan, scanExceptions, engineSpend, raiseAlert, engineBudgets, credentials, triageSignals, planDecisions, designDecisions, buildDecisions, verifyDecisions, evidenceDecisions, shipDecisions, guardJudge, stackDeps, repoMap };
 }

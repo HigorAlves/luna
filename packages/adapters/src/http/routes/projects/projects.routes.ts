@@ -9,7 +9,7 @@ import { PendingKeyError, ReusedKeyError, type SendOnce } from "@hardness/applic
 import { createOpenApiRouter } from "../../openapi/router.ts";
 import { fail } from "../kit.ts";
 import { refusalAnswer, requireIfMatch, requireKey } from "../preconditions.ts";
-import { checkProjectSettingsRoute, createProjectRoute, deleteProjectSecretRoute, editProjectRoute, getProjectRoute, getProjectSettingsRoute, importProjectSettingsRoute, listProjectsRoute, patchProjectSettingsRoute, putProjectSecretRoute, resetProjectSettingsRoute } from "./projects.openapi.ts";
+import { checkProjectSettingsRoute, createProjectRoute, deleteProjectSecretRoute, deleteScanExceptionRoute, editProjectRoute, getProjectRoute, getProjectSettingsRoute, importProjectSettingsRoute, listProjectsRoute, listScanExceptionsRoute, patchProjectSettingsRoute, putProjectSecretRoute, resetProjectSettingsRoute } from "./projects.openapi.ts";
 
 export function projectsRoutes(projects: Projects, once: SendOnce) {
   const app = createOpenApiRouter();
@@ -53,6 +53,12 @@ export function projectsRoutes(projects: Projects, once: SendOnce) {
   app.openapi(deleteProjectSecretRoute, async (c) => {
     const { id, name } = c.req.valid("param");
     await projects.removeSecret(id, name);
+    return c.body(null, 204);
+  });
+  app.openapi(listScanExceptionsRoute, async (c) => c.json({ exceptions: await projects.scanExceptions(c.req.valid("param").id) }, 200));
+  app.openapi(deleteScanExceptionRoute, async (c) => {
+    const { id, exceptionId } = c.req.valid("param");
+    await projects.removeScanException(id, exceptionId);
     return c.body(null, 204);
   });
   return app;

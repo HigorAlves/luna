@@ -224,6 +224,13 @@ export function tasksRoutes(deps: RouteDeps) {
     return c.json(await serialize(await pipeline.get(id)), 200);
   });
 
+  /** A person accepts one finding of the security scan, for the project (RFC 0021). */
+  app.openapi(r.acceptScanFindingRoute, async (c) => {
+    const id = taskId(c);
+    await pipeline.acceptScanFinding(id, c.req.param("findingId").slice(0, 200), c.req.valid("json"));
+    return c.json(await serialize(await pipeline.get(id)), 200);
+  });
+
   /** A person adds a finding Verify missed. */
   app.openapi(r.addFindingRoute, async (c) => {
     const id = taskId(c);
