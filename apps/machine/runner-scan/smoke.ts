@@ -100,6 +100,9 @@ try {
 
   git("switch", "-qc", "docs", base);
   assert.equal(states(scan({ base, head: commit({ "docs/a.md": "x\n" }) })), "ran nothing nothing ran");
+  git("switch", "-qc", "less", base);
+  rmSync(join(repo, "README.md"));
+  assert.equal(states(scan({ base, head: commit({}) })), "nothing nothing nothing nothing", "a change that adds no line has nothing to read, and that is not a failure");
   git("switch", "-qc", "nolock", base);
   assert.match(scan({ base, head: commit({ "py/pyproject.toml": "[project]\nname='x'\n" }) }).tools.osv?.note ?? "", /no lockfile: py\/pyproject.toml/);
   assert.notEqual(scan({ base: "0".repeat(40), head: bad }).code, 0, "a commit that does not exist stops the scan");
